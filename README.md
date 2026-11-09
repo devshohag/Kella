@@ -3,6 +3,7 @@
 Multi-tenant security and reliability platform for companies that run mail, web, voice and cloud infrastructure for other people. One command installs an agent; Kella detects what runs on the server, protects it, and tells you about real emergencies on WhatsApp, Telegram, email or a phone call.
 
 - **Product and technical spec:** [docs/SPEC.md](docs/SPEC.md)
+- **Commandable coding roadmap:** [docs/ROADMAP.md](docs/ROADMAP.md) — 10 phases, 80 steps; request `Step 1.1 করো` to begin.
 - **Rules for coding agents:** [CLAUDE.md](CLAUDE.md)
 - **Target screens:** [docs/design/Kella-Frontend-Design.pdf](docs/design/Kella-Frontend-Design.pdf)
 
@@ -65,7 +66,7 @@ docs/      SPEC.md, design, decisions
 
 ## Status
 
-Phase 0 complete: EF Core migrations for every table in SPEC §6 (with `events` range-partitioned), seeded organization + owner, email/password login with mandatory TOTP for Owner/Admin, JWT access/refresh cookies, and integration tests proving cross-organization isolation. Next: Phase 1 (agent + server guard). See `docs/SPEC.md` §17 for the live checklist.
+The existing foundation includes migrations/auth/org isolation, Linux telemetry and disk queue, NATS transport, selected SSH/mail rules/actions, incidents, Telegram and data-backed dashboard screens. The approved functional scope now includes Linux/Windows, Mail/Web/Voice, basic Database/Docker/Kubernetes and reviewed security integrations, followed by notifications, AI/reports and a deployable build. Follow [docs/ROADMAP.md](docs/ROADMAP.md) for the 10-phase / 80-step coding checklist; expanded completion criteria are not yet verified. Real-system installation/testing is user-run after coding. Billing, packages and commercial onboarding are excluded.
 
 ## Telegram Webhook Setup
 

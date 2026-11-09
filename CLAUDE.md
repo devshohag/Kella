@@ -37,16 +37,16 @@ cd web && npm run build && npm run lint
 ```
 Never commit with failing builds or tests. Never delete or skip a test to make it pass.
 
-## What already exists (template state)
+## What already exists (baseline to reuse)
 
-- Backend: entities for all core tables, org-scoped DbContext, agent API (enroll, facts, events, long-poll commands, ack), dashboard API (overview, servers, enrollment keys, incidents, approve), in-process event bus, rule engine with `ssh.bruteforce` and `mail.bruteforce_ip`, AI redactor. 15 tests including an end-to-end brute-force → block_ip test.
-- Agent: enrollment + token storage, service detection, /proc metrics heartbeat, auth.log tailer + parser, gzip event batches, long-poll command loop, `block_ip`/`unblock_ip` via nftables with allowlist, expiry and Ed25519 signature checks.
-- Web: layout, login (password + TOTP setup), Overview, Incidents, Incident detail with approve, Servers with install command. Other screens are placeholders.
+- Backend: org-scoped models/migrations, auth/TOTP, agent API, dashboard/tenant/guard/alert APIs, NATS JetStream and local in-process fallback, incident/action pipeline, SSH and selected mail rules, baselines, IP reputation, Telegram workflows and AI redactor. Existing tests cover multiple API, rule, security, recovery and integration scenarios; verify actual coverage for the requested step.
+- Agent: Linux enrollment/token storage, process detection, /proc heartbeat, auth/mail parsers, persistent disk event queue, gzip uploads, command polling and block/unblock/hold/release executors with existing safety checks. Durable command replay protection and the expanded platforms are roadmap work.
+- Web: login/TOTP, Overview, Incidents/detail/actions, Servers/live setup, tenant/asset management, data-backed Mail/Web/Voice activity and alert routing. Activity screens do not imply full Guard engines or all specification features are implemented.
 - Dev mode runs without Postgres (in-memory DB). `Kella:DevOrg:Enabled` bypasses login for local development; set it to `false` to use the login page.
 
 ## Working rules
 
-1. **Follow the roadmap order** in SPEC §17. Do not start a phase before the previous one's acceptance criteria pass. Tick the checkbox in SPEC.md when a criterion is met.
+1. **Follow the approved functional roadmap** in `docs/SPEC.md` §17 and `docs/ROADMAP.md` (10 phases / 80 steps). Read the requested step and its coding gate before implementation. Work only on the requested step unless more is authorized; do not start a phase before the prior coding gate passes. Record evidence and tick its checkbox in ROADMAP.md when complete. The user explicitly deferred real-server/mail/PBX testing until after coding; do not use pending user-run checks to block later coding phases or claim they passed. Preserve existing functionality and ignore superseded historical phase annotations.
 2. **Small vertical slices.** One feature end to end (agent → API → worker → UI) per task, with tests.
 3. **Event type names, API routes and table names in the spec are a contract.** Do not rename them.
 4. **Hot path stays deterministic.** No LLM calls in ingest, aggregation, rules or playbooks. AI only in `Kella.Worker/Ai`.
@@ -72,5 +72,5 @@ Conventional commits: `feat(mail): hold_sender actuator`, `fix(agent): handle lo
 ## Definition of done for a task
 
 - Code + tests written, all checks above pass.
-- SPEC checkbox ticked if a criterion was completed.
+- ROADMAP step checkbox ticked and evidence recorded if its coding criteria were completed; real-system verification remains separate.
 - Short note of what changed and how it was tested in the final message.

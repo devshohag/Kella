@@ -1,16 +1,20 @@
 # Kella — Product & Technical Specification
 
-Version 0.1 · Product name **Kella** (decided 2026-11-08; do not hard-code the brand outside `branding` config).
+Version 0.2 — Functional implementation scope approved 2026-11-09. Product name **Kella** (decided 2026-11-08; do not hard-code the brand outside `branding` config).
 
 This is the single source of truth for what to build. The coding agent must read this file and `CLAUDE.md` before every task. When code and this spec disagree, the spec wins unless a change to the spec is committed first.
+
+The current implementation order and commandable acceptance checklist are in [ROADMAP.md](ROADMAP.md): **10 phases / 80 steps**. That document is part of this specification and supersedes historical phase numbers and phase annotations in code, comments and screenshots. The preserved previous specification is [archive/SPEC-v0.1.md](archive/SPEC-v0.1.md).
+
+The user requested full functional coding before their real-server/mail-server/call-center tests. Each phase is gated by implemented behavior and automated checks; real-system verification is tracked separately and must not be claimed without evidence. Pricing, billing, packages, sales and commercial onboarding are excluded. Windows, Docker, Kubernetes and the five reviewed security integrations are included. The downloaded Shield commercial specification is a reference, not a wholesale replacement for these approved requirements.
 
 ---
 
 ## 1. Product in one paragraph
 
-Kella is a multi-tenant security and reliability platform for companies that run infrastructure **for other people**: hosting providers, mail providers, VoIP / call-center operators, ISPs, agencies and SaaS companies. A customer installs a small agent on each Linux server with one command. The agent detects what runs there (Postfix, Nginx, Asterisk, PostgreSQL, Docker…), switches on the matching protection module ("Guard"), streams events to the Kella cloud, and executes approved actions (block IP, hold a mailbox, cap a site). The cloud correlates events **per tenant** (the provider's end customer), runs detection rules, takes automatic containment actions, asks a human for risky actions, routes alerts (dashboard, email, Telegram, WhatsApp, voice call) and uses an LLM only to explain incidents and write reports.
+Kella is a multi-tenant security and reliability platform for organizations protecting their own infrastructure or their customers' infrastructure, including hosting/mail providers and VoIP/call-center operators. A Linux/Windows agent or Kubernetes operator reports supported facts, normalized events and capabilities to one central Kella panel. The platform correlates scoped evidence into incidents and executes explicitly permitted automatic or approved actions through registered executors. Server, Mail, Web, Voice, basic Database, Docker and Kubernetes capabilities share one rule/incident/action/audit engine. Alerts use dashboard, email, Telegram, WhatsApp and configured voice adapters; an asynchronous LLM only explains evidence and drafts reports. Integration availability and limits must be shown accurately.
 
-**Core differentiator:** tenant awareness. Every event, incident and action is attributed to a specific tenant (domain, mailbox, site, SIP trunk), so a provider sees "billing@rahmantraders.com was hijacked; 1 of 412 tenants affected; shared IP still clean" instead of "IP 1.2.3.4 blocked".
+**Core differentiator:** customer/asset-aware evidence. Attribute events, incidents and actions to the affected tenant and asset when known, or to directly owned organization/workspace infrastructure without inventing a customer. A provider should see "billing@rahmantraders.com was hijacked; 1 of 412 tenants affected; shared IP still clean" rather than only a blocked-IP count.
 
 ---
 
@@ -18,11 +22,12 @@ Kella is a multi-tenant security and reliability platform for companies that run
 
 | Term | Meaning |
 |---|---|
-| Organization | A Kella customer account (e.g. a hosting company). Billing unit. |
+| Organization | A Kella account (e.g. a hosting company or a direct business). Primary security isolation boundary; manually provisioned in this scope. |
 | User | A person who logs into the dashboard. Belongs to one Organization. Roles: Owner, Admin, Responder, Viewer. |
 | Server | A machine running the Kella agent. Belongs to an Organization. |
 | Tenant | An end customer of the Organization (e.g. "Rahman Traders"). |
-| Asset | Something a Tenant owns that lives on a Server: `domain`, `mailbox`, `site`, `sip_trunk`, `database`, `container`. |
+| Asset | A protected domain, mailbox, site, SIP trunk, database, container, endpoint or cluster. Organization-owned; tenant/customer and workspace ownership are optional planned extensions. |
+| Workspace | Optional operational grouping within one organization, with scoped permissions; no market-specific signup flow. |
 | Guard | A protection module: Server, Mail, Web, Voice, Database, Container. Enabled per server by auto-detection. |
 | Event | A normalized fact reported by an agent or produced by the cloud (e.g. `mail.auth_failed`). |
 | Signal | An aggregated metric window computed from events (e.g. failed logins per IP per 10 min). |
@@ -38,7 +43,7 @@ Kella is a multi-tenant security and reliability platform for companies that run
 
 1. **On-call engineer at a provider** — "Wake me only for real emergencies, tell me what happened in one message, let me fix it from my phone."
 2. **Provider owner / manager** — "Show me that my customers are safe, which tenants cause trouble, and give me reports I can send to customers."
-3. **Provider's end customer (tenant admin)** — later phase, white-label portal: "Show me my own sites/mailboxes only."
+3. **Internal responder or scoped customer user** — "Show me only the environments and evidence I am authorized to access." A separate white-label tenant portal is deferred.
 
 ---
 
@@ -68,6 +73,8 @@ Key decisions:
 - **Hot path is deterministic.** Detection and containment never call an LLM. AI runs asynchronously after an incident exists.
 - **One backend codebase**, multiple processes: `Kella.Api` (HTTP) and `Kella.Worker` (consumers). Both reference `Kella.Core` and `Kella.Infrastructure`.
 - **Multi-tenancy by `OrganizationId`** on every row, enforced in EF Core global query filters. A request can never read another organization's data.
+- **One central deployment, many protected systems.** The central dashboard/API/workers/storage may share a host with Meghly or another app if ports, data, credentials and capacity are separated. Remote systems run the applicable agent/operator; the central host can also run an agent. A single central host is not high availability: its failure stops its panel/processing until recovery.
+- **Common platform, platform-specific execution.** Share protocols and domain logic across Linux, Windows and Kubernetes, with explicitly supported collectors/executors and least-privileged permissions.
 
 ---
 
@@ -80,7 +87,7 @@ Key decisions:
 | Event bus | NATS JetStream (`NATS.Net` client), file-backed durable consumer with explicit acknowledgement. An in-process `Channel<T>` is a non-durable local development fallback only. |
 | Database | PostgreSQL 16 |
 | Metrics | VictoriaMetrics (Prometheus remote-write compatible) |
-| Agent | Go 1.24, single static binary, no CGO, systemd service |
+| Agent | Go 1.24 baseline, platform-specific Linux/systemd and Windows/service implementations; static Linux builds without CGO; dedicated scoped Kubernetes operator |
 | Web | React 19 + TypeScript + Vite, React Router, TanStack Query, plain CSS modules with design tokens (see §15). No UI kit. |
 | Auth | Email + password (ASP.NET Identity), TOTP 2FA, JWT access + refresh cookies. Agents authenticate with per-server keys. |
 | AI | `IAiProvider` interface; implementations: Anthropic, OpenAI, Gemini, Ollama (local). |
@@ -92,6 +99,8 @@ Key decisions:
 ## 6. Data model (PostgreSQL)
 
 All tables have `id uuid pk`, `organization_id uuid not null` (except `organizations`), `created_at timestamptz`, `updated_at timestamptz`.
+
+The schema below describes the existing v0.1 baseline. Approved extensions in §19 and ROADMAP Phase 1 require explicit migrations and compatibility tests; they are not claims that those columns/tables already exist. In particular `assets.tenant_id` becomes nullable for directly owned resources. Preserve existing IDs, event names and `/servers`/`/tenants` routes while introducing platform/workspace metadata. Existing plan strings are inert legacy metadata; do not build subscription/entitlement logic.
 
 ```
 organizations(id, name, plan, settings jsonb)
@@ -150,7 +159,7 @@ Rules for the agent:
 }
 ```
 
-Event types required in Phase 1 (names are stable API — never rename):
+Existing event contracts to retain as their collectors are completed in ROADMAP Phases 2–5 (names are stable API — never rename):
 
 | Type | Module | Required attrs |
 |---|---|---|
@@ -167,9 +176,11 @@ Event types required in Phase 1 (names are stable API — never rename):
 | `voice.sip_auth_failed` | voice | `user, userAgent` |
 | `voice.call_started` | voice | `trunk, destination, direction` |
 
-Raw logs never leave the server in Phase 1. The agent parses locally and sends normalized events or 1-minute rollups.
+Raw logs never leave the server in this scope. The agent parses locally and sends normalized events or bounded rollups.
 
 Ingest resolves tenant and asset from organization- and server-scoped asset mappings. Exact mailbox/site/trunk identifiers take precedence; mailboxes and sites may fall back to a mapped domain. Unknown identifiers stay unattributed. Wire event IDs remain stable across upload retries; JetStream and the event store suppress duplicate delivery. The worker acknowledges only after rule processing and event storage complete.
+
+ROADMAP 1.4 adds a compatible schema/platform/received-time envelope and persistence-before-detection handoff. Organization ownership always comes from authenticated credentials. New metadata must have a documented protocol version/default; agents must not be forced through an unversioned field/route rename. Preserve the existing 1 MB decompressed / 1,000-event limits. Validate timestamps and attribute schemas, and add new platform event types explicitly as their collectors are implemented.
 
 ---
 
@@ -200,13 +211,15 @@ Detect by binary path, running process and listening port:
 
 Report as `PUT /api/agent/facts` → `servers.detected`, `servers.guards`.
 
+The table maps discovery candidates, not verified protection. ROADMAP 2.1 adds configuration/version/source/permission checks and explicit capability states; process-name detection alone must not establish that a Guard is operational.
+
 ### 8.4 Collectors
 - `/proc` metrics every 15 s → `server.heartbeat` every 60 s (avg) and remote-write to VictoriaMetrics via cloud proxy.
 - Log tailers (inotify, handle rotation): `/var/log/auth.log` or journald, `/var/log/mail.log`, nginx access log (rollups), Asterisk `full` log.
 - Parsers live in `agent/internal/parsers/<name>.go` with table-driven tests using real log samples in `testdata/`.
 
 ### 8.5 Actuators
-Commands arrive via long-poll. Each command is **signed** by the cloud (Ed25519, public key shipped in config). The agent rejects unsigned, expired or unknown commands.
+Commands arrive via long-poll. Each command is **signed** by the cloud (Ed25519, public key shipped in config). The agent rejects unsigned, expired or unknown commands. ROADMAP 1.7 extends the signed envelope to include target identity, action ID, nonce and protocol version, with durable execution deduplication/results, safe acknowledgement retry and credential rotation/revocation. Existing signatures and expiry alone do not satisfy the expanded replay-protection requirement.
 
 | Command | Implementation | Reversible |
 |---|---|---|
@@ -222,11 +235,13 @@ Safety rules: never block IPs in the allowlist (`/etc/kella/allowlist` + org all
 ### 8.6 Resource budget
 < 50 MB RSS, < 1% CPU average on a 4-core server. Buffer events on disk (`/var/lib/kella/queue`, max 100 MB) when the cloud is unreachable.
 
+These remain base Linux agent targets to be measured, not measured guarantees. Auxiliary scanners/runtime engines have separate documented resource budgets. Windows and Kubernetes components require their own supported-platform measurements.
+
 The agent persists events before upload and removes only the successfully uploaded batch. At 100 MB, new events are rejected with an error log; already queued events are preserved. Upload batches are bounded by count and uncompressed size.
 
 ---
 
-## 9. Detection rules (Phase 1 built-ins)
+## 9. Detection rule contracts (Server, Mail, Web and Voice)
 
 Rules are C# classes implementing `IRule` in `Kella.Core/Rules`. Params are overridable per organization.
 
@@ -290,6 +305,7 @@ notify: critical
 ```
 
 - Approval actions expire after 24 h. Approval is possible from the dashboard and by replying to a WhatsApp/Telegram alert (§12).
+- ROADMAP 1.8 adds per-scope policy, alert-only defaults for new scopes, action risk/preconditions, idempotency and emergency pause. Disruptive actions require approval by default; destructive actions require elevated explicit confirmation and cannot be enabled implicitly. All actions record target, actor, reason, expiry, result and audit evidence, with a defined rollback path where possible. AI never selects or authorizes an infrastructure mutation.
 
 ---
 
@@ -336,7 +352,7 @@ Reply 2 to open the incident
 
 ---
 
-## 14. API surface (Phase 1)
+## 14. API surface and compatibility baseline
 
 Agent API (bearer agent token):
 ```
@@ -372,6 +388,8 @@ Webhooks in: `POST /api/hooks/telegram`, `POST /api/hooks/whatsapp` (verify sign
 
 All list endpoints: cursor pagination `?cursor=&limit=` (max 200). Errors: RFC 7807 problem+json.
 
+The roadmap extends this surface for manual organization provisioning, scoped settings/policies, capabilities, integrations, diagnostics, Windows/Kubernetes identities, reports/exports and audit. Existing public routes/types remain compatible; publish contracts and authorization tests with each new route. No billing, trial, public commercial signup or market-specific console routes belong to this scope.
+
 ---
 
 ## 15. Web app
@@ -394,6 +412,8 @@ Radius: 10px panels, 8px buttons, 20px pills. Sentence case everywhere. No ALL-C
 ```
 Copy rules: say what happened in plain words ("Hijacked mailbox sending spam"), never vague ("Anomaly detected"). Buttons name the action ("Reset password", not "Submit").
 
+Complete the shared panel through each feature's roadmap step, including loading/error/empty states and explicit capability/permission/adapter failures. Add Windows, database/container/cluster views, policy/action controls, audit and report views as their engines are implemented. A visible page is not proof that collection or protection is active. Do not create a separate sales or package-selection experience.
+
 ---
 
 ## 16. Security of Kella itself
@@ -405,53 +425,76 @@ Copy rules: say what happened in plain words ("Hijacked mailbox sending spam"), 
 - Every user and system action in `audit_log`; audit log is append-only (no UPDATE/DELETE grants for the app role).
 - Secrets via environment variables only. No secrets in repo, logs or AI prompts.
 - Dependency scanning in CI (`dotnet list package --vulnerable`, `govulncheck`, `npm audit`).
+- Planned functional requirements include tested RLS/app-role isolation, session/refresh revocation, CSRF protection, endpoint rate limits, agent identity/rotation, command replay protection, signed artifacts, scoped integration secrets and auxiliary-tool permission controls. Apply organization/workspace/customer scope to every background query, cache, AI context and report/export. Completion requires implementation evidence, not this requirement list alone.
 
 ---
 
-## 17. Roadmap and acceptance criteria
+## 17. Functional roadmap and coding gates
 
-Build strictly in this order. A phase is done only when all its acceptance criteria pass in CI or in the documented manual test.
+The authoritative commandable checklist is [ROADMAP.md](ROADMAP.md), with **10 phases and 80 steps**. Every phase has eight numbered steps and a coding gate. These numbers replace the earlier v0.1 phase sequence; older phase annotations in comments/design documents are historical only.
 
-### Phase 0 — Foundations (template already provides the skeleton)
-- [x] `docker compose up` starts Postgres, NATS, VictoriaMetrics, API, worker, web.
-- [x] EF Core migrations for all tables in §6; seed one organization + owner user.
-- [x] Login works; JWT cookie; org query filter with cross-org test.
+| Phase | Scope | Step IDs | Coding status |
+|---|---|---|---|
+| 1 | Core access and security engine | 1.1–1.8 | Pending verification/completion |
+| 2 | Linux Server Guard; file integrity and threat intelligence | 2.1–2.8 | Pending verification/completion |
+| 3 | Mail Guard | 3.1–3.8 | Pending verification/completion |
+| 4 | Web Guard; malware-scanner integration | 4.1–4.8 | Pending verification/completion |
+| 5 | Voice / call-center Guard | 5.1–5.8 | Pending verification/completion |
+| 6 | Windows agent | 6.1–6.8 | Pending verification/completion |
+| 7 | Database, Docker, Kubernetes; vulnerability/runtime integrations | 7.1–7.8 | Pending verification/completion |
+| 8 | Incidents and notifications | 8.1–8.8 | Pending verification/completion |
+| 9 | AI and reports | 9.1–9.8 | Pending verification/completion |
+| 10 | Deployable build and handoff | 10.1–10.8 | Pending verification/completion |
 
-### Phase 1 — Agent + Server Guard
-- [ ] Agent enrolls, reports facts and heartbeats; server shows Online in dashboard.
-- [ ] SSH brute-force parser + `ssh.bruteforce` rule + auto `block_ip`; verified on a test VM with `hydra` against SSH.
-- [ ] `server.down` alert reaches Telegram within 3 min of stopping the agent.
-- [ ] Add server screen shows live detection steps.
+The old foundation completion and incomplete real-system criteria are preserved in [archive/SPEC-v0.1.md](archive/SPEC-v0.1.md). Existing implementation is reused. New checkboxes begin unchecked because their expanded criteria have not been verified; this is not a claim that existing functionality was removed.
 
-### Phase 2 — Mail Guard
-- [ ] Postfix + Dovecot parsers with tests from real logs.
-- [ ] Rules `mail.bruteforce_ip`, `mail.outbound_spike`, `mail.account_takeover` with baselines.
-- [ ] `hold_sender` / `release_sender` actuators verified on Postfix.
-- [ ] Incident page with timeline, approvals; approve from dashboard and from Telegram reply.
-- [ ] IP reputation checker (DNSBL lookups every 15 min) per sending IP.
-
-### Phase 3 — Web Guard
-- [ ] Nginx access log rollups; `web.spike` rule; classifier (§10) with unit tests.
-- [ ] `cap_site_cpu` actuator; Cloudflare integration (API token) for challenge mode.
-
-### Phase 4 — Alerts and AI
-- [ ] WhatsApp Cloud API channel with reply commands; escalation; night mode; daily summary.
-- [ ] AI Analyst with redactor tests and provider switch; Bangla and English output.
-- [ ] Voice call alert for `down` severity via `IVoiceCaller`.
-
-### Phase 5 — Voice Guard and tenant portal
-- [ ] Asterisk/FreeSWITCH parsers, `voice.sip_bruteforce`, `voice.toll_fraud`.
-- [ ] White-label tenant portal (tenant admin sees only own assets).
-
-### Phase 6 — Reliability (Sentinel)
-- [ ] Deploy markers (Git webhook), correlation "incident started within 30 min of deploy X".
-- [ ] Capacity forecast per server (linear trend on disk and RAM).
+When the user requests `Step X.Y করো`, implement that step and its applicable checks, update its evidence and checkbox, and stop without starting the next step unless authorized. Do not block subsequent coding phases on user-run real-server checks: the user requested real installation/testing after functional coding. Track real Linux/mail/PBX/Windows/Kubernetes/notification verification separately in ROADMAP.md and fix reported bugs afterward. A coding gate is not a production-readiness or commercial-release claim.
 
 ---
 
-## 18. Non-goals (do not build)
+## 18. Excluded or deferred work
 
-- Volumetric DDoS scrubbing. Kella orchestrates upstream (Cloudflare API, provider) but does not absorb traffic.
-- Storing raw logs or email contents in the cloud.
-- Windows agent and Kubernetes operator before Phase 6.
-- Any feature where the LLM executes actions without a rule or human approval.
+- Pricing, packages, payments, subscriptions, trials, billing/usage entitlements, sales/CRM and commercial self-service onboarding.
+- Four market-specific consoles, reseller/white-label portals and advanced enterprise SSO/SCIM, residency or compliance certification.
+- A proprietary full antivirus/EDR/exploit-prevention engine, ransomware file-recovery engine, global volumetric DDoS scrubbing network or full SASE/Zero Trust access gateway.
+- A full SIEM replacement or a managed SOC service. Existing external security engines may supply scoped findings through explicit adapters.
+- Raw log/email-body/call-audio ingestion, unrestricted remote shell and LLM-controlled detection/response decisions.
+- Deployment-marker correlation and capacity forecasting are deferred beyond this functional scope.
+
+Windows, Docker and Kubernetes are explicitly **included** in current Phases 6–7; the former Windows/Kubernetes non-goal is superseded. Organization isolation, optional customer/workspace scope, permissions, audit and operational backup/restore remain included even though commercial account flows are excluded.
+
+---
+
+## 19. Approved functional extensions and migration requirements
+
+### 19.1 Account and ownership compatibility
+
+- Keep Organization as the shared panel's primary isolation boundary. An unrelated company receives a separate organization/account; a provider's end customer is a Tenant within that organization.
+- Add audited manual organization/owner provisioning and optional workspace grouping. Directly owned assets must not require a fake customer record.
+- Introduce nullable tenant/workspace ownership, scoped permission associations and cross-reference constraints with explicit migrations. Preserve existing data/IDs and API compatibility.
+- Add revocable session state and a tested RLS/app-role strategy; only authorized users/workers can operate within their scope. Document privileged migration/maintenance behavior separately.
+- Generalize platform/node metadata through compatible extensions; do not rename existing servers/tenants tables/routes solely for branding or terminology. Publish any necessary versioned aliases and migration behavior before use.
+
+### 19.2 Security integration boundaries
+
+- File integrity monitoring reports configured path changes and evidence, not sensitive file contents.
+- Malware scanning integrates a maintained supported engine, with update/health reporting, resource controls and explicit quarantine/restore approval where supported. No silent external file upload.
+- Vulnerability scanning maps installed package/image versions to sourced findings and fix metadata; report stale/unavailable databases and uncertain applicability.
+- Runtime integration normalizes sourced host/container/Kubernetes detections with exact rule/source identity and permission/driver status. It does not imply full EDR or automatic exploit prevention.
+- Threat-intelligence enrichment adds source/time/confidence and handles unknown/unavailable/clean results honestly. It is not sufficient on its own for disruptive action.
+- Evaluate adapter licenses, version compatibility, permissions and resource usage during the implementing step. ClamAV, Trivy and Falco are examples rather than mandatory dependencies or already shipped functionality.
+
+### 19.3 Platform and action support
+
+- Linux uses its supported logs/journald/systemd/nftables interfaces. Windows uses native Event Logs, service/metrics/file interfaces and registered scoped actions. Never emulate generic remote shell execution.
+- Database scope is basic PostgreSQL/MySQL health, authentication and exposure/configuration findings. Docker scope includes inventory, lifecycle, health and selected configuration/runtime/vulnerability findings.
+- Kubernetes uses a dedicated scoped identity/operator and least-privileged namespace/RBAC configuration, not an assumed all-seeing host agent.
+- Document supported Postfix/Dovecot credential backends and PBX adapters. Password reset, message purge, trunk restriction and workload changes require exact target checks and appropriate approval; no action is reported successful when its executor/backend is unsupported.
+- External service credentials and real platform configuration are user-provided at deployment/testing time; test adapters must be labelled as such. Unknown interface details must be recorded and resolved rather than hidden behind placeholder results.
+
+### 19.4 Deployment and reports
+
+- One central Kella server can host dashboard/API/workers/Postgres/NATS/metrics beside another application with configurable ports, domains, storage and secrets. Remote agents/operators send normalized telemetry; mail/PBX services remain on their existing hosts.
+- Ship protected reports/exports, scheduled summaries, operational retention and backup/restore procedures. Scope factual evidence and AI context to authorized ownership and clearly label generated analysis.
+- Produce signed/versioned artifacts, verified installers, compatible updates and rollback instructions, including co-location and single-host failure limits.
+- Retain separate records for implemented code, automated integration evidence and user-run real-system verification. Hardware sizing remains a workload-based estimate until measured.
