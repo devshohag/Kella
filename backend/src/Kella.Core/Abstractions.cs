@@ -12,8 +12,10 @@ public interface IOrgContext
 public interface IEventBus
 {
     ValueTask PublishAsync(KellaEvent evt, CancellationToken ct);
-    IAsyncEnumerable<KellaEvent> SubscribeAsync(CancellationToken ct);
+    IAsyncEnumerable<EventDelivery> SubscribeAsync(CancellationToken ct);
 }
+
+public sealed record EventDelivery(KellaEvent Event, Func<CancellationToken, ValueTask> AcknowledgeAsync);
 
 /// <summary>A suggested action produced by a rule; turned into <see cref="KellaAction"/> by the playbook runner.</summary>
 public sealed record SuggestedAction(string Kind, IReadOnlyDictionary<string, string> Params, ActionMode Mode, string Label);

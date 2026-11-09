@@ -5,6 +5,11 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Kella.Api;
 using Kella.Api.Endpoints;
+using Kella.Core.Domain;
+using Kella.Infrastructure;
+using Kella.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Kella.Tests;
 
@@ -30,6 +35,46 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         var enrolled = (await res.Content.ReadFromJsonAsync<EnrollResponse>())!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", enrolled.AgentToken);
         return (client, enrolled);
+    }
+
+    [Fact]
+    public async Task Retried_batches_are_stored_once_with_server_scoped_tenant_attribution()
+    {
+        var (client, enrolled) = await EnrollAsync();
+        Guid organizationId;
+        var tenantId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+            organizationId = (await db.Servers.IgnoreQueryFilters().SingleAsync(s => s.Id == enrolled.ServerId)).OrganizationId;
+            scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
+            db.Tenants.Add(new Tenant { Id = tenantId, OrganizationId = organizationId, Name = "Mapped customer" });
+            db.Assets.Add(new Asset { Id = assetId, OrganizationId = organizationId, ServerId = enrolled.ServerId, TenantId = tenantId, Kind = AssetKind.Mailbox, Identifier = "bill@example.com" });
+            await db.SaveChangesAsync();
+        }
+        var now = DateTimeOffset.UtcNow;
+        var first = new EventBatch("0.1.0", enrolled.ServerId, now,
+            [new AgentEventDto("stable-id", now, "mail", "mail.auth_succeeded", "info", null, new() { ["user"] = "BILL@EXAMPLE.COM" })]);
+        (await client.PostAsJsonAsync("/api/agent/events", first)).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/agent/events", first)).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/agent/events", new EventBatch("0.1.0", enrolled.ServerId, now,
+            [new AgentEventDto("end-of-batch", now.AddSeconds(1), "server", "server.heartbeat", "info", null, [])]))).EnsureSuccessStatusCode();
+        using var read = _factory.Services.CreateScope();
+        read.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
+        var store = read.ServiceProvider.GetRequiredService<KellaDbContext>();
+        List<KellaEvent> events = [];
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            events = await store.Events.AsNoTracking().Where(e => e.ServerId == enrolled.ServerId).ToListAsync();
+            if (events.Count >= 2) break;
+            await Task.Delay(50);
+        }
+        Assert.Equal(2, events.Count);
+        var attributed = Assert.Single(events, e => e.Module == "mail");
+        Assert.Equal(tenantId, attributed.TenantId);
+        Assert.Equal(assetId, attributed.AssetId);
+        Assert.Null(Assert.Single(events, e => e.Module == "server").TenantId);
     }
 
     [Fact]

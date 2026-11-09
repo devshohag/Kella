@@ -7,18 +7,18 @@ namespace Kella.Infrastructure.Pipeline;
 
 /// <summary>
 /// Single-process event bus for development and Phase 0/1. Bounded so a flood cannot exhaust memory.
-/// TODO(Phase 1): add NatsEventBus implementing <see cref="IEventBus"/> on JetStream subject "kella.events".
+/// Non-durable local fallback only. Set Nats:Url to use JetStream across processes.
 /// </summary>
 public sealed class InProcessEventBus : IEventBus
 {
     private readonly Channel<KellaEvent> _channel = Channel.CreateBounded<KellaEvent>(
-        new BoundedChannelOptions(100_000) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
+        new BoundedChannelOptions(100_000) { FullMode = BoundedChannelFullMode.Wait, SingleReader = true });
 
     public ValueTask PublishAsync(KellaEvent evt, CancellationToken ct) => _channel.Writer.WriteAsync(evt, ct);
 
-    public async IAsyncEnumerable<KellaEvent> SubscribeAsync([EnumeratorCancellation] CancellationToken ct)
+    public async IAsyncEnumerable<EventDelivery> SubscribeAsync([EnumeratorCancellation] CancellationToken ct)
     {
         await foreach (var evt in _channel.Reader.ReadAllAsync(ct))
-            yield return evt;
+            yield return new EventDelivery(evt, _ => ValueTask.CompletedTask);
     }
 }

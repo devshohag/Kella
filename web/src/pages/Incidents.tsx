@@ -35,6 +35,8 @@ export function Incidents() {
 export function IncidentDetail() {
   const { id = '' } = useParams()
   const qc = useQueryClient()
+  const session = useQuery({ queryKey: ['me'], queryFn: api.me })
+  const canRespond = ['Owner', 'Admin', 'Responder'].includes(session.data?.role ?? '')
   const { data, error } = useQuery({ queryKey: ['incident', id], queryFn: () => api.incident(id), refetchInterval: 5_000 })
   const approve = useMutation({
     mutationFn: api.approveAction,
@@ -188,7 +190,7 @@ export function IncidentDetail() {
                     <div className="cap mono">{JSON.stringify(a.params)}</div>
                   )}
                 </div>
-                <button className="btn primary" onClick={() => approve.mutate(a.id)} disabled={approve.isPending}>Approve</button>
+                <button className="btn primary" onClick={() => approve.mutate(a.id)} disabled={!canRespond || approve.isPending}>Approve</button>
               </div>
             ))}
           </section>
@@ -210,7 +212,7 @@ export function IncidentDetail() {
                     <td><span className={`pill ${a.status === 'Succeeded' ? 'ok' : a.status === 'Failed' ? 'crit' : ''}`}>{a.status}</span></td>
                     <td style={{ textAlign: 'right' }}>
                       {a.kind === 'hold_sender' && ['Queued', 'Sent', 'Succeeded'].includes(a.status) && (
-                        <button className="btn" onClick={() => release.mutate(a.id)} disabled={release.isPending}>
+                        <button className="btn" onClick={() => release.mutate(a.id)} disabled={!canRespond || release.isPending}>
                           Release
                         </button>
                       )}

@@ -25,21 +25,37 @@ public sealed class RuleEngineService(
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        await foreach (var evt in bus.SubscribeAsync(ct))
+        await foreach (var delivery in bus.SubscribeAsync(ct))
         {
+            var evt = delivery.Event;
+            using var scope = scopes.CreateScope();
+            scope.ServiceProvider.GetRequiredService<OrgContext>().Set(evt.OrganizationId);
+            var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+            if (await db.Events.AnyAsync(e => e.Id == evt.Id && e.Ts == evt.Ts, ct))
+            {
+                await delivery.AcknowledgeAsync(ct);
+                continue;
+            }
             foreach (var rule in _rules.Where(r => r.EventTypes.Contains(evt.Type)))
             {
-                RuleMatch? match;
-                try { match = rule.Evaluate(evt); }
-                catch (Exception ex) { log.LogError(ex, "Rule {Rule} failed", rule.Code); continue; }
+                var match = rule.Evaluate(evt);
                 if (match is null) continue;
-
-                try { await PersistAsync(evt, match, ct); }
-                catch (Exception ex) { log.LogError(ex, "Persisting finding for {Rule} failed", rule.Code); }
+                // Retain this match during transient database failures; evaluating again mutates rule windows.
+                while (!ct.IsCancellationRequested)
+                {
+                    try { await PersistAsync(evt, match, ct); break; }
+                    catch (Exception ex) when (!ct.IsCancellationRequested)
+                    {
+                        log.LogError(ex, "Persisting finding for {Rule} failed; retrying", rule.Code);
+                        await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                    }
+                }
             }
+            db.Events.Add(evt);
+            await db.SaveChangesAsync(ct);
+            await delivery.AcknowledgeAsync(ct);
         }
     }
-
     public Task PersistMatchAsync(KellaEvent evt, RuleMatch match, CancellationToken ct = default) =>
         PersistAsync(evt, match, ct);
 

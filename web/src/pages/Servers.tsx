@@ -20,8 +20,8 @@ function buildSteps(server: ServerListItem | null): Step[] {
     {
       label: hasDetected
         ? `Services found: ${server.detected.join(', ')}`
-        : 'Detecting services…',
-      status: online && hasDetected ? 'done' : online ? 'active' : 'waiting',
+        : server.guards.length ? 'No additional services found' : 'Detecting services…',
+      status: online && server.guards.length ? 'done' : online ? 'active' : 'waiting',
     },
     {
       label:
@@ -45,17 +45,17 @@ function LiveDetection({ serverId }: { serverId: string }) {
       try {
         const data = JSON.parse(e.data) as ServerListItem
         setServer(data)
-        if (data.status === 'Online') {
+        if (data.status === 'Online' && data.guards.length > 0) {
           setDone(true)
           es.close()
         }
       } catch { /* ignore */ }
     }
-    es.onerror = () => { es.close(); setDone(true) }
+    es.onerror = () => { es.close() }
     return () => es.close()
   }, [serverId])
 
-  const steps = buildSteps(done ? server : server)
+  const steps = buildSteps(server)
 
   return (
     <div className={styles.detection}>
@@ -83,21 +83,16 @@ function LiveDetection({ serverId }: { serverId: string }) {
 
 export function Servers() {
   const servers = useQuery({ queryKey: ['servers'], queryFn: api.servers, refetchInterval: 5_000 })
+  const session = useQuery({ queryKey: ['me'], queryFn: api.me })
+  const canRespond = ['Owner', 'Admin', 'Responder'].includes(session.data?.role ?? '')
   const [key, setKey] = useState<EnrollmentKey | null>(null)
   const [copied, setCopied] = useState(false)
-  const [watchId, setWatchId] = useState<string | null>(null)
+  const enrollment = useQuery({ queryKey: ['enrollmentServer', key?.id], queryFn: () => api.enrollmentServer(key!.id), enabled: !!key, refetchInterval: 2_000 })
+  const watchId = enrollment.data?.id
   const create = useMutation({
     mutationFn: api.createEnrollmentKey,
-    onSuccess: (k) => { setKey(k); setCopied(false); setWatchId(null) },
+    onSuccess: (k) => { setKey(k); setCopied(false) },
   })
-
-  // when a new server appears that matches our pending key, start watching it
-  useEffect(() => {
-    if (!key || watchId) return
-    // find newest server not yet watched — just take the first pending/online one
-    const newest = servers.data?.find((s) => s.status === 'Pending' || s.status === 'Online')
-    if (newest) setWatchId(newest.id)
-  }, [key, servers.data, watchId])
 
   return (
     <div className="page">
@@ -109,11 +104,12 @@ export function Servers() {
       <section className="panel">
         <div className="panel-head">
           <h2>Add a server</h2>
-          <button className="btn primary" onClick={() => create.mutate()} disabled={create.isPending}>
+          <button className="btn primary" onClick={() => create.mutate()} disabled={!canRespond || create.isPending}>
             {create.isPending ? 'Creating…' : 'Create install command'}
           </button>
         </div>
         {create.error && <div className="error">Could not create a key: {create.error.message}</div>}
+        {enrollment.error && <div className="error">Could not check enrollment: {enrollment.error.message}</div>}
         {key ? (
           <div className={styles.installBlock}>
             <div className={styles.installCmd}>

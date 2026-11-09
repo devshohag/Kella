@@ -23,14 +23,11 @@ import (
 	"github.com/devshohag/kella/agent/internal/detect"
 	"github.com/devshohag/kella/agent/internal/model"
 	"github.com/devshohag/kella/agent/internal/parsers"
+	"github.com/devshohag/kella/agent/internal/queue"
 	"github.com/devshohag/kella/agent/internal/tail"
 )
 
 const Version = "0.1.0"
-
-// maxBuffered caps events held in memory while the cloud is unreachable.
-// TODO(Phase 1): spill to disk under StatePath/queue (max 100 MB, SPEC §8.6).
-const maxBuffered = 50_000
 
 type Agent struct {
 	cfg      *config.Config
@@ -38,8 +35,7 @@ type Agent struct {
 	runner   *actuators.Runner
 	serverID string
 
-	mu  sync.Mutex
-	buf []model.Event
+	queue *queue.Queue
 }
 
 func New(cfg *config.Config) (*Agent, error) {
@@ -52,7 +48,11 @@ func New(cfg *config.Config) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{cfg: cfg, api: client.New(cfg.CloudURL, ""), runner: runner}, nil
+	q, err := queue.Open(filepath.Join(cfg.StatePath, "queue"))
+	if err != nil {
+		return nil, err
+	}
+	return &Agent{cfg: cfg, api: client.New(cfg.CloudURL, ""), runner: runner, queue: q}, nil
 }
 
 func (a *Agent) Run(ctx context.Context) error {
@@ -187,14 +187,10 @@ func (a *Agent) push(ev model.Event) {
 	if ev.ID == "" {
 		ev.ID = newID()
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if len(a.buf) >= maxBuffered {
-		a.buf = a.buf[1:]
+	if err := a.queue.Push(ev); err != nil {
+		slog.Error("persist event", "err", err)
 	}
-	a.buf = append(a.buf, ev)
 }
-
 func (a *Agent) flushLoop(ctx context.Context) {
 	t := time.NewTicker(a.cfg.FlushInterval)
 	defer t.Stop()
@@ -209,23 +205,22 @@ func (a *Agent) flushLoop(ctx context.Context) {
 }
 
 func (a *Agent) flush(ctx context.Context) {
-	a.mu.Lock()
-	n := min(len(a.buf), 1000)
-	batch := append([]model.Event(nil), a.buf[:n]...)
-	a.mu.Unlock()
-	if n == 0 {
-		return
-	}
-	err := a.api.SendEvents(ctx, model.EventBatch{AgentVersion: Version, ServerID: a.serverID, SentAt: time.Now().UTC(), Events: batch})
+	batch, err := a.queue.Peek()
 	if err != nil {
-		slog.Warn("send events", "err", err, "buffered", n)
+		slog.Error("read event queue", "err", err)
 		return
 	}
-	a.mu.Lock()
-	a.buf = a.buf[n:]
-	a.mu.Unlock()
+	if len(batch.Events) == 0 {
+		return
+	}
+	if err := a.api.SendEvents(ctx, model.EventBatch{AgentVersion: Version, ServerID: a.serverID, SentAt: time.Now().UTC(), Events: batch.Events}); err != nil {
+		slog.Warn("send events", "err", err, "buffered", len(batch.Events))
+		return
+	}
+	if err := a.queue.Ack(batch); err != nil {
+		slog.Error("acknowledge event queue", "err", err)
+	}
 }
-
 func (a *Agent) commandLoop(ctx context.Context) {
 	for ctx.Err() == nil {
 		cmds, err := a.api.PollCommands(ctx, 30)

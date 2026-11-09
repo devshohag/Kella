@@ -1,0 +1,23 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { api, type AlertRoute } from '../api'
+
+export function Alerts() {
+  const qc = useQueryClient()
+  const query = useQuery({ queryKey: ['alertSettings'], queryFn: api.alertSettings })
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me })
+  const canEdit = me.data?.role === 'Owner' || me.data?.role === 'Admin'
+  const [draft, setDraft] = useState<AlertRoute[] | null>(null)
+  const save = useMutation({ mutationFn: api.saveAlertSettings, onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['alertSettings'] }); setDraft(null) } })
+  const test = useMutation({ mutationFn: api.testAlert })
+  const routes = draft ?? query.data?.routes ?? []
+  return <div className="page"><div><h1>Alert settings</h1><p className="sub">Choose which channels receive each severity. Dashboard alerts are always enabled.</p></div>
+    {query.error && <p className="error">{query.error.message}</p>}
+    <section className="panel"><h2>Severity and channels</h2><table><thead><tr><th>Severity</th>{['dashboard','telegram','email','whatsapp','voice'].map(c => <th key={c}>{c === 'whatsapp' ? 'WhatsApp' : c[0].toUpperCase() + c.slice(1)}</th>)}</tr></thead><tbody>{routes.map(route => <tr key={route.severity}><td>{route.severity}</td>{['dashboard','telegram','email','whatsapp','voice'].map(channel => <td key={channel}><input type="checkbox" aria-label={`${route.severity} ${channel}`} checked={route.channels.includes(channel)} disabled={!canEdit || channel === 'dashboard' || save.isPending || !query.data?.supportedChannels.includes(channel)} onChange={e => { setDraft(routes.map(r => r.severity === route.severity ? { ...r, channels: e.target.checked ? [...r.channels, channel] : r.channels.filter(c => c !== channel) } : r)); save.reset() }} /></td>)}</tr>)}</tbody></table>
+      <p className="cap">Telegram is available. Email, WhatsApp and voice delivery are pending their integrations.</p>
+      {canEdit && <button className="btn primary" disabled={!draft || save.isPending} onClick={() => save.mutate(routes)}>Save alert routing</button>}
+      {save.error && <p className="error">{save.error.message}</p>}{save.isSuccess && <p role="status">Alert routing saved.</p>}
+    </section>
+    {canEdit && <section className="panel"><h2>Test Telegram</h2><p className="sub">Send a test to the Telegram chat registered on your account.</p><button className="btn" disabled={test.isPending} onClick={() => test.mutate()}>Send test alert</button>{test.error && <p className="error">{test.error.message}</p>}{test.isSuccess && <p role="status">Test alert sent.</p>}</section>}
+  </div>
+}

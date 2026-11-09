@@ -65,6 +65,7 @@ public static class AgentEndpoints
         {
             OrganizationId = key.OrganizationId, ActorType = "agent", ActorId = server.Id.ToString(),
             Verb = "server.enrolled", Target = $"server:{server.Id}",
+            DataJson = System.Text.Json.JsonSerializer.Serialize(new { enrollmentKeyId = key.Id }),
         });
         await db.SaveChangesAsync(ct);
         return Results.Ok(new EnrollResponse(server.Id, token, signer.PublicKeyBase64));
@@ -86,13 +87,17 @@ public static class AgentEndpoints
         var server = AgentAuthFilter.CurrentServer(http);
         if (batch.ServerId != server.Id) return Results.Problem("serverId does not match token.", statusCode: 403);
         if (batch.Events.Count > MaxEventsPerBatch) return Results.Problem($"Max {MaxEventsPerBatch} events per batch.", statusCode: 413);
+        if (batch.Events.Any(e => string.IsNullOrWhiteSpace(e.Id) || string.IsNullOrWhiteSpace(e.Type) || string.IsNullOrWhiteSpace(e.Module)))
+            return Results.Problem("Every event requires an id, type and module.", statusCode: 400);
 
+        var assets = await db.Assets.AsNoTracking().Where(a => a.ServerId == server.Id).ToListAsync(ct);
         var accepted = 0;
         foreach (var e in batch.Events)
         {
             if (string.IsNullOrWhiteSpace(e.Type) || string.IsNullOrWhiteSpace(e.Module)) continue;
             var evt = new KellaEvent
             {
+                Id = EventIdentity(server.Id, e.Id),
                 OrganizationId = server.OrganizationId,
                 ServerId = server.Id,
                 Ts = e.Ts,
@@ -102,7 +107,7 @@ public static class AgentEndpoints
                 SourceIp = e.SourceIp,
                 Attrs = e.Attrs ?? [],
             };
-            // TODO(Phase 2): resolve TenantId from Attrs (mailbox/site/domain) via the assets table.
+            EventAttribution.Apply(evt, assets);
             await bus.PublishAsync(evt, ct);
             accepted++;
         }
@@ -114,6 +119,13 @@ public static class AgentEndpoints
         await db.SaveChangesAsync(ct);
 
         return Results.Ok(new { accepted });
+    }
+
+    // Wire IDs can be ULIDs or agent-generated hex. Preserve their identity across retried batches.
+    private static Guid EventIdentity(Guid serverId, string id)
+    {
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{serverId}:{id}"));
+        return new Guid(hash.AsSpan(0, 16));
     }
 
     /// <summary>Long-poll: returns as soon as commands exist, or an empty list after <paramref name="wait"/> seconds.</summary>

@@ -77,7 +77,7 @@ Key decisions:
 |---|---|
 | Backend | .NET 10, ASP.NET Core minimal APIs, EF Core 10, Npgsql |
 | Workers | .NET 10 `BackgroundService` in `Kella.Worker` |
-| Event bus | NATS JetStream (`NATS.Net` client). Phase 1 may use an in-process `Channel<T>` behind `IEventBus`. |
+| Event bus | NATS JetStream (`NATS.Net` client), file-backed durable consumer with explicit acknowledgement. An in-process `Channel<T>` is a non-durable local development fallback only. |
 | Database | PostgreSQL 16 |
 | Metrics | VictoriaMetrics (Prometheus remote-write compatible) |
 | Agent | Go 1.24, single static binary, no CGO, systemd service |
@@ -169,6 +169,8 @@ Event types required in Phase 1 (names are stable API — never rename):
 
 Raw logs never leave the server in Phase 1. The agent parses locally and sends normalized events or 1-minute rollups.
 
+Ingest resolves tenant and asset from organization- and server-scoped asset mappings. Exact mailbox/site/trunk identifiers take precedence; mailboxes and sites may fall back to a mapped domain. Unknown identifiers stay unattributed. Wire event IDs remain stable across upload retries; JetStream and the event store suppress duplicate delivery. The worker acknowledges only after rule processing and event storage complete.
+
 ---
 
 ## 8. Agent (Go)
@@ -219,6 +221,8 @@ Safety rules: never block IPs in the allowlist (`/etc/kella/allowlist` + org all
 
 ### 8.6 Resource budget
 < 50 MB RSS, < 1% CPU average on a 4-core server. Buffer events on disk (`/var/lib/kella/queue`, max 100 MB) when the cloud is unreachable.
+
+The agent persists events before upload and removes only the successfully uploaded batch. At 100 MB, new events are rejected with an error log; already queued events are preserved. Upload batches are bounded by count and uncompressed size.
 
 ---
 
@@ -348,6 +352,7 @@ Dashboard API (JWT cookie, organization scoped):
 POST /api/auth/login | /api/auth/refresh | /api/auth/logout
 GET  /api/overview                       # counts, tenant grid states, active incidents
 GET  /api/servers | /api/servers/{id}
+GET  /api/servers/enrollment-keys/{id}/server # server enrolled using this key, for live setup status
 POST /api/servers/enrollment-keys
 GET  /api/tenants | /api/tenants/{id}
 POST /api/tenants | PUT /api/tenants/{id}
@@ -359,7 +364,10 @@ GET  /api/mail/summary | /api/web/sites/{id}/traffic
 GET  /api/settings/alerts | PUT /api/settings/alerts
 POST /api/settings/alerts/test
 GET  /api/audit
+GET  /api/guards/{module}                # mail, web or voice activity, assets and active incidents
 ```
+
+Dashboard infrastructure actions require Owner, Admin or Responder. Tenant/asset and alert-routing writes require Owner or Admin; Viewers have read-only access. Guard activity pages expose received data; adding these pages does not mark later-phase collectors, classifiers or external integrations complete.
 Webhooks in: `POST /api/hooks/telegram`, `POST /api/hooks/whatsapp` (verify signatures).
 
 All list endpoints: cursor pagination `?cursor=&limit=` (max 200). Errors: RFC 7807 problem+json.

@@ -1,0 +1,70 @@
+using Kella.Core;
+using Kella.Core.Domain;
+using Kella.Infrastructure;
+using Kella.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kella.Api.Endpoints;
+
+public sealed record AlertRouteInput(string Severity, List<string> Channels);
+public sealed record AlertSettingsInput(List<AlertRouteInput> Routes);
+
+public static class GuardEndpoints
+{
+    public static void MapGuardEndpoints(this WebApplication app, bool requireAuth)
+    {
+        var g = app.MapGroup("/api").AddEndpointFilter<RequireOrgFilter>();
+        if (requireAuth) g.RequireAuthorization();
+        g.MapGet("/guards/{module}", async (string module, KellaDbContext db, CancellationToken ct) =>
+        {
+            if (module is not ("mail" or "web" or "voice")) return Results.NotFound();
+            var since = DateTimeOffset.UtcNow.AddHours(-24);
+            var events = await db.Events.AsNoTracking().Where(e => e.Module == module && e.Ts >= since)
+                .OrderByDescending(e => e.Ts).Take(200).ToListAsync(ct);
+            var incidents = await db.Incidents.AsNoTracking().Where(i => (i.Type == module || i.Type.StartsWith(module + ".")) && i.Status != IncidentStatus.Resolved)
+                .OrderByDescending(i => i.OpenedAt).Take(50).ToListAsync(ct);
+            var servers = await db.Servers.AsNoTracking().ToListAsync(ct);
+            var assets = await db.Assets.AsNoTracking().Where(a => a.Kind == (module == "mail" ? AssetKind.Mailbox : module == "web" ? AssetKind.Site : AssetKind.SipTrunk)).ToListAsync(ct);
+            var reputation = module == "mail" ? await db.IpReputations.AsNoTracking().ToListAsync(ct) : [];
+            return Results.Ok(new { events, incidents, assets, reputation, servers = servers.Where(s => s.Guards.Contains(module, StringComparer.OrdinalIgnoreCase)).Select(s => new { s.Id, s.Name, s.Status }), since });
+        });
+        g.MapGet("/settings/alerts", async (KellaDbContext db, CancellationToken ct) =>
+        {
+            var saved = await db.AlertRoutes.AsNoTracking().ToListAsync(ct);
+            string[] Defaults(Severity severity) => severity switch { Severity.Info => ["dashboard"], Severity.Warning => ["dashboard", "telegram"], Severity.Critical => ["dashboard", "telegram", "email", "whatsapp"], _ => ["dashboard", "telegram", "email", "whatsapp", "voice"] };
+            var routes = Enum.GetValues<Severity>().Select(s => new AlertRouteInput(s.ToString(), saved.FirstOrDefault(r => r.Severity == s)?.Channels ?? Defaults(s).ToList()));
+            return Results.Ok(new { routes, supportedChannels = new[] { "dashboard", "telegram" } });
+        });
+        var admin = g.MapGroup("").AddEndpointFilter<AdminFilter>();
+        admin.MapPut("/settings/alerts", async (AlertSettingsInput input, KellaDbContext db, OrgContext org, HttpContext http, CancellationToken ct) =>
+        {
+            var allowed = new[] { "dashboard", "telegram", "email", "whatsapp", "voice" };
+            if (input.Routes.Count != 4 || input.Routes.Select(r => r.Severity).Distinct(StringComparer.OrdinalIgnoreCase).Count() != 4 ||
+                input.Routes.Any(r => !Enum.TryParse<Severity>(r.Severity, true, out var s) || !Enum.IsDefined(s) || r.Channels.Any(c => !allowed.Contains(c))))
+                return Results.Problem("Provide each severity once and valid channels.", statusCode: 400);
+            var rows = await db.AlertRoutes.ToListAsync(ct);
+            foreach (var route in input.Routes)
+            {
+                var severity = Enum.Parse<Severity>(route.Severity, true);
+                var row = rows.FirstOrDefault(r => r.Severity == severity);
+                if (row is null) { row = new AlertRoute { OrganizationId = org.OrganizationId!.Value, Severity = severity }; db.AlertRoutes.Add(row); }
+                row.Channels = route.Channels.Append("dashboard").Distinct().ToList();
+                row.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+            TenantEndpoints.Audit(db, org.OrganizationId!.Value, http, "alerts.updated", "alert_routes");
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+        admin.MapPost("/settings/alerts/test", async (KellaDbContext db, HttpContext http, IEnumerable<IAlertChannel> channels, CancellationToken ct) =>
+        {
+            var id = http.User.FindFirst("sub")?.Value;
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Id.ToString() == id, ct);
+            if (user is null || string.IsNullOrWhiteSpace(user.TelegramChatId)) return Results.Problem("Your account needs a registered Telegram chat ID.", statusCode: 400);
+            var channel = channels.First(c => c.Kind == AlertChannelKind.Telegram);
+            await channel.SendAsync(user, new AlertMessage(Guid.Empty, 0, Severity.Info, "Test alert", "Your Telegram alert connection is working.", []), ct);
+            TenantEndpoints.Audit(db, user.OrganizationId, http, "alerts.tested", "telegram");
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+    }
+}

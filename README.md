@@ -37,6 +37,14 @@ docker compose up -d --build          # Postgres, NATS, VictoriaMetrics, API, wo
 
 Sign in at http://localhost:8080/login as `owner@example.com` / `kella-dev-password`; the first sign-in sets up two-factor authentication. The compose API runs with `Kella__DevOrg__Enabled=false` so the real login path is exercised.
 
+Compose uses `Nats__Url=nats://nats:4222` and `Kella__RunPipelineInApi=false`: the API waits for JetStream persistence before accepting events, and the standalone worker acknowledges after processing and storing them. The NATS data volume retains pending events across restarts. The no-Docker development setup above uses a non-durable in-process bus; do not run a separate worker in that mode. A standalone worker requires both `Nats__Url` and `ConnectionStrings__Postgres`.
+
+The Linux agent stores pending uploads under `<statePath>/queue` (100 MB maximum), replays them after restart, and removes them only after a successful HTTP response. A full queue preserves old events and logs rejected new events.
+
+Owners and Admins can create tenants, map assets to servers and save alert routing. Responders can approve/release infrastructure actions; Viewers can read dashboards. Mail, Web and Voice screens show received activity and active incidents. Later-phase collectors and external integrations remain tracked in SPEC §17.
+
+If Windows reserves the default development ports, start the API with `--urls http://localhost:19080`, set `KELLA_API_URL=http://localhost:19080` for Vite, and run `npm run dev -- --port 19173`.
+
 ## Check everything
 
 ```bash

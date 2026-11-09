@@ -25,10 +25,10 @@ import (
 )
 
 var (
-	ErrUnsigned    = errors.New("command is not signed or signature is invalid")
-	ErrExpired     = errors.New("command expired")
-	ErrUnknownKind = errors.New("unknown command kind")
-	ErrAllowlisted = errors.New("ip is allowlisted")
+	ErrUnsigned      = errors.New("command is not signed or signature is invalid")
+	ErrExpired       = errors.New("command expired")
+	ErrUnknownKind   = errors.New("unknown command kind")
+	ErrAllowlisted   = errors.New("ip is allowlisted")
 	ErrInvalidSender = errors.New("invalid sender email address")
 
 	// strictEmail matches standard mailbox addresses without quotes, backticks, spaces, or shell metacharacters
@@ -36,23 +36,23 @@ var (
 )
 
 type Runner struct {
-	mu            sync.Mutex
-	DryRun        bool
-	RequireSigned bool
-	PublicKey     ed25519.PublicKey
-	allow         []*net.IPNet
-	Exec          func(ctx context.Context, name string, args ...string) (string, error)
-	Now           func() time.Time
+	mu               sync.Mutex
+	DryRun           bool
+	RequireSigned    bool
+	PublicKey        ed25519.PublicKey
+	allow            []*net.IPNet
+	Exec             func(ctx context.Context, name string, args ...string) (string, error)
+	Now              func() time.Time
 	SenderAccessPath string // default "/etc/postfix/sender_access"
 }
 
 // NewRunner builds a runner. cloudHost is always allowlisted so the agent never cuts itself off.
 func NewRunner(dryRun, requireSigned bool, pubKeyB64 string, allowlist []string, cloudHost string) (*Runner, error) {
 	r := &Runner{
-		DryRun:        dryRun,
-		RequireSigned: requireSigned,
-		Exec:          runCmd,
-		Now:           time.Now,
+		DryRun:           dryRun,
+		RequireSigned:    requireSigned,
+		Exec:             runCmd,
+		Now:              time.Now,
 		SenderAccessPath: "/etc/postfix/sender_access",
 	}
 	if pubKeyB64 != "" {

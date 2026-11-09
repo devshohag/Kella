@@ -27,7 +27,11 @@ public static class DependencyInjection
             else o.UseNpgsql(cs);
         });
 
-        services.AddSingleton<IEventBus, InProcessEventBus>();
+        var natsUrl = config["Nats:Url"];
+        if (!string.IsNullOrWhiteSpace(natsUrl) && string.IsNullOrWhiteSpace(cs))
+            throw new InvalidOperationException("A shared Postgres connection is required when Nats:Url is configured.");
+        if (string.IsNullOrWhiteSpace(natsUrl)) services.AddSingleton<IEventBus, InProcessEventBus>();
+        else services.AddSingleton<IEventBus>(_ => new NatsEventBus(natsUrl));
         services.AddSingleton<CommandSigner>();
         services.AddSingleton<IDnsResolver, SystemDnsResolver>();
         services.AddSingleton<DbBaselineProvider>();

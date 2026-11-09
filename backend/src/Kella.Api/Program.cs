@@ -121,6 +121,8 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapAuthEndpoints();
 app.MapAgentEndpoints();
 app.MapDashboardEndpoints(requireAuth: !devBypass);
+app.MapTenantEndpoints(requireAuth: !devBypass);
+app.MapGuardEndpoints(requireAuth: !devBypass);
 app.MapWebhookEndpoints();
 
 app.Run();

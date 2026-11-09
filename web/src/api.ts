@@ -33,6 +33,7 @@ export interface ServerListItem {
 }
 
 export interface EnrollmentKey {
+  id: string
   key: string
   expiresAt: string
   installCommand: string
@@ -87,6 +88,19 @@ export interface TotpSetup {
   otpauthUri: string
 }
 
+export interface Tenant { id: string; name: string; contactEmail: string | null; plan: string; status: string }
+export interface Asset { id: string; tenantId: string; serverId: string; kind: string; identifier: string }
+export interface GuardData {
+  events: IncidentEvent[]
+  incidents: { id: string; number: number; title: string; severity: Severity; status: IncidentStatus }[]
+  assets: Asset[]
+  servers: { id: string; name: string; status: string }[]
+  reputation: { id: string; ip: string; listed: boolean; updatedAt: string }[]
+  since: string
+}
+export interface AlertRoute { severity: Severity; channels: string[] }
+export interface AlertSettings { routes: AlertRoute[]; supportedChannels: string[] }
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { credentials: 'include', headers: { 'Content-Type': 'application/json' }, ...init })
   if (!res.ok) {
@@ -101,6 +115,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  tenants: () => request<Tenant[]>('/api/tenants'),
+  tenant: (id: string) => request<{ tenant: Tenant; assets: Asset[] }>(`/api/tenants/${id}`),
+  createTenant: (input: { name: string; contactEmail: string }) => request<Tenant>('/api/tenants', { method: 'POST', body: JSON.stringify(input) }),
+  addAsset: (input: { tenantId: string; serverId: string; kind: string; identifier: string }) => request<Asset>(`/api/tenants/${input.tenantId}/assets`, { method: 'POST', body: JSON.stringify(input) }),
+  guard: (module: string) => request<GuardData>(`/api/guards/${module}`),
+  alertSettings: () => request<AlertSettings>('/api/settings/alerts'),
+  saveAlertSettings: (routes: AlertRoute[]) => request<void>('/api/settings/alerts', { method: 'PUT', body: JSON.stringify({ routes }) }),
+  testAlert: () => request<void>('/api/settings/alerts/test', { method: 'POST' }),
   me: () => request<AuthUser>('/api/auth/me'),
   login: (email: string, password: string, totpCode?: string) =>
     request<LoginResult>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password, totpCode: totpCode || null }) }),
@@ -113,6 +135,7 @@ export const api = {
   servers: () => request<ServerListItem[]>('/api/servers'),
   server: (id: string) => request<ServerListItem>(`/api/servers/${id}`),
   createEnrollmentKey: () => request<EnrollmentKey>('/api/servers/enrollment-keys', { method: 'POST' }),
+  enrollmentServer: async (id: string) => (await request<ServerListItem | undefined>(`/api/servers/enrollment-keys/${id}/server`)) ?? null,
   incidents: (status?: IncidentStatus, type?: string) => {
     const params = new URLSearchParams()
     if (status) params.set('status', status)

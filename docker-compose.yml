@@ -28,12 +28,14 @@ services:
     volumes: [vmdata:/victoria-metrics-data]
 
   api:
+    restart: unless-stopped
     build: { context: ./backend, args: { PROJECT: Kella.Api } }
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:5080
       ConnectionStrings__Postgres: Host=postgres;Database=kella;Username=kella;Password=kella-dev-password
-      Kella__RunPipelineInApi: "true"
+      Kella__RunPipelineInApi: "false"
+      Nats__Url: nats://nats:4222
       Kella__DevOrg__Enabled: "false" # exercise the real login page
       Kella__Jwt__Key: kella-compose-only-signing-key-32-bytes
       Kella__Jwt__SecureCookies: "false" # local stack is plain HTTP
@@ -47,12 +49,13 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
 
-  # Until NatsEventBus exists (Phase 1) the API runs the pipeline in-process; the worker is part of
-  # the required full stack and starts idle, ready to host consumers once the bus is wired.
+  # JetStream persists events between the API and this worker.
   worker:
+    restart: unless-stopped
     build: { context: ./backend, args: { PROJECT: Kella.Worker } }
     environment:
       DOTNET_ENVIRONMENT: Development
+      Kella__Commands__PrivateKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
       ConnectionStrings__Postgres: Host=postgres;Database=kella;Username=kella;Password=kella-dev-password
       Nats__Url: nats://nats:4222
     depends_on:

@@ -7,14 +7,14 @@ const nav = [
   { to: '/', label: 'Overview', end: true },
   { to: '/incidents', label: 'Incidents' },
   { to: '/servers', label: 'Servers' },
-  { to: '/tenants', label: 'Tenants', todo: true },
+  { to: '/tenants', label: 'Tenants' },
 ]
 const guards = [
-  { to: '/mail', label: 'Mail Guard', todo: true },
-  { to: '/web', label: 'Web Guard', todo: true },
-  { to: '/voice', label: 'Voice Guard', todo: true },
+  { to: '/mail', label: 'Mail Guard' },
+  { to: '/web', label: 'Web Guard' },
+  { to: '/voice', label: 'Voice Guard' },
 ]
-const settings = [{ to: '/settings/alerts', label: 'Alerts', todo: true }]
+const settings = [{ to: '/settings/alerts', label: 'Alerts' }]
 
 function Item({ to, label, end, todo }: { to: string; label: string; end?: boolean; todo?: boolean }) {
   return (
