@@ -43,17 +43,15 @@ public static class AuthEndpoints
         CancellationToken ct)
     {
         var email = req.Email.Trim().ToLowerInvariant();
-        // Login has no organization yet; the email lookup is the only cross-tenant read in auth (CLAUDE.md rule 5).
-        var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Email == email, ct);
-        if (user is null || !await db.IsOrganizationActiveAsync(user.OrganizationId, ct))
+        var organizationId = await CredentialOrganization.LoginAsync(db, email, ct);
+        if (organizationId is not Guid id || !await db.IsOrganizationActiveAsync(id, ct))
             return Results.Problem("Email or password is incorrect.", statusCode: 401);
 
         // A login can replace a browser session from another organization.
         using var loginScope = http.RequestServices.CreateScope();
-        loginScope.ServiceProvider.GetRequiredService<OrgContext>().Set(user.OrganizationId);
+        loginScope.ServiceProvider.GetRequiredService<OrgContext>().Set(id);
         db = loginScope.ServiceProvider.GetRequiredService<KellaDbContext>();
-        var userId = user.Id;
-        user = await db.Users.SingleOrDefaultAsync(u => u.Id == userId, ct);
+        var user = await db.Users.SingleOrDefaultAsync(u => u.Email == email, ct);
         if (user is null) return Results.Problem("Email or password is incorrect.", statusCode: 401);
 
         var now = DateTimeOffset.UtcNow;

@@ -35,6 +35,10 @@ public sealed class OwnershipPostgresTests
         var tenant = new Tenant { OrganizationId = first.Id, Name = "Existing customer" };
         var foreignTenant = new Tenant { OrganizationId = second.Id, Name = "Other customer" };
         var legacyId = Guid.NewGuid();
+        var viewer = new User { OrganizationId = first.Id, Name = "Viewer", Email = "runtime@test.local", Role = UserRole.Viewer };
+        const string password = "runtime-test-password";
+        const string enrollment = "runtime-test-enrollment";
+        viewer.PasswordHash = new Microsoft.AspNetCore.Identity.PasswordHasher<User>().HashPassword(viewer, password);
         await using (var oldDb = new KellaDbContext(options, new OrgContext()))
         {
             await oldDb.GetService<IMigrator>().MigrateAsync("20261113013038_AddOrganizationDisabledAt");
@@ -44,6 +48,61 @@ public sealed class OwnershipPostgresTests
                 INSERT INTO assets ("Id", "OrganizationId", "TenantId", "ServerId", "Kind", "Identifier", "Meta", "CreatedAt", "UpdatedAt")
                 VALUES ({legacyId}, {first.Id}, {tenant.Id}, {server.Id}, 2, 'existing.example', jsonb_build_object(), now(), now())
                 """);
+        }
+
+        await using (var ownerDb = new KellaDbContext(options, new OrgContext()))
+        {
+            await ownerDb.Database.MigrateAsync();
+            ownerDb.Users.Add(viewer);
+            ownerDb.EnrollmentKeys.Add(new EnrollmentKey
+            {
+                OrganizationId = first.Id, KeyHash = Kella.Infrastructure.Security.Tokens.Hash(enrollment),
+                UsesLeft = 1, ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+            });
+            await ownerDb.SaveChangesAsync();
+            await ownerDb.Database.ExecuteSqlRawAsync("""
+                CREATE ROLE runtime_api LOGIN PASSWORD 'test-only' NOSUPERUSER NOBYPASSRLS;
+                CREATE ROLE kella_runtime NOLOGIN;
+                GRANT kella_runtime TO runtime_api;
+                """);
+            var directory = new DirectoryInfo(AppContext.BaseDirectory);
+            while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "deploy", "postgres-runtime-grants.sql")))
+                directory = directory.Parent;
+            Assert.NotNull(directory);
+            await ownerDb.Database.ExecuteSqlRawAsync(await File.ReadAllTextAsync(
+                Path.Combine(directory.FullName, "deploy", "postgres-runtime-grants.sql")));
+        }
+
+        var runtimeConnection = new NpgsqlConnectionStringBuilder(connection)
+        {
+            Username = "runtime_api", Password = "test-only", MaxPoolSize = 1,
+        }.ConnectionString;
+        using (var runtimeFactory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Development");
+            builder.UseSetting("ConnectionStrings:Postgres", runtimeConnection);
+            builder.UseSetting("Nats:Url", "");
+            builder.UseSetting("Kella:DevOrg:Enabled", "false");
+            builder.UseSetting("Kella:RunPipelineInApi", "false");
+            builder.UseSetting("Kella:Database:UseRestrictedRole", "true");
+            builder.UseSetting("Kella:Jwt:SecureCookies", "false");
+            builder.UseSetting("Kella:Commands:PrivateKey", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+        }))
+        using (var runtimeClient = runtimeFactory.CreateClient())
+        {
+            runtimeClient.DefaultRequestHeaders.Add("X-Kella-Request", "1");
+            Assert.Equal(HttpStatusCode.Unauthorized, (await runtimeClient.PostAsJsonAsync("/api/auth/login",
+                new LoginRequest("unknown@test.local", password, null))).StatusCode);
+            (await runtimeClient.PostAsJsonAsync("/api/auth/login", new LoginRequest(viewer.Email, password, null))).EnsureSuccessStatusCode();
+            Assert.Equal(viewer.Id, (await runtimeClient.GetFromJsonAsync<AuthUserDto>("/api/auth/me"))!.Id);
+            Assert.Equal(server.Id, Assert.Single((await runtimeClient.GetFromJsonAsync<ServerListItem[]>("/api/servers"))!).Id);
+            using var agent = runtimeFactory.CreateClient();
+            var enrolled = await agent.PostAsJsonAsync("/api/agent/enroll",
+                new EnrollRequest(enrollment, "runtime-agent", "linux", 2, 1024, null, "test"));
+            enrolled.EnsureSuccessStatusCode();
+            var credentials = (await enrolled.Content.ReadFromJsonAsync<EnrollResponse>())!;
+            agent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
+            (await agent.GetAsync("/api/agent/commands")).EnsureSuccessStatusCode();
         }
 
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>

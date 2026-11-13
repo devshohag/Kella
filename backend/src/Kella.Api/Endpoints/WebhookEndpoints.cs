@@ -85,14 +85,15 @@ public static class WebhookEndpoints
             if (string.IsNullOrWhiteSpace(text))
                 return Results.Ok();
 
-            // Find user by Telegram chat ID (bypass org query filter)
-            var user = await db.Users.IgnoreQueryFilters()
+            var organizationId = await CredentialOrganization.TelegramAsync(db, chatId, ct);
+            if (organizationId is not Guid id || !await db.IsOrganizationActiveAsync(id, ct))
+                return Results.Ok();
+            org.Set(id);
+            var user = await db.Users
                 .FirstOrDefaultAsync(u => u.TelegramChatId == chatId, ct);
 
-            if (user is null || user.Role == UserRole.Viewer || !await db.IsOrganizationActiveAsync(user.OrganizationId, ct))
+            if (user is null || user.Role == UserRole.Viewer || user.WorkspaceAccessId.HasValue || user.TenantAccessId.HasValue)
                 return Results.Ok(); // Ignored or unauthorized
-
-            org.Set(user.OrganizationId);
 
             async Task RecordUpdateIdAsync()
             {

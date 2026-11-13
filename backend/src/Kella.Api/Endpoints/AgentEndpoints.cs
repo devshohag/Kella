@@ -37,13 +37,15 @@ public static class AgentEndpoints
     private static async Task<IResult> EnrollAsync(EnrollRequest req, KellaDbContext db, OrgContext org, CommandSigner signer, CancellationToken ct)
     {
         var keyHash = Tokens.Hash(req.EnrollmentKey);
-        // Enrollment arrives without an organization, so this single lookup bypasses the org filter.
-        var key = await db.EnrollmentKeys.IgnoreQueryFilters()
+        var organizationId = await CredentialOrganization.EnrollmentAsync(db, keyHash, ct);
+        if (organizationId is not Guid id || !await db.IsOrganizationActiveAsync(id, ct))
+            return Results.Problem("Enrollment key is invalid or expired.", statusCode: 401);
+        org.Set(id);
+        var key = await db.EnrollmentKeys
             .FirstOrDefaultAsync(k => k.KeyHash == keyHash && k.ExpiresAt > DateTimeOffset.UtcNow && k.UsesLeft > 0, ct);
-        if (key is null || !await db.IsOrganizationActiveAsync(key.OrganizationId, ct))
+        if (key is null)
             return Results.Problem("Enrollment key is invalid or expired.", statusCode: 401);
 
-        org.Set(key.OrganizationId);
         key.UsesLeft--;
 
         var token = Tokens.Create("kat_");
@@ -212,13 +214,14 @@ public sealed class AgentAuthFilter(KellaDbContext db, OrgContext org) : IEndpoi
         if (!header.StartsWith("Bearer ", StringComparison.Ordinal)) return Results.Unauthorized();
 
         var hash = Tokens.Hash(header["Bearer ".Length..].Trim());
-        // Agent requests carry no organization yet; the token identifies it. Only bypass of the org filter in the API.
-        var server = await db.Servers.IgnoreQueryFilters().AsNoTracking()
-            .FirstOrDefaultAsync(s => s.KeyHash == hash && s.Status != ServerStatus.Disabled);
-        if (server is null || !await db.IsOrganizationActiveAsync(server.OrganizationId, ctx.HttpContext.RequestAborted))
+        var ct = ctx.HttpContext.RequestAborted;
+        var organizationId = await CredentialOrganization.AgentAsync(db, hash, ct);
+        if (organizationId is not Guid id || !await db.IsOrganizationActiveAsync(id, ct))
             return Results.Unauthorized();
-
-        org.Set(server.OrganizationId);
+        org.Set(id);
+        var server = await db.Servers.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.KeyHash == hash && s.Status != ServerStatus.Disabled, ct);
+        if (server is null) return Results.Unauthorized();
         ctx.HttpContext.Items[ItemKey] = server;
         return await next(ctx);
     }
