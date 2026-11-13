@@ -76,19 +76,17 @@ func (a *Agent) Run(ctx context.Context) error {
 }
 
 func (a *Agent) ensureEnrolled(ctx context.Context) error {
-	if b, err := os.ReadFile(a.cfg.TokenPath); err == nil {
-		parts := strings.SplitN(strings.TrimSpace(string(b)), " ", 3)
-		if len(parts) >= 2 {
-			a.serverID = parts[0]
-			a.api.SetToken(parts[1])
-			// If the token file has a third part (commandPublicKey), load it into the runner.
-			if len(parts) == 3 && parts[2] != "" {
-				if err := a.runner.SetPublicKey(parts[2]); err != nil {
-					slog.Warn("load commandPublicKey from token file", "err", err)
-				}
+	if saved, err := readCredentials(a.cfg.TokenPath); err == nil {
+		if saved.CommandPublicKey != "" {
+			if err := a.runner.SetPublicKey(saved.CommandPublicKey); err != nil {
+				return fmt.Errorf("load command signing key: %w", err)
 			}
-			return nil
 		}
+		a.serverID = saved.ServerID
+		a.api.SetToken(saved.AgentToken)
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("load credentials: %w", err)
 	}
 	if a.cfg.EnrollmentKey == "" {
 		return errors.New("not enrolled and no enrollmentKey in config")
@@ -105,24 +103,16 @@ func (a *Agent) ensureEnrolled(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("enroll: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(a.cfg.TokenPath), 0o700); err != nil {
-		return fmt.Errorf("token dir: %w", err)
-	}
-	// Persist token file: "serverID agentToken commandPublicKey" (3 space-separated parts).
-	tokenData := res.ServerID + " " + res.AgentToken
 	if res.CommandPublicKey != "" {
-		tokenData += " " + res.CommandPublicKey
+		if err := a.runner.SetPublicKey(res.CommandPublicKey); err != nil {
+			return fmt.Errorf("load enrolled command signing key: %w", err)
+		}
 	}
-	if err := os.WriteFile(a.cfg.TokenPath, []byte(tokenData), 0o600); err != nil {
-		return fmt.Errorf("save token: %w", err)
+	if err := saveCredentials(a.cfg.TokenPath, *res); err != nil {
+		return err
 	}
 	a.serverID = res.ServerID
 	a.api.SetToken(res.AgentToken)
-	if res.CommandPublicKey != "" {
-		if err := a.runner.SetPublicKey(res.CommandPublicKey); err != nil {
-			slog.Warn("set commandPublicKey from enroll response", "err", err)
-		}
-	}
 	slog.Info("enrolled", "serverId", res.ServerID)
 	return nil
 }

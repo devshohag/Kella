@@ -17,6 +17,7 @@ import (
 func main() {
 	cfgPath := flag.String("config", "/etc/kella/agent.yaml", "path to agent.yaml")
 	version := flag.Bool("version", false, "print version and exit")
+	replaceCredentials := flag.Bool("replace-credentials", false, "import a credential rotation response from stdin and exit")
 	flag.Parse()
 
 	if *version {
@@ -30,6 +31,14 @@ func main() {
 	if err != nil {
 		slog.Error("config", "err", err)
 		os.Exit(1)
+	}
+	if *replaceCredentials {
+		if err := agent.ReplaceCredentials(cfg.TokenPath, cfg.Actions.CommandPublicKey, os.Stdin); err != nil {
+			slog.Error("replace credentials", "err", err)
+			os.Exit(1)
+		}
+		slog.Info("credentials replaced; restart the agent to use them")
+		return
 	}
 	a, err := agent.New(cfg)
 	if err != nil {
