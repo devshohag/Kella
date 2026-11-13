@@ -47,8 +47,15 @@ public sealed class OwnershipPostgresTests
         await using (var oldDb = new KellaDbContext(options, new OrgContext()))
         {
             await oldDb.GetService<IMigrator>().MigrateAsync("20261113013038_AddOrganizationDisabledAt");
-            oldDb.AddRange(first, second, server, foreignServer, tenant, foreignTenant);
+            oldDb.AddRange(first, second, tenant, foreignTenant);
             await oldDb.SaveChangesAsync();
+            foreach (var existing in new[] { server, foreignServer })
+                await oldDb.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO servers ("Id", "OrganizationId", "Name", "Hostname", "Os", "CpuCount", "RamMb",
+                        "AgentVersion", "KeyHash", "Status", "Detected", "Guards", "CreatedAt", "UpdatedAt")
+                    VALUES ({existing.Id}, {existing.OrganizationId}, {existing.Name}, '', '', 0, 0,
+                        '', '', 0, '[]'::jsonb, ARRAY[]::text[], now(), now())
+                    """);
             await oldDb.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO assets ("Id", "OrganizationId", "TenantId", "ServerId", "Kind", "Identifier", "Meta", "CreatedAt", "UpdatedAt")
                 VALUES ({legacyId}, {first.Id}, {tenant.Id}, {server.Id}, 2, 'existing.example', jsonb_build_object(), now(), now())

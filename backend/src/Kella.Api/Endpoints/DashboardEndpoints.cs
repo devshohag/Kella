@@ -9,7 +9,8 @@ namespace Kella.Api.Endpoints;
 
 public sealed record OverviewDto(int ServersOnline, int ServersTotal, int Tenants, int OpenIncidents, int PendingApprovals, IReadOnlyList<IncidentListItem> ActiveIncidents);
 public sealed record IncidentListItem(Guid Id, string Number, string Title, string Severity, string Status, DateTimeOffset OpenedAt, string Type);
-public sealed record ServerListItem(Guid Id, string Name, string? PublicIp, string Status, IReadOnlyList<string> Detected, IReadOnlyList<string> Guards, DateTimeOffset? LastSeenAt);
+public sealed record ServerListItem(Guid Id, string Name, string? PublicIp, string Status, IReadOnlyList<string> Detected, IReadOnlyList<string> Guards, DateTimeOffset? LastSeenAt,
+    IReadOnlyDictionary<string, string>? Capabilities = null);
 public sealed record EnrollmentKeyResponse(string Key, DateTimeOffset ExpiresAt, string InstallCommand, Guid Id);
 
 /// <summary>Dashboard API (SPEC §14). Requires an authenticated organization on the request.</summary>
@@ -47,12 +48,12 @@ public static class DashboardEndpoints
 
         g.MapGet("/servers", async (KellaDbContext db, CancellationToken ct) =>
             (await db.Servers.OrderBy(s => s.Name).ToListAsync(ct))
-                .Select(s => new ServerListItem(s.Id, s.Name, s.PublicIp, s.Status.ToString(), s.Detected, s.Guards, s.LastSeenAt)));
+                .Select(s => new ServerListItem(s.Id, s.Name, s.PublicIp, s.Status.ToString(), s.Detected, s.Guards, s.LastSeenAt, s.Capabilities)));
 
         g.MapGet("/servers/{id:guid}", async (Guid id, KellaDbContext db, CancellationToken ct) =>
         {
             var s = await db.Servers.FirstOrDefaultAsync(s => s.Id == id, ct);
-            return s is null ? Results.NotFound() : Results.Ok(new ServerListItem(s.Id, s.Name, s.PublicIp, s.Status.ToString(), s.Detected, s.Guards, s.LastSeenAt));
+            return s is null ? Results.NotFound() : Results.Ok(new ServerListItem(s.Id, s.Name, s.PublicIp, s.Status.ToString(), s.Detected, s.Guards, s.LastSeenAt, s.Capabilities));
         });
 
         g.MapGet("/servers/{id:guid}/status-stream", async (Guid id, KellaDbContext db, Infrastructure.OrgContext org, HttpContext http, CancellationToken ct) =>
@@ -97,7 +98,7 @@ public static class DashboardEndpoints
                 .OrderByDescending(a => a.Ts).FirstOrDefaultAsync(ct);
             if (enrollment is null || !Guid.TryParse(enrollment.ActorId, out var serverId)) return Results.NoContent();
             var server = await db.Servers.AsNoTracking().FirstOrDefaultAsync(s => s.Id == serverId, ct);
-            return server is null ? Results.NoContent() : Results.Ok(new ServerListItem(server.Id, server.Name, server.PublicIp, server.Status.ToString(), server.Detected, server.Guards, server.LastSeenAt));
+            return server is null ? Results.NoContent() : Results.Ok(new ServerListItem(server.Id, server.Name, server.PublicIp, server.Status.ToString(), server.Detected, server.Guards, server.LastSeenAt, server.Capabilities));
         });
         writes.MapPost("/servers/enrollment-keys", async (KellaDbContext db, Infrastructure.OrgContext org, IConfiguration cfg, CancellationToken ct) =>
         {

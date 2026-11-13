@@ -28,6 +28,7 @@ export interface ServerListItem {
   publicIp: string | null
   status: 'Pending' | 'Online' | 'Offline' | 'Disabled'
   detected: string[]
+  capabilities?: Record<string, string>
   guards: string[]
   lastSeenAt: string | null
 }

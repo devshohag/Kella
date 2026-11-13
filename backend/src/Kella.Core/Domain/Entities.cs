@@ -59,6 +59,7 @@ public sealed class Server : Entity, IOrgScoped
     public DateTimeOffset? LastSeenAt { get; set; }
     public List<string> Detected { get; set; } = [];
     public List<string> Guards { get; set; } = [];
+    public Dictionary<string, string> Capabilities { get; set; } = [];
 }
 
 public sealed class EnrollmentKey : Entity, IOrgScoped

@@ -749,6 +749,10 @@ namespace Kella.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("Capabilities")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
                     b.Property<int>("CpuCount")
                         .HasColumnType("integer");
 

@@ -39,8 +39,9 @@ type EnrollResponse struct {
 }
 
 type Facts struct {
-	Detected []string `json:"detected"`
-	Guards   []string `json:"guards"`
+	Detected     []string          `json:"detected"`
+	Guards       []string          `json:"guards"`
+	Capabilities map[string]string `json:"capabilities,omitempty"`
 }
 
 type Command struct {

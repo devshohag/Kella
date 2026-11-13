@@ -141,7 +141,13 @@ export function Servers() {
               {servers.data.map((s) => (
                 <tr key={s.id}>
                   <td><b style={{ fontWeight: 500 }}>{s.name}</b><div className="cap mono">{s.publicIp ?? '—'}</div></td>
-                  <td>{s.detected.map((d) => <span key={d} className="chip">{d}</span>)}</td>
+                  <td>{s.detected.map((d) => <span key={d} className="chip">{d}</span>)}
+                    {s.capabilities && Object.keys(s.capabilities).length > 0 && <details>
+                      <summary>Verified capabilities</summary>
+                      <ul>{Object.entries(s.capabilities).sort(([a], [b]) => a.localeCompare(b)).map(([name, status]) =>
+                        <li key={name}>{name} · {status.replaceAll('-', ' ')}</li>)}</ul>
+                    </details>}
+                  </td>
                   <td>{s.guards.map((g) => <span key={g} className="chip guard">{g}</span>)}</td>
                   <td><span className={`pill ${s.status === 'Online' ? 'ok' : s.status === 'Offline' ? 'crit' : ''}`}>{s.status}</span></td>
                   <td className="cap">{timeAgo(s.lastSeenAt)}</td>

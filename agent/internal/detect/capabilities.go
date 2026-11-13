@@ -1,0 +1,73 @@
+package detect
+
+import (
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+)
+
+// Capabilities reports only what the agent can verify without changing host state.
+func Capabilities(procRoot, authLog, mailLog string, dryRun, signingKeyReady bool) map[string]string {
+	if runtime.GOOS != "linux" {
+		return map[string]string{"host.proc": "unsupported"}
+	}
+	return map[string]string{
+		"host.proc":       readable(filepath.Join(procRoot, "uptime")),
+		"source.auth_log": readable(authLog),
+		"source.mail_log": readable(mailLog),
+		"executor.nft":    executor(dryRun, signingKeyReady, "nft"),
+		"executor.sender": executor(dryRun, signingKeyReady, "postmap", "postsuper"),
+	}
+}
+
+func readable(path string) string {
+	if path == "" {
+		return "needs-configuration"
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fileStatus(err)
+	}
+	if !info.Mode().IsRegular() {
+		return "unsupported"
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return fileStatus(err)
+	}
+	defer file.Close()
+	var probe [1]byte
+	if _, err := file.Read(probe[:]); err != nil && !errors.Is(err, io.EOF) {
+		return fileStatus(err)
+	}
+	return "enabled"
+}
+
+func fileStatus(err error) string {
+	switch {
+	case errors.Is(err, os.ErrPermission):
+		return "permission-denied"
+	case errors.Is(err, os.ErrNotExist):
+		return "needs-configuration"
+	default:
+		return "degraded"
+	}
+}
+
+func executor(dryRun, signingKeyReady bool, tools ...string) string {
+	for _, tool := range tools {
+		if _, err := exec.LookPath(tool); err != nil {
+			if errors.Is(err, os.ErrPermission) {
+				return "permission-denied"
+			}
+			return "needs-configuration"
+		}
+	}
+	if dryRun || !signingKeyReady {
+		return "needs-configuration"
+	}
+	return "available"
+}

@@ -39,6 +39,22 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task Capabilities_are_validated_and_preserved_by_legacy_facts_reports()
+    {
+        var (client, enrolled) = await EnrollAsync();
+        using var dashboard = _factory.CreateClient();
+        var path = $"/api/servers/{enrolled.ServerId}";
+        var report = new FactsRequest(["postfix"], ["mail"], new() { ["source.mail_log"] = "permission-denied" });
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsJsonAsync("/api/agent/facts", report)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync("/api/agent/facts",
+            report with { Capabilities = new() { ["source.mail_log"] = "invented" } })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsJsonAsync("/api/agent/facts",
+            new FactsRequest(["postfix"], ["mail"]))).StatusCode);
+        var server = (await dashboard.GetFromJsonAsync<ServerListItem>(path))!;
+        Assert.Equal("permission-denied", server.Capabilities!["source.mail_log"]);
+    }
+
+    [Fact]
     public async Task Delivery_limits_defer_new_enforcement_and_preserve_recovery()
     {
         using var limited = _factory.WithWebHostBuilder(builder =>

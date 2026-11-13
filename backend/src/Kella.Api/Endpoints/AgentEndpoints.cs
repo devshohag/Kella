@@ -13,7 +13,7 @@ namespace Kella.Api.Endpoints;
 // ---- Contracts (SPEC §7, §8). Field names are an API contract with the Go agent. ----
 public sealed record EnrollRequest(string EnrollmentKey, string Hostname, string Os, int CpuCount, int RamMb, string? PublicIp, string AgentVersion);
 public sealed record EnrollResponse(Guid ServerId, string AgentToken, string CommandPublicKey);
-public sealed record FactsRequest(List<string> Detected, List<string> Guards);
+public sealed record FactsRequest(List<string> Detected, List<string> Guards, Dictionary<string, string>? Capabilities = null);
 public sealed record AgentEventDto(string Id, DateTimeOffset Ts, string Module, string Type, string Severity, string? SourceIp, Dictionary<string, string>? Attrs);
 public sealed record EventBatch(string AgentVersion, Guid ServerId, DateTimeOffset SentAt, List<AgentEventDto> Events,
     int SchemaVersion = 1, string? Platform = null);
@@ -83,10 +83,15 @@ public static class AgentEndpoints
 
     private static async Task<IResult> PutFactsAsync(FactsRequest req, HttpContext http, KellaDbContext db, CancellationToken ct)
     {
+        if (req.Capabilities is { } capabilities && (capabilities.Count > 64 || capabilities.Any(entry =>
+            entry.Key.Length is < 1 or > 64 || entry.Key.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-')) ||
+            entry.Value is not ("available" or "enabled" or "needs-configuration" or "unsupported" or "permission-denied" or "degraded"))))
+            return Results.Problem("Invalid capabilities report.", statusCode: 400);
         var server = AgentAuthFilter.CurrentServer(http);
         var tracked = await db.Servers.FirstAsync(s => s.Id == server.Id, ct);
         tracked.Detected = req.Detected;
         tracked.Guards = req.Guards;
+        if (req.Capabilities is not null) tracked.Capabilities = req.Capabilities;
         tracked.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
         return Results.NoContent();

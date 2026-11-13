@@ -120,7 +120,8 @@ func (a *Agent) ensureEnrolled(ctx context.Context) error {
 
 func (a *Agent) reportFacts(ctx context.Context) {
 	d, g := detect.Run("/proc")
-	if err := a.api.PutFacts(ctx, model.Facts{Detected: d, Guards: g}); err != nil {
+	capabilities := detect.Capabilities("/proc", a.cfg.Logs.Auth, a.cfg.Logs.Mail, a.cfg.Actions.DryRun, len(a.runner.PublicKey) != 0)
+	if err := a.api.PutFacts(ctx, model.Facts{Detected: d, Guards: g, Capabilities: capabilities}); err != nil {
 		slog.Warn("report facts", "err", err)
 		return
 	}
