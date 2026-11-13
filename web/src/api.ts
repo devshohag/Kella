@@ -136,6 +136,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  processing: () => request<{ unpublished: number; awaitingProcessing: number; oldestPendingSeconds: number }>('/api/processing'),
   audit: (offset: number) => request<{ entries: AuditEntry[]; hasMore: boolean }>(`/api/audit?offset=${offset}`),
   tenants: () => request<Tenant[]>('/api/tenants'),
   workspaces: () => request<Workspace[]>('/api/workspaces'),

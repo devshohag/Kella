@@ -118,6 +118,7 @@ public sealed class OwnershipPostgresTests
             var batch = new EventBatch("test", credentials.ServerId, now,
                 [new AgentEventDto("persist-before-publish", now, "server", "server.heartbeat", "info", null, [])]);
             (await agent.PostAsJsonAsync("/api/agent/events", batch)).EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.Forbidden, (await runtimeClient.GetAsync("/api/processing")).StatusCode);
             await using (var before = new KellaDbContext(options, new OrgContext()))
             {
                 Assert.Single(await before.Events.IgnoreQueryFilters().Where(e => e.ServerId == credentials.ServerId).ToListAsync());
@@ -190,6 +191,8 @@ public sealed class OwnershipPostgresTests
             new AssetInput(foreignServer.Id, "Site", "other.example"))).StatusCode);
 
         await SignInAsync(first.Id);
+        using (var processing = JsonDocument.Parse(await client.GetStringAsync("/api/processing")))
+            Assert.Equal(1, processing.RootElement.GetProperty("awaitingProcessing").GetInt32());
         Assert.Empty((await client.GetFromJsonAsync<Workspace[]>("/api/workspaces"))!);
         var legacy = Assert.Single((await client.GetFromJsonAsync<Asset[]>("/api/assets", json))!);
         Assert.Equal(legacyId, legacy.Id);

@@ -5,10 +5,21 @@ import { api } from '../api'
 export function Audit() {
   const [offset, setOffset] = useState(0)
   const audit = useQuery({ queryKey: ['audit', offset], queryFn: () => api.audit(offset), retry: false })
+  const processing = useQuery({ queryKey: ['processing'], queryFn: api.processing, refetchInterval: 15_000 })
 
   return (
     <section>
       <h1>Audit log</h1>
+      <h2>Event processing</h2>
+      {processing.isPending && <p role="status">Loading processing status…</p>}
+      {processing.isError && <p role="alert">Could not load processing status.</p>}
+      {processing.data && (
+        <dl>
+          <dt>Awaiting publication</dt><dd>{processing.data.unpublished}</dd>
+          <dt>Awaiting processing</dt><dd>{processing.data.awaitingProcessing}</dd>
+          <dt>Oldest pending event</dt><dd>{processing.data.oldestPendingSeconds} seconds</dd>
+        </dl>
+      )}
       {audit.isPending && <p role="status">Loading audit log…</p>}
       {audit.isError && <p role="alert">{audit.error.message}</p>}
       {audit.data && (

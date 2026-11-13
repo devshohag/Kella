@@ -197,6 +197,7 @@ app.MapTenantEndpoints(requireAuth: !devBypass);
 app.MapOwnershipEndpoints(requireAuth: !devBypass);
 app.MapGuardEndpoints(requireAuth: !devBypass);
 app.MapWebhookEndpoints();
+app.MapProcessingEndpoints();
 
 app.Run();
 
