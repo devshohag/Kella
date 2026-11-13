@@ -9,6 +9,7 @@ using Kella.Infrastructure.Data;
 using Kella.Api.Administration;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
 if (args is ["org-admin", .. var command])
@@ -55,7 +56,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
     {
         OnMessageReceived = ctx =>
         {
-            if (string.IsNullOrEmpty(ctx.Token) &&
+            if (string.IsNullOrEmpty(ctx.Request.Headers.Authorization) &&
                 ctx.Request.Cookies.TryGetValue(AuthTokens.AccessCookie, out var token))
                 ctx.Token = token;
             return Task.CompletedTask;
@@ -67,10 +68,30 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
                 ctx.Fail("Not an access token.");
                 return;
             }
-            var db = ctx.HttpContext.RequestServices.GetRequiredService<KellaDbContext>();
             if (!Guid.TryParse(ctx.Principal.FindFirst("org")?.Value, out var id) ||
-                !await db.IsOrganizationActiveAsync(id, ctx.HttpContext.RequestAborted))
+                !Guid.TryParse(ctx.Principal.FindFirst("sub")?.Value, out var userId) ||
+                !Guid.TryParse(ctx.Principal.FindFirst("sid")?.Value, out var sessionId))
+            {
+                ctx.Fail("Invalid session claims.");
+                return;
+            }
+            var db = ctx.HttpContext.RequestServices.GetRequiredService<KellaDbContext>();
+            var ct = ctx.HttpContext.RequestAborted;
+            if (!await db.IsOrganizationActiveAsync(id, ct))
+            {
                 ctx.Fail("Organization is unavailable.");
+                return;
+            }
+            var now = DateTimeOffset.UtcNow;
+            var role = await (from session in db.AuthSessions.IgnoreQueryFilters()
+                join user in db.Users.IgnoreQueryFilters() on new { session.OrganizationId, Id = session.UserId }
+                    equals new { user.OrganizationId, user.Id }
+                where session.OrganizationId == id && session.UserId == userId && session.Id == sessionId &&
+                    session.RevokedAt == null && session.ExpiresAt > now &&
+                    (user.LockoutUntil == null || user.LockoutUntil <= now)
+                select (UserRole?)user.Role).SingleOrDefaultAsync(ct);
+            if (role is null || role.ToString() != ctx.Principal.FindFirst("role")?.Value)
+                ctx.Fail("Session is unavailable or permissions changed.");
         },
     };
 });
@@ -79,15 +100,23 @@ builder.Services.AddAuthorization();
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    var permitLimit = builder.Configuration.GetValue("Kella:RateLimits:AuthPermitLimit", 10);
-    o.AddPolicy("auth", ctx => RateLimitPartition.GetFixedWindowLimiter(
-        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions
-        {
-            PermitLimit = permitLimit,
-            Window = TimeSpan.FromMinutes(1),
-            QueueLimit = 0,
-        }));
+    AddPolicy("auth", "AuthPermitLimit", 10);
+    AddPolicy("session", "SessionPermitLimit", 60);
+    AddPolicy("enrollment", "EnrollmentPermitLimit", 30);
+    AddPolicy("webhook", "WebhookPermitLimit", 300);
+
+    void AddPolicy(string name, string configKey, int defaultLimit)
+    {
+        var permitLimit = builder.Configuration.GetValue($"Kella:RateLimits:{configKey}", defaultLimit);
+        o.AddPolicy(name, ctx => RateLimitPartition.GetFixedWindowLimiter(
+            ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = permitLimit,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+    }
 });
 
 // Single-process mode: run the rule engine inside the API (default in Development).
@@ -108,6 +137,20 @@ app.UseExceptionHandler();
 app.UseRequestDecompression();
 app.UseCors();
 app.UseRateLimiter();
+app.Use(async (ctx, next) =>
+{
+    var request = ctx.Request;
+    var browserMutation = request.Path.StartsWithSegments("/api") &&
+        !HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method) &&
+        !HttpMethods.IsOptions(request.Method) &&
+        (request.Path.StartsWithSegments("/api/auth") || request.Cookies.ContainsKey(AuthTokens.AccessCookie));
+    if (browserMutation && request.Headers["X-Kella-Request"] != "1")
+    {
+        ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
+    await next();
+});
 app.UseAuthentication();
 app.UseAuthorization();
 

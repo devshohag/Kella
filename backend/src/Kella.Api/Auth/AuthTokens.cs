@@ -14,11 +14,15 @@ public sealed class AuthTokens(JwtOptions options)
     public const string RefreshType = "refresh";
     public const string TotpSetupType = "totp_setup";
 
-    public string CreateAccessToken(User user) =>
-        Write(user, AccessType, TimeSpan.FromMinutes(options.AccessMinutes));
+    public string CreateAccessToken(User user, AuthSession session) =>
+        Write(user, AccessType, TimeSpan.FromMinutes(options.AccessMinutes), new Claim("sid", session.Id.ToString()));
 
-    public string CreateRefreshToken(User user) =>
-        Write(user, RefreshType, TimeSpan.FromDays(options.RefreshDays));
+    public AuthSession CreateSession(User user) => new()
+    {
+        OrganizationId = user.OrganizationId,
+        UserId = user.Id,
+        ExpiresAt = DateTimeOffset.UtcNow.AddDays(options.RefreshDays),
+    };
 
     /// <summary>
     /// The pending secret lives in the signed setup token until the user proves possession of it, so an
@@ -27,10 +31,11 @@ public sealed class AuthTokens(JwtOptions options)
     public string CreateTotpSetupToken(User user, string secret) =>
         Write(user, TotpSetupType, TimeSpan.FromMinutes(10), new Claim("totp", secret));
 
-    public void SetSessionCookies(HttpResponse response, User user)
+    public void SetSessionCookies(HttpResponse response, User user, AuthSession session)
     {
         var now = DateTimeOffset.UtcNow;
-        response.Cookies.Append(AccessCookie, CreateAccessToken(user), new CookieOptions
+        var sid = new Claim("sid", session.Id.ToString());
+        response.Cookies.Append(AccessCookie, CreateAccessToken(user, session), new CookieOptions
         {
             HttpOnly = true,
             Secure = options.SecureCookies,
@@ -39,13 +44,14 @@ public sealed class AuthTokens(JwtOptions options)
             Expires = now.AddMinutes(options.AccessMinutes),
             IsEssential = true,
         });
-        response.Cookies.Append(RefreshCookie, CreateRefreshToken(user), new CookieOptions
+        response.Cookies.Append(RefreshCookie, Write(user, RefreshType, session.ExpiresAt - now,
+            sid, new Claim("jti", session.RefreshNonce.ToString())), new CookieOptions
         {
             HttpOnly = true,
             Secure = options.SecureCookies,
             SameSite = SameSiteMode.Lax,
             Path = "/api/auth",
-            Expires = now.AddDays(options.RefreshDays),
+            Expires = session.ExpiresAt,
             IsEssential = true,
         });
     }

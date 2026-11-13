@@ -19,7 +19,7 @@ public static class WebhookEndpoints
 
     public static void MapWebhookEndpoints(this WebApplication app)
     {
-        var g = app.MapGroup("/api/hooks").WithTags("Webhooks");
+        var g = app.MapGroup("/api/hooks").WithTags("Webhooks").RequireRateLimiting("webhook");
 
         g.MapPost("/telegram", async (
             HttpContext http,

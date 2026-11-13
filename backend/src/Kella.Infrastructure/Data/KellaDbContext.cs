@@ -15,6 +15,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
 
     public DbSet<Organization> Organizations => Set<Organization>();
     public DbSet<User> Users => Set<User>();
+    public DbSet<AuthSession> AuthSessions => Set<AuthSession>();
     public DbSet<Server> Servers => Set<Server>();
     public DbSet<EnrollmentKey> EnrollmentKeys => Set<EnrollmentKey>();
     public DbSet<Tenant> Tenants => Set<Tenant>();
@@ -43,6 +44,12 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
         b.Entity<Organization>().Property(x => x.Settings).HasJsonConversion().HasColumnType("jsonb");
 
         b.Entity<User>().ToTable("users").HasIndex(x => x.Email).IsUnique();
+        var sessions = b.Entity<AuthSession>().ToTable("auth_sessions");
+        sessions.Property(x => x.RefreshNonce).IsConcurrencyToken();
+        sessions.Property(x => x.RevokedAt).IsConcurrencyToken();
+        sessions.HasOne<User>().WithMany()
+            .HasForeignKey(x => new { x.OrganizationId, x.UserId })
+            .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Cascade);
 
         b.Entity<Server>().ToTable("servers").HasIndex(x => x.KeyHash);
         b.Entity<Server>().PrimitiveCollection(x => x.Detected).HasColumnType("jsonb");

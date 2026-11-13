@@ -102,9 +102,27 @@ export interface GuardData {
 }
 export interface AlertRoute { severity: Severity; channels: string[] }
 export interface AlertSettings { routes: AlertRoute[]; supportedChannels: string[] }
+export interface AuditEntry { id: string; ts: string; actorType: string; actorId: string; verb: string; target: string }
+
+let refreshingSession: Promise<boolean> | undefined
+
+function refreshSession() {
+  refreshingSession ??= fetch('/api/auth/refresh', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'X-Kella-Request': '1' },
+  }).then(response => response.ok).finally(() => { refreshingSession = undefined })
+  return refreshingSession
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, { credentials: 'include', headers: { 'Content-Type': 'application/json' }, ...init })
+  const headers = new Headers(init?.headers)
+  headers.set('Content-Type', 'application/json')
+  headers.set('X-Kella-Request', '1')
+  const options: RequestInit = { credentials: 'include', ...init, headers }
+  let res = await fetch(path, options)
+  if (res.status === 401 && (path === '/api/auth/me' || !path.startsWith('/api/auth/')) && await refreshSession())
+    res = await fetch(path, options)
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`
     try {
@@ -117,6 +135,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  audit: (offset: number) => request<{ entries: AuditEntry[]; hasMore: boolean }>(`/api/audit?offset=${offset}`),
   tenants: () => request<Tenant[]>('/api/tenants'),
   workspaces: () => request<Workspace[]>('/api/workspaces'),
   assets: () => request<Asset[]>('/api/assets'),

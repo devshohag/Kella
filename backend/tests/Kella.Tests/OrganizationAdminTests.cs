@@ -36,6 +36,8 @@ public sealed class OrganizationAdminTests
         using var alpha = factory.CreateClient();
         using var beta = factory.CreateClient();
         using var agent = factory.CreateClient();
+        alpha.DefaultRequestHeaders.Add("X-Kella-Request", "1");
+        beta.DefaultRequestHeaders.Add("X-Kella-Request", "1");
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
         var org = scope.ServiceProvider.GetRequiredService<OrgContext>();

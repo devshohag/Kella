@@ -9,6 +9,7 @@ import { Soon } from './pages/Soon'
 import { Tenants } from './pages/Tenants'
 import { Guard } from './pages/Guard'
 import { Alerts } from './pages/Alerts'
+import { Audit } from './pages/Audit'
 
 export default function App() {
   return (
@@ -30,6 +31,7 @@ export default function App() {
         <Route path="web" element={<Guard module="web" />} />
         <Route path="voice" element={<Guard module="voice" />} />
         <Route path="settings/alerts" element={<Alerts />} />
+        <Route path="settings/audit" element={<Audit />} />
         <Route path="*" element={<Soon title="Page not found" phase="no phase — check the address" />} />
       </Route>
     </Routes>

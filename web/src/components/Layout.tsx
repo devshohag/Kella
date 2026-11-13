@@ -31,7 +31,7 @@ export function Layout() {
   const session = useQuery({ queryKey: ['me'], queryFn: api.me, retry: false, staleTime: 30_000 })
   const logout = useMutation({
     mutationFn: api.logout,
-    onSettled: () => {
+    onSuccess: () => {
       queryClient.clear()
       navigate('/login', { replace: true })
     },
@@ -53,6 +53,7 @@ export function Layout() {
           {guards.map((n) => <Item key={n.to} {...n} />)}
           <hr className={styles.rule} />
           {settings.map((n) => <Item key={n.to} {...n} />)}
+          {(session.data?.role === 'Owner' || session.data?.role === 'Admin') && <Item to="/settings/audit" label="Audit log" />}
         </nav>
         <div className={styles.account}>
           <div className={styles.who}>{session.data?.name ?? 'Signed in'}</div>
@@ -60,6 +61,7 @@ export function Layout() {
           <button className={styles.signout} onClick={() => logout.mutate()} disabled={logout.isPending}>
             {logout.isPending ? 'Signing out…' : 'Sign out'}
           </button>
+          {logout.isError && <p role="alert">Sign-out failed. Try again.</p>}
         </div>
       </aside>
       <main className={styles.main}>

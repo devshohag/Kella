@@ -25,7 +25,7 @@ public static class AgentEndpoints
     {
         var g = app.MapGroup("/api/agent").WithTags("Agent");
 
-        g.MapPost("/enroll", EnrollAsync).AllowAnonymous();
+        g.MapPost("/enroll", EnrollAsync).AllowAnonymous().RequireRateLimiting("enrollment");
 
         var authed = g.MapGroup("").AddEndpointFilter<AgentAuthFilter>();
         authed.MapPut("/facts", PutFactsAsync);

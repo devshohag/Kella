@@ -18,6 +18,17 @@ public static class DashboardEndpoints
     public static void MapDashboardEndpoints(this WebApplication app, bool requireAuth)
     {
         var g = app.MapGroup("/api").WithTags("Dashboard").AddEndpointFilter<RequireOrgFilter>();
+        g.MapGet("/audit", async (KellaDbContext db, int? offset, CancellationToken ct) =>
+        {
+            const int pageSize = 50;
+            if (offset < 0) return Results.BadRequest();
+            var entries = await db.AuditLog.AsNoTracking()
+                .OrderByDescending(a => a.Ts).ThenByDescending(a => a.Id)
+                .Skip(offset ?? 0).Take(pageSize + 1)
+                .Select(a => new { a.Id, a.Ts, a.ActorType, a.ActorId, a.Verb, a.Target })
+                .ToListAsync(ct);
+            return Results.Ok(new { Entries = entries.Take(pageSize), HasMore = entries.Count > pageSize });
+        }).RequireAuthorization().AddEndpointFilter<AdminFilter>();
         if (requireAuth) g.RequireAuthorization();
 
         g.MapGet("/overview", async (KellaDbContext db, CancellationToken ct) =>

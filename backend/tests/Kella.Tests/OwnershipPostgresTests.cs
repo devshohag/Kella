@@ -62,13 +62,16 @@ public sealed class OwnershipPostgresTests
         var tokens = scope.ServiceProvider.GetRequiredService<AuthTokens>();
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         json.Converters.Add(new JsonStringEnumConverter());
-        void SignIn(Guid organization, UserRole role = UserRole.Owner)
+        async Task SignInAsync(Guid organization, UserRole role = UserRole.Owner)
         {
-            var user = new User { OrganizationId = organization, Name = "Owner", Email = "owner@test.local", Role = role };
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.CreateAccessToken(user));
+            var user = new User { OrganizationId = organization, Name = "Owner", Email = $"owner-{Guid.NewGuid():N}@test.local", Role = role };
+            var session = tokens.CreateSession(user);
+            db.AddRange(user, session);
+            await db.SaveChangesAsync();
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.CreateAccessToken(user, session));
         }
 
-        SignIn(second.Id);
+        await SignInAsync(second.Id);
         var foreignResponse = await client.PostAsJsonAsync("/api/workspaces", new WorkspaceInput("Private"));
         foreignResponse.EnsureSuccessStatusCode();
         var foreignWorkspace = (await foreignResponse.Content.ReadFromJsonAsync<Workspace>())!;
@@ -76,7 +79,7 @@ public sealed class OwnershipPostgresTests
         Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync($"/api/assets/{legacyId}",
             new AssetInput(foreignServer.Id, "Site", "other.example"))).StatusCode);
 
-        SignIn(first.Id);
+        await SignInAsync(first.Id);
         Assert.Empty((await client.GetFromJsonAsync<Workspace[]>("/api/workspaces"))!);
         var legacy = Assert.Single((await client.GetFromJsonAsync<Asset[]>("/api/assets", json))!);
         Assert.Equal(legacyId, legacy.Id);
@@ -106,7 +109,7 @@ public sealed class OwnershipPostgresTests
         var legacyRoute = await client.PostAsJsonAsync($"/api/tenants/{tenant.Id}/assets", new AssetInput(server.Id, "Site", "legacy-route.example"));
         Assert.Equal(HttpStatusCode.Created, legacyRoute.StatusCode);
         Assert.Equal(tenant.Id, (await legacyRoute.Content.ReadFromJsonAsync<Asset>(json))!.TenantId);
-        SignIn(first.Id, UserRole.Viewer);
+        await SignInAsync(first.Id, UserRole.Viewer);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/api/assets", mapping)).StatusCode);
 
         db.Assets.Add(new Asset { OrganizationId = first.Id, ServerId = server.Id, WorkspaceId = foreignWorkspace.Id, Kind = AssetKind.Site, Identifier = "invalid.example" });

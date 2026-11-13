@@ -28,6 +28,18 @@ public sealed class DashboardSafetyTests : IDisposable
         b.UseSetting("Kella:Commands:PrivateKey", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
     });
 
+    private static async Task SignInAsync(HttpClient client, IServiceProvider services, User user)
+    {
+        var db = services.GetRequiredService<KellaDbContext>();
+        if (db.Entry(user).State == EntityState.Detached)
+            db.Users.Add(user);
+        var tokens = services.GetRequiredService<AuthTokens>();
+        var session = tokens.CreateSession(user);
+        db.AuthSessions.Add(session);
+        await db.SaveChangesAsync();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.CreateAccessToken(user, session));
+    }
+
     [Theory]
     [InlineData(UserRole.Viewer, "approve", HttpStatusCode.Forbidden)]
     [InlineData(UserRole.Viewer, "release", HttpStatusCode.Forbidden)]
@@ -44,7 +56,7 @@ public sealed class DashboardSafetyTests : IDisposable
         var action = new KellaAction { OrganizationId = org.Id, ServerId = Guid.NewGuid(), Kind = "hold_sender", Mode = ActionMode.Approval, Status = ActionStatus.PendingApproval, ExpiresAt = DateTimeOffset.UtcNow.AddHours(1) };
         db.AddRange(org, user, action);
         await db.SaveChangesAsync();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", scope.ServiceProvider.GetRequiredService<AuthTokens>().CreateAccessToken(user));
+        await SignInAsync(client, scope.ServiceProvider, user);
         var result = await client.PostAsync($"/api/actions/{action.Id}/{operation}", null);
         Assert.Equal(expected, result.StatusCode);
         scope.ServiceProvider.GetRequiredService<OrgContext>().Set(org.Id);
@@ -67,10 +79,10 @@ public sealed class DashboardSafetyTests : IDisposable
         var user = new User { OrganizationId = org.Id, Name = "Admin", Email = $"{Guid.NewGuid()}@test.local", Role = UserRole.Admin };
         db.AddRange(org, otherOrg, tenant, other, user);
         await db.SaveChangesAsync();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", scope.ServiceProvider.GetRequiredService<AuthTokens>().CreateAccessToken(user));
+        await SignInAsync(client, scope.ServiceProvider, user);
         var response = await client.PostAsJsonAsync($"/api/tenants/{tenant.Id}/assets", new AssetInput(other.Id, "Mailbox", "bill@example.com"));
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", scope.ServiceProvider.GetRequiredService<AuthTokens>().CreateAccessToken(new User { OrganizationId = other.OrganizationId, Name = "Other", Email = "other@test.local", Role = UserRole.Admin }));
+        await SignInAsync(client, scope.ServiceProvider, new User { OrganizationId = other.OrganizationId, Name = "Other", Email = "other@test.local", Role = UserRole.Admin });
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/tenants/{tenant.Id}")).StatusCode);
     }
 
@@ -84,7 +96,7 @@ public sealed class DashboardSafetyTests : IDisposable
         var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
         var orgId = await db.Organizations.Select(o => o.Id).FirstAsync();
         var user = new User { OrganizationId = orgId, Name = "Viewer", Email = "viewer@test.local", Role = UserRole.Viewer };
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", scope.ServiceProvider.GetRequiredService<AuthTokens>().CreateAccessToken(user));
+        await SignInAsync(client, scope.ServiceProvider, user);
         var result = path.EndsWith("alerts", StringComparison.Ordinal)
             ? await client.PutAsJsonAsync(path, new AlertSettingsInput([]))
             : await client.PostAsJsonAsync(path, new TenantInput("New customer", null, null, null, null));
@@ -99,7 +111,7 @@ public sealed class DashboardSafetyTests : IDisposable
         var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
         var orgId = await db.Organizations.Select(o => o.Id).FirstAsync();
         var user = new User { OrganizationId = orgId, Name = "Admin", Email = "admin@test.local", Role = UserRole.Admin };
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", scope.ServiceProvider.GetRequiredService<AuthTokens>().CreateAccessToken(user));
+        await SignInAsync(client, scope.ServiceProvider, user);
         var otherId = Guid.NewGuid();
         var hidden = new Tenant { OrganizationId = otherId, Name = "Other customer" };
         var otherKey = new EnrollmentKey { OrganizationId = otherId, KeyHash = "other-key" };

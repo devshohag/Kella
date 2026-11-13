@@ -27,8 +27,8 @@ public static class AuthEndpoints
         var g = app.MapGroup("/api/auth").WithTags("Auth");
 
         g.MapPost("/login", LoginAsync).AllowAnonymous().RequireRateLimiting("auth");
-        g.MapPost("/refresh", RefreshAsync).AllowAnonymous();
-        g.MapPost("/logout", LogoutAsync).AllowAnonymous();
+        g.MapPost("/refresh", RefreshAsync).AllowAnonymous().RequireRateLimiting("session");
+        g.MapPost("/logout", LogoutAsync).AllowAnonymous().RequireRateLimiting("session");
         g.MapGet("/me", MeAsync).AllowAnonymous();
         g.MapPost("/totp/setup", SetupTotpAsync).AllowAnonymous().RequireRateLimiting("auth");
         g.MapPost("/totp/enable", EnableTotpAsync).AllowAnonymous().RequireRateLimiting("auth");
@@ -38,7 +38,6 @@ public static class AuthEndpoints
         LoginRequest req,
         HttpContext http,
         KellaDbContext db,
-        OrgContext org,
         IPasswordHasher<User> hasher,
         AuthTokens tokens,
         CancellationToken ct)
@@ -80,9 +79,11 @@ public static class AuthEndpoints
         user.LockoutUntil = null;
         user.UpdatedAt = now;
         db.AuditLog.Add(Audit(user, "auth.login", $"user:{user.Id}"));
+        var session = tokens.CreateSession(user);
+        db.AuthSessions.Add(session);
         await db.SaveChangesAsync(ct);
 
-        tokens.SetSessionCookies(http.Response, user);
+        tokens.SetSessionCookies(http.Response, user, session);
         var orgName = await OrganizationNameAsync(db, user.OrganizationId, ct);
         return Results.Ok(new LoginResponse(false, null, ToDto(user, orgName)));
     }
@@ -96,13 +97,21 @@ public static class AuthEndpoints
     {
         http.Request.Cookies.TryGetValue(AuthTokens.RefreshCookie, out var refresh);
         var principal = tokens.Validate(refresh, AuthTokens.RefreshType);
-        if (principal is null || !TryUserId(principal, out var userId) || !TryOrgId(principal, out var orgId))
+        if (principal is null || !TryUserId(principal, out var userId) || !TryOrgId(principal, out var orgId) ||
+            !Guid.TryParse(principal.FindFirst("sid")?.Value, out var sessionId) ||
+            !Guid.TryParse(principal.FindFirst("jti")?.Value, out var nonce))
         {
             tokens.ClearSessionCookies(http.Response);
             return Results.Unauthorized();
         }
 
         org.Set(orgId);
+        var now = DateTimeOffset.UtcNow;
+        var session = await db.AuthSessions.SingleOrDefaultAsync(s =>
+            s.Id == sessionId && s.UserId == userId && s.RefreshNonce == nonce &&
+            s.RevokedAt == null && s.ExpiresAt > now, ct);
+        if (session is null) return Results.Unauthorized();
+
         var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
         if (user is null || !await db.IsOrganizationActiveAsync(orgId, ct))
         {
@@ -115,7 +124,16 @@ public static class AuthEndpoints
             return Results.Problem("Account is locked.", statusCode: 423);
         }
 
-        tokens.SetSessionCookies(http.Response, user);
+        session.RefreshNonce = Guid.NewGuid();
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Unauthorized();
+        }
+        tokens.SetSessionCookies(http.Response, user, session);
         var orgName = await OrganizationNameAsync(db, user.OrganizationId, ct);
         return Results.Ok(ToDto(user, orgName));
     }
@@ -127,19 +145,41 @@ public static class AuthEndpoints
         AuthTokens tokens,
         CancellationToken ct)
     {
-        tokens.ClearSessionCookies(http.Response);
-        if (http.User.Identity?.IsAuthenticated == true && TryUserId(http.User, out var userId) && org.OrganizationId is not null)
+        var principal = http.User.Identity?.IsAuthenticated == true
+            ? http.User
+            : tokens.Validate(http.Request.Cookies[AuthTokens.RefreshCookie], AuthTokens.RefreshType);
+        if (principal is not null && TryUserId(principal, out var userId) && TryOrgId(principal, out var orgId) &&
+            Guid.TryParse(principal.FindFirst("sid")?.Value, out var sessionId))
         {
-            db.AuditLog.Add(new AuditEntry
+            org.Set(orgId);
+            var session = await db.AuthSessions.SingleOrDefaultAsync(s =>
+                s.Id == sessionId && s.UserId == userId && s.RevokedAt == null, ct);
+            if (session is not null)
             {
-                OrganizationId = org.OrganizationId.Value,
-                ActorType = "user",
-                ActorId = userId.ToString(),
-                Verb = "auth.logout",
-                Target = $"user:{userId}",
-            });
-            await db.SaveChangesAsync(ct);
+                if (principal.FindFirst("typ")?.Value == AuthTokens.RefreshType &&
+                    principal.FindFirst("jti")?.Value != session.RefreshNonce.ToString())
+                    return Results.Unauthorized();
+
+                session.RevokedAt = DateTimeOffset.UtcNow;
+                db.AuditLog.Add(new AuditEntry
+                {
+                    OrganizationId = orgId,
+                    ActorType = "user",
+                    ActorId = userId.ToString(),
+                    Verb = "auth.logout",
+                    Target = $"user:{userId}",
+                });
+                try
+                {
+                    await db.SaveChangesAsync(ct);
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    return Results.Conflict();
+                }
+            }
         }
+        tokens.ClearSessionCookies(http.Response);
         return Results.NoContent();
     }
 
@@ -223,9 +263,11 @@ public static class AuthEndpoints
         user.LockoutUntil = null;
         user.UpdatedAt = DateTimeOffset.UtcNow;
         db.AuditLog.Add(Audit(user, "auth.totp_enabled", $"user:{user.Id}"));
+        var session = tokens.CreateSession(user);
+        db.AuthSessions.Add(session);
         await db.SaveChangesAsync(ct);
 
-        tokens.SetSessionCookies(http.Response, user);
+        tokens.SetSessionCookies(http.Response, user, session);
         return Results.Ok(ToDto(user, await OrganizationNameAsync(db, user.OrganizationId, ct)));
     }
 

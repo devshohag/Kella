@@ -28,7 +28,12 @@ public class AuthTests(WebApplicationFactory<Program> factory) : IClassFixture<W
         b.UseSetting("Kella:RateLimits:AuthPermitLimit", "1000"); // tests share one client address
     });
 
-    private HttpClient Client() => _factory.CreateClient();
+    private HttpClient Client()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Kella-Request", "1");
+        return client;
+    }
 
     private async Task<Guid> SeededOrgIdAsync()
     {
@@ -132,11 +137,52 @@ public class AuthTests(WebApplicationFactory<Program> factory) : IClassFixture<W
         var refresh = await client.PostAsync("/api/auth/refresh", null);
         Assert.Equal(HttpStatusCode.OK, refresh.StatusCode);
 
+        using var replay = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        replay.DefaultRequestHeaders.Add("X-Kella-Request", "1");
+        static string Cookie(HttpResponseMessage response, string name) =>
+            response.Headers.GetValues("Set-Cookie").Single(value => value.StartsWith(name + "=")).Split(';')[0];
+        replay.DefaultRequestHeaders.Add("Cookie", Cookie(login, "kella_refresh"));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await replay.PostAsync("/api/auth/refresh", null)).StatusCode);
+
+        client.DefaultRequestHeaders.Remove("X-Kella-Request");
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync("/api/auth/logout", null)).StatusCode);
+        client.DefaultRequestHeaders.Add("X-Kella-Request", "1");
         var logout = await client.PostAsync("/api/auth/logout", null);
         Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync("/api/auth/refresh", null)).StatusCode);
+        replay.DefaultRequestHeaders.Remove("Cookie");
+        replay.DefaultRequestHeaders.Add("Cookie", Cookie(refresh, "kella_access") + "; " + Cookie(refresh, "kella_refresh"));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await replay.GetAsync("/api/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await replay.PostAsync("/api/auth/refresh", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Audit_log_is_restricted_to_admins_and_their_organization()
+    {
+        var viewer = await CreateUserAsync(UserRole.Viewer);
+        using var viewerClient = Client();
+        (await LoginAsync(viewerClient, viewer.Email)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewerClient.GetAsync("/api/audit")).StatusCode);
+
+        var secret = Totp.GenerateSecret();
+        var admin = await CreateUserAsync(UserRole.Admin, viewer.OrganizationId, secret);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+            db.AuditLog.Add(new AuditEntry
+            {
+                OrganizationId = Guid.NewGuid(), ActorType = "user", ActorId = "foreign", Verb = "private.event", Target = "foreign",
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using var adminClient = Client();
+        (await LoginAsync(adminClient, admin.Email, code: Totp.Code(secret, DateTimeOffset.UtcNow))).EnsureSuccessStatusCode();
+        var audit = await adminClient.GetStringAsync("/api/audit");
+        Assert.Contains("auth.login", audit);
+        Assert.DoesNotContain("private.event", audit);
     }
 
     [Fact]
