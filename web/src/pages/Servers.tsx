@@ -145,7 +145,7 @@ export function Servers() {
                     {s.capabilities && Object.keys(s.capabilities).length > 0 && <details>
                       <summary>Verified capabilities</summary>
                       <ul>{Object.entries(s.capabilities).sort(([a], [b]) => a.localeCompare(b)).map(([name, status]) =>
-                        <li key={name}>{name} · {status.replaceAll('-', ' ')}</li>)}</ul>
+                        <li key={name}>{name} · {name.startsWith('version.') ? status : status.replaceAll('-', ' ')}</li>)}</ul>
                     </details>}
                   </td>
                   <td>{s.guards.map((g) => <span key={g} className="chip guard">{g}</span>)}</td>

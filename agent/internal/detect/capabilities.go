@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -10,17 +11,19 @@ import (
 )
 
 // Capabilities reports only what the agent can verify without changing host state.
-func Capabilities(procRoot, authLog, mailLog string, dryRun, signingKeyReady bool) map[string]string {
+func Capabilities(ctx context.Context, detected []string, procRoot, authLog, mailLog string, dryRun, signingKeyReady bool) map[string]string {
 	if runtime.GOOS != "linux" {
 		return map[string]string{"host.proc": "unsupported"}
 	}
-	return map[string]string{
+	facts := map[string]string{
 		"host.proc":       readable(filepath.Join(procRoot, "uptime")),
 		"source.auth_log": readable(authLog),
 		"source.mail_log": readable(mailLog),
 		"executor.nft":    executor(dryRun, signingKeyReady, "nft"),
 		"executor.sender": executor(dryRun, signingKeyReady, "postmap", "postsuper"),
 	}
+	addServiceCapabilities(ctx, facts, detected, probeVersion)
+	return facts
 }
 
 func readable(path string) string {

@@ -85,7 +85,10 @@ public static class AgentEndpoints
     {
         if (req.Capabilities is { } capabilities && (capabilities.Count > 64 || capabilities.Any(entry =>
             entry.Key.Length is < 1 or > 64 || entry.Key.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-')) ||
-            entry.Value is not ("available" or "enabled" or "needs-configuration" or "unsupported" or "permission-denied" or "degraded"))))
+            (entry.Key.StartsWith("version.", StringComparison.Ordinal)
+                ? entry.Key.Length == "version.".Length || entry.Value is not { Length: > 0 and <= 64 } ||
+                  !char.IsAsciiDigit(entry.Value[0]) || entry.Value.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '+' or '~' or '-'))
+                : entry.Value is not ("available" or "enabled" or "needs-configuration" or "unsupported" or "permission-denied" or "degraded")))))
             return Results.Problem("Invalid capabilities report.", statusCode: 400);
         var server = AgentAuthFilter.CurrentServer(http);
         var tracked = await db.Servers.FirstAsync(s => s.Id == server.Id, ct);
