@@ -180,7 +180,7 @@ public class AutoActionLifecycleTests : IClassFixture<WebApplicationFactory<Prog
         // Must create a new hold action
         Assert.Equal(2, allHolds.Count);
         Assert.Contains(allHolds, a => a.Status == ActionStatus.Reverted);
-        Assert.Contains(allHolds, a => a.Status == ActionStatus.Queued);
+        Assert.Contains(allHolds, a => a.Status == ActionStatus.PendingApproval);
     }
 
     [Fact]

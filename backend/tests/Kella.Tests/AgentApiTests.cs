@@ -218,7 +218,7 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         var command = new AgentCommand
         {
             ServerId = enrolled.ServerId, ActionId = Guid.NewGuid(), Signature = "legacy",
-            Payload = """{"kind":"hold_sender","params":{"sender":"test@example.com"},"expiresAt":""" +
+            Payload = """{"kind":"block_ip","params":{"ip":"192.0.2.12"},"expiresAt":""" +
                 System.Text.Json.JsonSerializer.Serialize(DateTimeOffset.UtcNow.AddMinutes(5)) + "}",
         };
         db.AgentCommands.Add(command);
@@ -234,6 +234,33 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         var payload = Kella.Infrastructure.Security.CommandSigner.CanonicalPayload(delivered.Id, delivered.ServerId,
             delivered.ActionId, delivered.Kind, delivered.Params, delivered.ExpiresAt);
         Assert.True(Kella.Infrastructure.Security.CommandSigner.Verify(enrolled.CommandPublicKey, payload, delivered.Signature));
+    }
+
+    [Fact]
+    public async Task Legacy_automatic_hold_returns_to_approval_before_delivery()
+    {
+        var (client, enrolled) = await EnrollAsync();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var server = await db.Servers.IgnoreQueryFilters().SingleAsync(s => s.Id == enrolled.ServerId);
+        var action = new KellaAction
+        {
+            OrganizationId = server.OrganizationId, ServerId = server.Id, Kind = "hold_sender",
+            Mode = ActionMode.Auto, Status = ActionStatus.Queued, Params = new() { ["sender"] = "test@example.com" },
+        };
+        var signer = scope.ServiceProvider.GetRequiredService<Kella.Infrastructure.Security.CommandSigner>();
+        var command = Kella.Infrastructure.Security.AgentCommands.Queue(signer, server.Id, action.Id,
+            action.Kind, action.Params, DateTimeOffset.UtcNow.AddMinutes(5));
+        db.AddRange(action, command);
+        await db.SaveChangesAsync();
+        Assert.Empty((await client.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!);
+        Assert.Equal(ActionStatus.PendingApproval, await db.Actions.IgnoreQueryFilters().Where(a => a.Id == action.Id)
+            .Select(a => a.Status).SingleAsync());
+        using var dashboard = _factory.CreateClient();
+        (await dashboard.PostAsync($"/api/actions/{action.Id}/approve", null)).EnsureSuccessStatusCode();
+        var approved = Assert.Single((await client.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!);
+        Assert.NotEqual(command.Id, approved.Id);
+        Assert.Equal(action.Id, approved.ActionId);
     }
 
     [Fact]

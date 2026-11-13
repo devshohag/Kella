@@ -245,8 +245,10 @@ public sealed class RuleEngineService(
         var allowlist = policy is null ? [] : OrganizationIpAllowlist.Read(policy.Settings);
         var targetServer = match.Actions.Count == 0 ? null :
             await db.Servers.AsNoTracking().SingleOrDefaultAsync(s => s.Id == evt.ServerId, ct);
-        foreach (var s in match.Actions)
+        foreach (var suggestion in match.Actions)
         {
+            var s = ActionRisk.Classify(suggestion.Kind) == ActionRiskTier.Disruptive
+                ? suggestion with { Mode = ActionMode.Approval } : suggestion;
             if (targetServer is null || targetServer.Status == ServerStatus.Disabled ||
                 !ActionPreconditions.Allows(s.Kind, s.Params, targetServer.PublicIp, allowlist)) continue;
             if (s.Kind == ActionKinds.BlockIp && s.Params.TryGetValue("ip", out var targetIp) &&
@@ -261,8 +263,9 @@ public sealed class RuleEngineService(
             }
             else
             {
-                var duplicatePending = existingIncidentActions.Any(ea =>
+                var duplicatePending = existingIncidentActions.Concat(activeServerActions).Any(ea =>
                     ea.Kind == s.Kind &&
+                    ea.Status is not (ActionStatus.Expired or ActionStatus.Reverted) &&
                     ParamsEqual(ea.Params, s.Params));
                 if (duplicatePending) continue;
             }

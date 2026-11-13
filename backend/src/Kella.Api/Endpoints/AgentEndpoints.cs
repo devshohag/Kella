@@ -202,6 +202,28 @@ public static class AgentEndpoints
                     command.Status = "expired";
                     continue;
                 }
+                if (ActionRisk.Classify(payload.Kind) == ActionRiskTier.Disruptive)
+                {
+                    var action = await db.Actions.SingleOrDefaultAsync(a => a.Id == command.ActionId &&
+                        a.ServerId == server.Id && a.Kind == payload.Kind, ct);
+                    if (action is null || string.IsNullOrEmpty(action.ApprovedBy))
+                    {
+                        command.Status = "expired";
+                        if (action is { Status: ActionStatus.Queued } && command.FetchedAt is null)
+                        {
+                            action.Mode = ActionMode.Approval;
+                            action.Status = ActionStatus.PendingApproval;
+                            action.ExpiresAt = now.AddHours(24);
+                            action.UpdatedAt = now;
+                            db.AuditLog.Add(new AuditEntry
+                            {
+                                OrganizationId = server.OrganizationId, ActorType = "system", ActorId = "action-risk",
+                                Verb = "action.approval_required", Target = $"action:{action.Id}",
+                            });
+                        }
+                        continue;
+                    }
+                }
                 if (payload.Version == 1)
                 {
                     if (command.FetchedAt != null)
