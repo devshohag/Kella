@@ -15,17 +15,21 @@ public static partial class ActionPreconditions
         var server = await db.Servers.AsNoTracking()
             .Where(s => s.Id == action.ServerId && s.Status != ServerStatus.Disabled)
             .Select(s => new { s.PublicIp }).SingleOrDefaultAsync(ct);
-        return server is not null && Allows(action.Kind, action.Params, server.PublicIp);
+        if (server is null) return false;
+        var organization = await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == action.OrganizationId, ct);
+        return organization is not null && Allows(action.Kind, action.Params, server.PublicIp,
+            OrganizationIpAllowlist.Read(organization.Settings));
     }
 
-    public static bool Allows(string kind, IReadOnlyDictionary<string, string> parameters, string? serverIp = null)
+    public static bool Allows(string kind, IReadOnlyDictionary<string, string> parameters, string? serverIp = null,
+        IReadOnlyList<string>? allowlist = null)
     {
         switch (kind)
         {
             case ActionKinds.BlockIp:
                 return parameters.TryGetValue("ip", out var ip) && IPAddress.TryParse(ip, out var target) &&
-                    !IPAddress.IsLoopback(target) && !target.Equals(IPAddress.Any) && !target.Equals(IPAddress.IPv6Any) &&
-                    (!IPAddress.TryParse(serverIp, out var ownIp) || !target.Equals(ownIp)) && ValidTtl(parameters);
+                    !OrganizationIpAllowlist.Contains(allowlist, target) &&
+                    IsBlockable(target, serverIp) && ValidTtl(parameters);
             case ActionKinds.UnblockIp:
                 return parameters.TryGetValue("ip", out var address) && IPAddress.TryParse(address, out _);
             case ActionKinds.HoldSender:
@@ -35,6 +39,15 @@ public static partial class ActionPreconditions
             default:
                 return false;
         }
+    }
+
+    private static bool IsBlockable(IPAddress target, string? serverIp)
+    {
+        if (target.IsIPv4MappedToIPv6) target = target.MapToIPv4();
+        if ((target.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && target.ScopeId != 0) || IPAddress.IsLoopback(target) ||
+            target.Equals(IPAddress.Any) || target.Equals(IPAddress.IPv6Any)) return false;
+        if (!IPAddress.TryParse(serverIp, out var ownIp)) return true;
+        return !target.Equals(ownIp.IsIPv4MappedToIPv6 ? ownIp.MapToIPv4() : ownIp);
     }
 
     private static bool ValidTtl(IReadOnlyDictionary<string, string> parameters) =>

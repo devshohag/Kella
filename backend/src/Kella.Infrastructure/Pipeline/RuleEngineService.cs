@@ -239,13 +239,16 @@ public sealed class RuleEngineService(
             .Where(a => a.IncidentId == incident.Id && a.Status != ActionStatus.Rejected && a.Status != ActionStatus.Failed)
             .ToListAsync(ct);
 
-        var paused = match.Actions.Count > 0 && await ActionPause.IsPausedAsync(db, evt.OrganizationId, ct);
+        var policy = match.Actions.Count == 0 ? null :
+            await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == evt.OrganizationId, ct);
+        var paused = policy is not null && ActionPause.IsPaused(policy);
+        var allowlist = policy is null ? [] : OrganizationIpAllowlist.Read(policy.Settings);
         var targetServer = match.Actions.Count == 0 ? null :
             await db.Servers.AsNoTracking().SingleOrDefaultAsync(s => s.Id == evt.ServerId, ct);
         foreach (var s in match.Actions)
         {
             if (targetServer is null || targetServer.Status == ServerStatus.Disabled ||
-                !ActionPreconditions.Allows(s.Kind, s.Params, targetServer.PublicIp)) continue;
+                !ActionPreconditions.Allows(s.Kind, s.Params, targetServer.PublicIp, allowlist)) continue;
             if (s.Kind == ActionKinds.BlockIp && s.Params.TryGetValue("ip", out var targetIp) &&
                 await IpActionGate.HasPendingUnblockAsync(db, evt.ServerId, targetIp, ct)) continue;
             if (paused && !ActionPause.IsRecovery(s.Kind)) continue;

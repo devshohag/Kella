@@ -10,6 +10,7 @@ namespace Kella.Api.Endpoints;
 public sealed record ActionPauseInput(bool? Paused);
 public sealed record RulePolicyInput(string? Mode);
 public sealed record PlaybookInput(string[]? Actions);
+public sealed record IpAllowlistInput(string[]? Entries);
 
 public static class ActionPolicyEndpoints
 {
@@ -27,6 +28,33 @@ public static class ActionPolicyEndpoints
 
         group.MapGet("", async (OrgContext org, KellaDbContext db, CancellationToken ct) =>
             Results.Ok(new { paused = await ActionPause.IsPausedAsync(db, org.OrganizationId!.Value, ct) }));
+
+        group.MapGet("/ip-allowlist", async (OrgContext org, KellaDbContext db, CancellationToken ct) =>
+        {
+            var organization = await db.Organizations.AsNoTracking().SingleAsync(o => o.Id == org.OrganizationId, ct);
+            return Results.Ok(new { entries = OrganizationIpAllowlist.Read(organization.Settings) });
+        });
+
+        group.MapPut("/ip-allowlist", async (IpAllowlistInput input, OrgContext org, KellaDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            if (input.Entries is null || input.Entries.Length > OrganizationIpAllowlist.MaxEntries)
+                return Results.Problem("Provide up to 256 IP addresses or CIDR networks.", statusCode: 400);
+            var entries = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var entry in input.Entries)
+            {
+                if (!OrganizationIpAllowlist.TryParse(entry?.Trim(), out var network))
+                    return Results.Problem("Invalid IP address or CIDR network.", statusCode: 400);
+                entries.Add(network.ToString());
+            }
+            var organization = await db.Organizations.SingleAsync(o => o.Id == org.OrganizationId, ct);
+            if (OrganizationIpAllowlist.Read(organization.Settings).SequenceEqual(entries)) return Results.NoContent();
+            organization.Settings[OrganizationIpAllowlist.Setting] = string.Join(',', entries);
+            TenantEndpoints.Audit(db, organization.Id, http, "actions.ip_allowlist_updated", $"organization:{organization.Id}",
+                System.Text.Json.JsonSerializer.Serialize(new { entries }));
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+            return Results.NoContent();
+        });
 
         group.MapPut("", async (ActionPauseInput input, OrgContext org, KellaDbContext db, HttpContext http, CancellationToken ct) =>
         {

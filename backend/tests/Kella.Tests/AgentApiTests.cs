@@ -179,17 +179,29 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
     }
 
-    [Fact]
-    public async Task Agent_poll_expires_a_queued_block_for_its_own_ip()
+    [Theory]
+    [InlineData("203.0.113.10", null)]
+    [InlineData("198.51.100.10", "198.51.100.0/24")]
+    [InlineData("::ffff:198.51.100.10", "198.51.100.0/24")]
+    [InlineData("2001:db8::42", "2001:db8::/32")]
+    public async Task Agent_poll_expires_a_queued_block_for_a_protected_ip(string ip, string? allowlist)
     {
         var (client, enrolled) = await EnrollAsync();
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        if (allowlist is not null)
+        {
+            var server = await db.Servers.IgnoreQueryFilters().SingleAsync(s => s.Id == enrolled.ServerId);
+            var organization = await db.Organizations.SingleAsync(o => o.Id == server.OrganizationId);
+            organization.Settings["actions.ip_allowlist"] = allowlist;
+        }
         var command = new AgentCommand
         {
             ServerId = enrolled.ServerId, ActionId = Guid.NewGuid(),
-            Payload = """{"kind":"block_ip","params":{"ip":"203.0.113.10"},"expiresAt":""" +
-                System.Text.Json.JsonSerializer.Serialize(DateTimeOffset.UtcNow.AddMinutes(5)) + "}",
+            Payload = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                kind = "block_ip", @params = new { ip }, expiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
+            }),
         };
         db.AgentCommands.Add(command);
         await db.SaveChangesAsync();

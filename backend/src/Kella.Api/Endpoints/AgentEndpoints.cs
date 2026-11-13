@@ -169,7 +169,9 @@ public static class AgentEndpoints
 
         while (true)
         {
-            if (!await db.IsOrganizationActiveAsync(server.OrganizationId, ct)) return Results.Unauthorized();
+            var policy = await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == server.OrganizationId && o.DisabledAt == null, ct);
+            if (policy is null) return Results.Unauthorized();
+            var allowlist = OrganizationIpAllowlist.Read(policy.Settings);
             var target = await db.Servers.Where(s => s.Id == server.Id && s.KeyHash == server.KeyHash &&
                 s.Status != ServerStatus.Disabled).Select(s => new { s.PublicIp }).SingleOrDefaultAsync(ct);
             if (target is null) return Results.Unauthorized();
@@ -178,7 +180,7 @@ public static class AgentEndpoints
             var eligible = db.AgentCommands
                 .Where(c => c.ServerId == server.Id && (c.Status == "queued" ||
                     (c.Status == "sent" && c.FetchedAt <= retryBefore)));
-            if (await ActionPause.IsPausedAsync(db, server.OrganizationId, ct))
+            if (ActionPause.IsPaused(policy))
                 eligible = eligible.Where(c => db.Actions.Any(a => a.Id == c.ActionId &&
                     (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp)));
             var queued = await eligible.OrderBy(c => c.CreatedAt).Take(50).ToListAsync(ct);
@@ -195,7 +197,7 @@ public static class AgentEndpoints
                 }
                 if (http.Request.Headers["X-Kella-Command-Version"] != "2")
                     return Results.Problem("Upgrade the agent to command protocol v2.", statusCode: 426);
-                if (!ActionPreconditions.Allows(payload.Kind, payload.Params, target.PublicIp))
+                if (!ActionPreconditions.Allows(payload.Kind, payload.Params, target.PublicIp, allowlist))
                 {
                     command.Status = "expired";
                     continue;

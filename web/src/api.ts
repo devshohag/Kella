@@ -150,6 +150,8 @@ export const api = {
   guard: (module: string) => request<GuardData>(`/api/guards/${module}`),
   alertSettings: () => request<AlertSettings>('/api/settings/alerts'),
   actionPolicy: () => request<{ paused: boolean }>('/api/settings/actions'),
+  ipAllowlist: () => request<{ entries: string[] }>('/api/settings/actions/ip-allowlist'),
+  saveIpAllowlist: (entries: string[]) => request<void>('/api/settings/actions/ip-allowlist', { method: 'PUT', body: JSON.stringify({ entries }) }),
   rulePolicies: (scope: string) => request<{ code: string; mode: string | null; effectiveMode: string; availableActions: string[]; playbookActions: string[] | null }[]>(
     `/api/settings/actions/rules${scope}`),
   setRulePolicy: ({ code, mode, scope }: { code: string; mode: string; scope: string }) => request<void>(

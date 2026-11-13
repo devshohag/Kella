@@ -404,6 +404,12 @@ public sealed class OwnershipPostgresTests
         await SignInAsync(first.Id);
         policyClient.DefaultRequestHeaders.Authorization = client.DefaultRequestHeaders.Authorization;
         var rulePath = $"/api/settings/actions/rules/ssh.bruteforce?workspaceId={workspace.Id}";
+        const string allowlistPath = "/api/settings/actions/ip-allowlist";
+        Assert.Equal(HttpStatusCode.BadRequest, (await policyClient.PutAsJsonAsync(allowlistPath,
+            new IpAllowlistInput(["invalid"]))).StatusCode);
+        (await policyClient.PutAsJsonAsync(allowlistPath, new IpAllowlistInput(["198.51.100.0/24", "2001:db8::1"]))).EnsureSuccessStatusCode();
+        var savedAllowlist = await policyClient.GetFromJsonAsync<IpAllowlistInput>(allowlistPath);
+        Assert.Equal(new[] { "198.51.100.0/24", "2001:db8::1/128" }, savedAllowlist!.Entries);
         Assert.Equal(HttpStatusCode.NotFound, (await policyClient.PutAsJsonAsync(
             $"/api/settings/actions/rules/ssh.bruteforce?workspaceId={foreignWorkspace.Id}", new RulePolicyInput("enforce"))).StatusCode);
         using (var defaults = JsonDocument.Parse(await policyClient.GetStringAsync($"/api/settings/actions/rules?workspaceId={workspace.Id}")))

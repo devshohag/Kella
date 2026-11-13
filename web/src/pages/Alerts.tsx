@@ -60,6 +60,34 @@ function RuleSettings() {
   </section>
 }
 
+function IpAllowlistSettings() {
+  const qc = useQueryClient()
+  const query = useQuery({ queryKey: ['ipAllowlist'], queryFn: api.ipAllowlist })
+  const [draft, setDraft] = useState<string | null>(null)
+  const save = useMutation({
+    mutationFn: api.saveIpAllowlist,
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['ipAllowlist'] })
+      setDraft(null)
+    },
+  })
+  return <section className="panel">
+    <h2>IP allowlist</h2>
+    {query.isPending && <p role="status">Loading IP allowlist…</p>}
+    {query.error && <p role="alert">{query.error.message}</p>}
+    {query.data && <>
+      <label>Protected IP addresses or CIDR ranges, one per line
+        <textarea rows={5} value={draft ?? query.data.entries.join('\n')} disabled={save.isPending}
+          onChange={event => { setDraft(event.target.value); save.reset() }} />
+      </label>
+      <button className="btn primary" disabled={draft === null || save.isPending}
+        onClick={() => save.mutate((draft ?? '').split('\n').map(line => line.trim()).filter(Boolean))}>Save IP allowlist</button>
+      {save.error && <p role="alert">{save.error.message}</p>}
+      {save.isSuccess && <p role="status">IP allowlist saved.</p>}
+    </>}
+  </section>
+}
+
 export function Alerts() {
   const qc = useQueryClient()
   const query = useQuery({ queryKey: ['alertSettings'], queryFn: api.alertSettings })
@@ -92,6 +120,7 @@ export function Alerts() {
       {pause.error && <p role="alert">{pause.error.message}</p>}
     </section>}
     {canEdit && <RuleSettings />}
+    {canEdit && <IpAllowlistSettings />}
     {canEdit && <section className="panel"><h2>Test Telegram</h2><p className="sub">Send a test to the Telegram chat registered on your account.</p><button className="btn" disabled={test.isPending} onClick={() => test.mutate()}>Send test alert</button>{test.error && <p className="error">{test.error.message}</p>}{test.isSuccess && <p role="status">Test alert sent.</p>}</section>}
   </div>
 }
