@@ -49,7 +49,7 @@ public sealed class HoldExpiryService(
         using (var scope = scopes.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
-            organizations = await db.Organizations.Select(o => o.Id).ToListAsync(ct);
+            organizations = await db.Organizations.Where(o => o.DisabledAt == null).Select(o => o.Id).ToListAsync(ct);
         }
 
         var defaultTtl = config.GetValue("Kella:Mail:HoldTtlSeconds", SenderReleaseService.DefaultHoldTtlSeconds);

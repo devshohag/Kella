@@ -8,6 +8,7 @@ using Kella.Api.Endpoints;
 using Kella.Core.Domain;
 using Kella.Infrastructure;
 using Kella.Infrastructure.Data;
+using Kella.Infrastructure.Pipeline;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -36,6 +37,8 @@ public sealed class OwnershipPostgresTests
         var foreignTenant = new Tenant { OrganizationId = second.Id, Name = "Other customer" };
         var legacyId = Guid.NewGuid();
         var viewer = new User { OrganizationId = first.Id, Name = "Viewer", Email = "runtime@test.local", Role = UserRole.Viewer };
+        var responder = new User { OrganizationId = first.Id, Name = "Responder", Email = "telegram@test.local", Role = UserRole.Responder, TelegramChatId = "42" };
+        const string webhookSecret = "runtime-webhook-test";
         const string password = "runtime-test-password";
         const string enrollment = "runtime-test-enrollment";
         viewer.PasswordHash = new Microsoft.AspNetCore.Identity.PasswordHasher<User>().HashPassword(viewer, password);
@@ -53,7 +56,10 @@ public sealed class OwnershipPostgresTests
         await using (var ownerDb = new KellaDbContext(options, new OrgContext()))
         {
             await ownerDb.Database.MigrateAsync();
-            ownerDb.Users.Add(viewer);
+            ownerDb.Users.AddRange(viewer, responder);
+            var oldServer = await ownerDb.Servers.IgnoreQueryFilters().SingleAsync(s => s.Id == server.Id);
+            oldServer.Status = ServerStatus.Online;
+            oldServer.LastSeenAt = DateTimeOffset.UtcNow.AddHours(-1);
             ownerDb.EnrollmentKeys.Add(new EnrollmentKey
             {
                 OrganizationId = first.Id, KeyHash = Kella.Infrastructure.Security.Tokens.Hash(enrollment),
@@ -86,6 +92,7 @@ public sealed class OwnershipPostgresTests
             builder.UseSetting("Kella:RunPipelineInApi", "false");
             builder.UseSetting("Kella:Database:UseRestrictedRole", "true");
             builder.UseSetting("Kella:Jwt:SecureCookies", "false");
+            builder.UseSetting("Kella:Telegram:WebhookSecretToken", webhookSecret);
             builder.UseSetting("Kella:Commands:PrivateKey", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
         }))
         using (var runtimeClient = runtimeFactory.CreateClient())
@@ -103,6 +110,29 @@ public sealed class OwnershipPostgresTests
             var credentials = (await enrolled.Content.ReadFromJsonAsync<EnrollResponse>())!;
             agent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
             (await agent.GetAsync("/api/agent/commands")).EnsureSuccessStatusCode();
+
+            var monitor = ActivatorUtilities.CreateInstance<ServerHealthMonitor>(runtimeFactory.Services);
+            Assert.Equal(1, await monitor.CheckOnceAsync(CancellationToken.None));
+            Assert.Equal(0, await monitor.CheckOnceAsync(CancellationToken.None));
+            var incident = Assert.Single((await runtimeClient.GetFromJsonAsync<IncidentListItem[]>("/api/incidents"))!);
+
+            using var webhook = runtimeFactory.CreateClient();
+            var reply = new { update_id = 1, message = new
+            {
+                chat = new { id = 42 },
+                text = "ack",
+                reply_to_message = new { text = incident.Number },
+            } };
+            Assert.Equal(HttpStatusCode.Unauthorized, (await webhook.PostAsJsonAsync("/api/hooks/telegram", reply)).StatusCode);
+            webhook.DefaultRequestHeaders.Add("X-Telegram-Bot-Api-Secret-Token", webhookSecret);
+            (await webhook.PostAsJsonAsync("/api/hooks/telegram", reply)).EnsureSuccessStatusCode();
+            (await webhook.PostAsJsonAsync("/api/hooks/telegram", reply)).EnsureSuccessStatusCode();
+
+            await using var verification = new KellaDbContext(options, new OrgContext());
+            var acknowledged = await verification.Incidents.IgnoreQueryFilters().SingleAsync(i => i.Id == incident.Id);
+            Assert.Equal(first.Id, acknowledged.OrganizationId);
+            Assert.Equal($"telegram:{responder.Email}", acknowledged.AcknowledgedBy);
+            Assert.Equal(1, await verification.TelegramUpdates.CountAsync());
         }
 
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>

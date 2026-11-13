@@ -89,7 +89,7 @@ public static class DashboardEndpoints
         });
 
         var writes = g.MapGroup("").AddEndpointFilter<ResponderFilter>();
-        g.MapGet("/servers/enrollment-keys/{id:guid}/server", async (Guid id, KellaDbContext db, CancellationToken ct) =>
+        writes.MapGet("/servers/enrollment-keys/{id:guid}/server", async (Guid id, KellaDbContext db, CancellationToken ct) =>
         {
             if (!await db.EnrollmentKeys.AnyAsync(k => k.Id == id, ct)) return Results.NotFound();
             var metadata = System.Text.Json.JsonSerializer.Serialize(new { enrollmentKeyId = id });
