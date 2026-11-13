@@ -48,11 +48,13 @@ export function Layout() {
           Kella
         </div>
         <nav aria-label="Main">
-          {nav.map((n) => <Item key={n.to} {...n} />)}
-          <div className={styles.group}>Guards</div>
-          {guards.map((n) => <Item key={n.to} {...n} />)}
-          <hr className={styles.rule} />
-          {settings.map((n) => <Item key={n.to} {...n} />)}
+          {nav.filter((n) => !session.data?.restricted || n.to === '/incidents').map((n) => <Item key={n.to} {...n} />)}
+          {!session.data?.restricted && <>
+            <div className={styles.group}>Guards</div>
+            {guards.map((n) => <Item key={n.to} {...n} />)}
+            <hr className={styles.rule} />
+            {settings.map((n) => <Item key={n.to} {...n} />)}
+          </>}
           {(session.data?.role === 'Owner' || session.data?.role === 'Admin') && <Item to="/settings/audit" label="Audit log" />}
         </nav>
         <div className={styles.account}>

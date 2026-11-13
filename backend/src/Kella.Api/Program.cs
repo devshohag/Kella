@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using System.Security.Claims;
 using Kella.Api;
 using Kella.Api.Auth;
 using Kella.Api.Endpoints;
@@ -83,15 +84,26 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
                 return;
             }
             var now = DateTimeOffset.UtcNow;
-            var role = await (from session in db.AuthSessions.IgnoreQueryFilters()
-                join user in db.Users.IgnoreQueryFilters() on new { session.OrganizationId, Id = session.UserId }
+            using var validationScope = ctx.HttpContext.RequestServices.CreateScope();
+            validationScope.ServiceProvider.GetRequiredService<OrgContext>().Set(id);
+            var scopedDb = validationScope.ServiceProvider.GetRequiredService<KellaDbContext>();
+            var access = await (from session in scopedDb.AuthSessions
+                join user in scopedDb.Users on new { session.OrganizationId, Id = session.UserId }
                     equals new { user.OrganizationId, user.Id }
                 where session.OrganizationId == id && session.UserId == userId && session.Id == sessionId &&
                     session.RevokedAt == null && session.ExpiresAt > now &&
                     (user.LockoutUntil == null || user.LockoutUntil <= now)
-                select (UserRole?)user.Role).SingleOrDefaultAsync(ct);
-            if (role is null || role.ToString() != ctx.Principal.FindFirst("role")?.Value)
+                select new { user.Role, user.WorkspaceAccessId, user.TenantAccessId }).SingleOrDefaultAsync(ct);
+            if (access is null || access.Role.ToString() != ctx.Principal.FindFirst("role")?.Value)
+            {
                 ctx.Fail("Session is unavailable or permissions changed.");
+                return;
+            }
+            var identity = (ClaimsIdentity)ctx.Principal.Identity!;
+            if (access.WorkspaceAccessId is Guid workspace)
+                identity.AddClaim(new Claim("workspace_access", workspace.ToString()));
+            if (access.TenantAccessId is Guid tenant)
+                identity.AddClaim(new Claim("tenant_access", tenant.ToString()));
         },
     };
 });

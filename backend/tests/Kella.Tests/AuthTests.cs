@@ -186,6 +186,42 @@ public class AuthTests(WebApplicationFactory<Program> factory) : IClassFixture<W
     }
 
     [Fact]
+    public async Task Viewer_scope_takes_effect_on_an_existing_session_and_requires_both_dimensions()
+    {
+        var viewer = await CreateUserAsync(UserRole.Viewer);
+        var org = viewer.OrganizationId;
+        var workspace = new Workspace { OrganizationId = org, Name = "Restricted workspace" };
+        var tenant = new Tenant { OrganizationId = org, Name = "Restricted customer" };
+        var foreignWorkspace = new Workspace { OrganizationId = Guid.NewGuid(), Name = "Foreign workspace" };
+        var allowed = new Incident { OrganizationId = org, Number = 9201, Type = "mail.test", Title = "Allowed", WorkspaceId = workspace.Id, TenantId = tenant.Id };
+        var hidden = new Incident { OrganizationId = org, Number = 9202, Type = "mail.test", Title = "Hidden", WorkspaceId = workspace.Id };
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+            db.AddRange(workspace, tenant, foreignWorkspace, allowed, hidden);
+            await db.SaveChangesAsync();
+        }
+        using var viewerClient = Client();
+        (await LoginAsync(viewerClient, viewer.Email)).EnsureSuccessStatusCode();
+        var path = $"/api/users/{viewer.Id}/viewer-scope";
+        var input = new ViewerScopeInput(workspace.Id, tenant.Id);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewerClient.PutAsJsonAsync(path, input)).StatusCode);
+
+        var secret = Totp.GenerateSecret();
+        var admin = await CreateUserAsync(UserRole.Admin, org, secret);
+        using var adminClient = Client();
+        (await LoginAsync(adminClient, admin.Email, code: Totp.Code(secret, DateTimeOffset.UtcNow))).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NotFound, (await adminClient.PutAsJsonAsync(path, new ViewerScopeInput(foreignWorkspace.Id, null))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await adminClient.PutAsJsonAsync(path, input)).StatusCode);
+        Assert.True((await viewerClient.GetFromJsonAsync<AuthUserDto>("/api/auth/me"))!.Restricted);
+        Assert.Equal(allowed.Id, Assert.Single((await viewerClient.GetFromJsonAsync<IncidentListItem[]>("/api/incidents"))!).Id);
+        Assert.Equal(HttpStatusCode.OK, (await viewerClient.GetAsync($"/api/incidents/{allowed.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await viewerClient.GetAsync($"/api/incidents/{hidden.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewerClient.GetAsync("/api/overview")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewerClient.PostAsync("/api/servers/enrollment-keys", null)).StatusCode);
+    }
+
+    [Fact]
     public async Task Rows_from_another_organization_are_invisible()
     {
         var orgA = await SeededOrgIdAsync();

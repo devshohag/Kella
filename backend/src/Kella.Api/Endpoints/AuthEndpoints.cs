@@ -11,7 +11,7 @@ namespace Kella.Api.Endpoints;
 
 public sealed record LoginRequest(string Email, string Password, string? TotpCode);
 public sealed record LoginResponse(bool TotpSetupRequired, string? SetupToken, AuthUserDto? User);
-public sealed record AuthUserDto(Guid Id, string Email, string Name, string Role, Guid OrganizationId, string OrganizationName);
+public sealed record AuthUserDto(Guid Id, string Email, string Name, string Role, Guid OrganizationId, string OrganizationName, bool Restricted);
 public sealed record TotpSetupRequest(string SetupToken);
 public sealed record TotpSetupResponse(string Secret, string OtpauthUri);
 public sealed record TotpEnableRequest(string SetupToken, string Code);
@@ -297,7 +297,8 @@ public static class AuthEndpoints
         await db.Organizations.Where(o => o.Id == organizationId).Select(o => o.Name).FirstAsync(ct);
 
     private static AuthUserDto ToDto(User user, string organizationName) =>
-        new(user.Id, user.Email, user.Name, user.Role.ToString(), user.OrganizationId, organizationName);
+        new(user.Id, user.Email, user.Name, user.Role.ToString(), user.OrganizationId, organizationName,
+            user.WorkspaceAccessId.HasValue || user.TenantAccessId.HasValue);
 
     private static bool TryUserId(ClaimsPrincipal principal, out Guid id) =>
         Guid.TryParse(principal.FindFirst("sub")?.Value, out id);

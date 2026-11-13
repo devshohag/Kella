@@ -44,6 +44,12 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
         b.Entity<Organization>().Property(x => x.Settings).HasJsonConversion().HasColumnType("jsonb");
 
         b.Entity<User>().ToTable("users").HasIndex(x => x.Email).IsUnique();
+        b.Entity<User>().HasOne<Workspace>().WithMany()
+            .HasForeignKey(x => new { x.OrganizationId, x.WorkspaceAccessId })
+            .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<User>().HasOne<Tenant>().WithMany()
+            .HasForeignKey(x => new { x.OrganizationId, x.TenantAccessId })
+            .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         var sessions = b.Entity<AuthSession>().ToTable("auth_sessions");
         sessions.Property(x => x.RefreshNonce).IsConcurrencyToken();
         sessions.Property(x => x.RevokedAt).IsConcurrencyToken();

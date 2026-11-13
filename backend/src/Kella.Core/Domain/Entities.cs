@@ -31,6 +31,8 @@ public sealed class User : Entity, IOrgScoped
     public required string Name { get; set; }
     public string PasswordHash { get; set; } = "";
     public UserRole Role { get; set; } = UserRole.Viewer;
+    public Guid? WorkspaceAccessId { get; set; }
+    public Guid? TenantAccessId { get; set; }
     /// <summary>Base32 TOTP secret. Null until the user completes two-factor setup.</summary>
     public string? TotpSecret { get; set; }
     public int FailedLoginCount { get; set; }

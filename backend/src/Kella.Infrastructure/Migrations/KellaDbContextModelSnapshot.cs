@@ -856,16 +856,26 @@ namespace Kella.Infrastructure.Migrations
                     b.Property<string>("TelegramChatId")
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("TenantAccessId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("TotpSecret")
                         .HasColumnType("text");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("WorkspaceAccessId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Email")
                         .IsUnique();
+
+                    b.HasIndex("OrganizationId", "TenantAccessId");
+
+                    b.HasIndex("OrganizationId", "WorkspaceAccessId");
 
                     b.ToTable("users", (string)null);
                 });
@@ -926,6 +936,21 @@ namespace Kella.Infrastructure.Migrations
                         .HasPrincipalKey("OrganizationId", "Id")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Kella.Core.Domain.User", b =>
+                {
+                    b.HasOne("Kella.Core.Domain.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "TenantAccessId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Kella.Core.Domain.Workspace", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId", "WorkspaceAccessId")
+                        .HasPrincipalKey("OrganizationId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 #pragma warning restore 612, 618
         }

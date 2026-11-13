@@ -7,6 +7,7 @@ using Npgsql;
 namespace Kella.Api.Endpoints;
 
 public sealed record WorkspaceInput(string Name);
+public sealed record ViewerScopeInput(Guid? WorkspaceId, Guid? TenantId);
 
 public static class OwnershipEndpoints
 {
@@ -21,14 +22,31 @@ public static class OwnershipEndpoints
             if (cursor.HasValue) query = query.Where(w => w.Id.CompareTo(cursor.Value) > 0);
             return await query.OrderBy(w => w.Id).Take(Math.Clamp(limit ?? 200, 1, 200)).ToListAsync(ct);
         });
-        group.MapGet("/assets", async (KellaDbContext db, Guid? cursor, int? limit, CancellationToken ct) =>
+        group.MapGet("/assets", async (KellaDbContext db, HttpContext http, Guid? cursor, int? limit, CancellationToken ct) =>
         {
+            var access = DashboardScope.From(http);
             var query = db.Assets.AsNoTracking();
+            if (access.WorkspaceId is Guid workspace) query = query.Where(a => a.WorkspaceId == workspace);
+            if (access.TenantId is Guid tenant) query = query.Where(a => a.TenantId == tenant);
             if (cursor.HasValue) query = query.Where(a => a.Id.CompareTo(cursor.Value) > 0);
             return await query.OrderBy(a => a.Id).Take(Math.Clamp(limit ?? 200, 1, 200)).ToListAsync(ct);
-        });
+        }).WithMetadata(new ScopedDashboardRead());
 
         var writes = group.MapGroup("").AddEndpointFilter<AdminFilter>();
+        writes.MapPut("/users/{id:guid}/viewer-scope", async (Guid id, ViewerScopeInput input, KellaDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            var user = await db.Users.SingleOrDefaultAsync(u => u.Id == id && u.Role == UserRole.Viewer, ct);
+            if (user is null) return Results.NotFound();
+            if (input.WorkspaceId is Guid workspace && !await db.Workspaces.AnyAsync(w => w.Id == workspace, ct) ||
+                input.TenantId is Guid tenant && !await db.Tenants.AnyAsync(t => t.Id == tenant, ct))
+                return Results.NotFound();
+            user.WorkspaceAccessId = input.WorkspaceId;
+            user.TenantAccessId = input.TenantId;
+            user.UpdatedAt = DateTimeOffset.UtcNow;
+            TenantEndpoints.Audit(db, user.OrganizationId, http, "user.viewer_scope_updated", $"user:{user.Id}");
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        }).RequireAuthorization();
         writes.MapPost("/workspaces", async (WorkspaceInput input, KellaDbContext db, OrgContext org, HttpContext http, CancellationToken ct) =>
         {
             var name = input.Name?.Trim();

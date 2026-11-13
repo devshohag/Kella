@@ -75,6 +75,7 @@ export interface AuthUser {
   role: 'Owner' | 'Admin' | 'Responder' | 'Viewer'
   organizationId: string
   organizationName: string
+  restricted: boolean
 }
 
 export interface LoginResult {

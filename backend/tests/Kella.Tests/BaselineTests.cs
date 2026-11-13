@@ -79,7 +79,7 @@ public class BaselineTests : IClassFixture<WebApplicationFactory<Program>>
         var orgId = Guid.NewGuid();
         var serverId = Guid.NewGuid();
         var baselines = new InMemoryBaselineProvider();
-        var t0 = DateTimeOffset.UtcNow;
+        var t0 = new DateTimeOffset(2026, 11, 9, 12, 0, 0, TimeSpan.Zero);
         var utc = t0.UtcDateTime;
         int dayIndex = ((int)utc.DayOfWeek + 6) % 7;
         int hourOfWeek = (dayIndex * 24) + utc.Hour;

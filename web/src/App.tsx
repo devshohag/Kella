@@ -1,4 +1,6 @@
-import { Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { api } from './api'
 import { Layout } from './components/Layout'
 import { RequireAuth } from './components/RequireAuth'
 import { IncidentDetail, Incidents } from './pages/Incidents'
@@ -11,6 +13,11 @@ import { Guard } from './pages/Guard'
 import { Alerts } from './pages/Alerts'
 import { Audit } from './pages/Audit'
 
+function DashboardHome() {
+  const session = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: 30_000 })
+  return session.data?.restricted ? <Navigate to="/incidents" replace /> : <Overview />
+}
+
 export default function App() {
   return (
     <Routes>
@@ -22,7 +29,7 @@ export default function App() {
           </RequireAuth>
         }
       >
-        <Route index element={<Overview />} />
+        <Route index element={<DashboardHome />} />
         <Route path="incidents" element={<Incidents />} />
         <Route path="incidents/:id" element={<IncidentDetail />} />
         <Route path="servers" element={<Servers />} />

@@ -115,9 +115,12 @@ public static class DashboardEndpoints
             return new EnrollmentKeyResponse(key, entity.ExpiresAt, $"curl -sSL {installUrl} | sudo sh -s -- --key {key}", entity.Id);
         });
 
-        g.MapGet("/incidents", async (KellaDbContext db, string? status, string? type, CancellationToken ct) =>
+        g.MapGet("/incidents", async (KellaDbContext db, HttpContext http, string? status, string? type, CancellationToken ct) =>
         {
+            var access = DashboardScope.From(http);
             var q = db.Incidents.AsQueryable();
+            if (access.WorkspaceId is Guid workspace) q = q.Where(i => i.WorkspaceId == workspace);
+            if (access.TenantId is Guid tenant) q = q.Where(i => i.TenantId == tenant);
             if (Enum.TryParse<IncidentStatus>(status, true, out var st)) q = q.Where(i => i.Status == st);
             if (!string.IsNullOrWhiteSpace(type))
             {
@@ -125,12 +128,19 @@ public static class DashboardEndpoints
                 q = q.Where(i => i.Type == type || i.Type == family || i.Type.StartsWith(family + "."));
             }
             return (await q.OrderByDescending(i => i.OpenedAt).Take(200).ToListAsync(ct)).Select(ToListItem);
-        });
+        }).WithMetadata(new ScopedDashboardRead());
 
-        g.MapGet("/incidents/{id:guid}", async (Guid id, KellaDbContext db, CancellationToken ct) =>
+        g.MapGet("/incidents/{id:guid}", async (Guid id, KellaDbContext db, HttpContext http, CancellationToken ct) =>
         {
-            var inc = await db.Incidents.FirstOrDefaultAsync(i => i.Id == id, ct);
+            var access = DashboardScope.From(http);
+            var query = db.Incidents.AsQueryable();
+            if (access.WorkspaceId is Guid workspace) query = query.Where(i => i.WorkspaceId == workspace);
+            if (access.TenantId is Guid tenant) query = query.Where(i => i.TenantId == tenant);
+            var inc = await query.FirstOrDefaultAsync(i => i.Id == id, ct);
             if (inc is null) return Results.NotFound();
+            if (access.Restricted)
+                return Results.Ok(new { incident = ToListItem(inc), inc.Summary,
+                    findings = Array.Empty<object>(), actions = Array.Empty<object>(), events = Array.Empty<object>() });
             var findings = await db.Findings.Where(f => f.IncidentId == id).OrderBy(f => f.FirstSeen).ToListAsync(ct);
             var actions = await db.Actions.Where(a => a.IncidentId == id).OrderBy(a => a.CreatedAt).ToListAsync(ct);
 
@@ -145,7 +155,7 @@ public static class DashboardEndpoints
                 .ToListAsync(ct);
 
             return Results.Ok(new { incident = ToListItem(inc), inc.Summary, findings, actions, events });
-        });
+        }).WithMetadata(new ScopedDashboardRead());
 
         writes.MapPost("/actions/{id:guid}/approve", async (Guid id, KellaDbContext db, HttpContext http, CommandSigner signer, CancellationToken ct) =>
         {
@@ -195,6 +205,12 @@ public static class DashboardEndpoints
 
 public sealed class RequireOrgFilter(Infrastructure.OrgContext org) : IEndpointFilter
 {
-    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next) =>
-        org.OrganizationId is null ? Results.Unauthorized() : await next(ctx);
+    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
+    {
+        if (org.OrganizationId is null) return Results.Unauthorized();
+        if (DashboardScope.From(ctx.HttpContext).Restricted &&
+            ctx.HttpContext.GetEndpoint()?.Metadata.GetMetadata<ScopedDashboardRead>() is null)
+            return Results.Problem("This endpoint requires organization-wide access.", statusCode: 403);
+        return await next(ctx);
+    }
 }
