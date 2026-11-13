@@ -62,9 +62,10 @@ public sealed class DashboardSafetyTests : IDisposable
         var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
         var org = new Organization { Name = "Tenant test" };
         var tenant = new Tenant { OrganizationId = org.Id, Name = "Customer" };
-        var other = new Server { OrganizationId = Guid.NewGuid(), Name = "Other org" };
+        var otherOrg = new Organization { Name = "Other org" };
+        var other = new Server { OrganizationId = otherOrg.Id, Name = "Other server" };
         var user = new User { OrganizationId = org.Id, Name = "Admin", Email = $"{Guid.NewGuid()}@test.local", Role = UserRole.Admin };
-        db.AddRange(org, tenant, other, user);
+        db.AddRange(org, otherOrg, tenant, other, user);
         await db.SaveChangesAsync();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", scope.ServiceProvider.GetRequiredService<AuthTokens>().CreateAccessToken(user));
         var response = await client.PostAsJsonAsync($"/api/tenants/{tenant.Id}/assets", new AssetInput(other.Id, "Mailbox", "bill@example.com"));
@@ -80,7 +81,9 @@ public sealed class DashboardSafetyTests : IDisposable
     {
         var client = _factory.CreateClient();
         using var scope = _factory.Services.CreateScope();
-        var user = new User { OrganizationId = Guid.NewGuid(), Name = "Viewer", Email = "viewer@test.local", Role = UserRole.Viewer };
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var orgId = await db.Organizations.Select(o => o.Id).FirstAsync();
+        var user = new User { OrganizationId = orgId, Name = "Viewer", Email = "viewer@test.local", Role = UserRole.Viewer };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", scope.ServiceProvider.GetRequiredService<AuthTokens>().CreateAccessToken(user));
         var result = path.EndsWith("alerts", StringComparison.Ordinal)
             ? await client.PutAsJsonAsync(path, new AlertSettingsInput([]))

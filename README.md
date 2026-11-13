@@ -46,6 +46,20 @@ Owners and Admins can create tenants, map assets to servers and save alert routi
 
 If Windows reserves the default development ports, start the API with `--urls http://localhost:19080`, set `KELLA_API_URL=http://localhost:19080` for Vite, and run `npm run dev -- --port 19173`.
 
+## Provision organizations
+
+To provision organizations, run the API executable's local `org-admin` command from a restricted operator account with access to the migrated PostgreSQL database. Set `ConnectionStrings__Postgres` in the process environment. For changes, set `Kella__OrgAdmin__Actor` to your operator identifier. For creation, supply the initial password through `Kella__OrgAdmin__OwnerPassword` and clear that variable after use. The owner completes TOTP setup at first login.
+
+```bash
+cd backend
+dotnet run --no-launch-profile --project src/Kella.Api -- org-admin create "Acme" owner@example.com "Acme Owner" en
+dotnet run --no-launch-profile --project src/Kella.Api -- org-admin list
+dotnet run --no-launch-profile --project src/Kella.Api -- org-admin configure <organization-id> "Acme Updated" bn
+dotnet run --no-launch-profile --project src/Kella.Api -- org-admin disable <organization-id>
+```
+
+Create, configure and disable record audit entries with the supplied operator identifier. Disable preserves records and denies subsequent dashboard, agent and Telegram access, including access using previously issued credentials. Existing command polling and status streams recheck the organization while waiting. Actions already delivered to an agent can still run.
+
 ## Check everything
 
 ```bash

@@ -64,6 +64,7 @@ public sealed class RuleEngineService(
         using var scope = scopes.CreateScope();
         scope.ServiceProvider.GetRequiredService<OrgContext>().Set(evt.OrganizationId);
         var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        if (!await db.IsOrganizationActiveAsync(evt.OrganizationId, ct)) return;
         var signer = scope.ServiceProvider.GetRequiredService<CommandSigner>();
         var router = scope.ServiceProvider.GetRequiredService<IAlertRouter>();
 

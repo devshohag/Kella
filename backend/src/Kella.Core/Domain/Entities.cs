@@ -15,6 +15,7 @@ public abstract class Entity
 
 public sealed class Organization : Entity
 {
+    public DateTimeOffset? DisabledAt { get; set; }
     public required string Name { get; set; }
     public string Plan { get; set; } = "free";
     public string Language { get; set; } = "en";

@@ -122,7 +122,8 @@ public static class DatabaseSeeder
             if (isDevRequest && ctx.User.Identity?.IsAuthenticated != true)
             {
                 var state = ctx.RequestServices.GetRequiredService<DevOrgState>();
-                if (state.OrganizationId != Guid.Empty)
+                var db = ctx.RequestServices.GetRequiredService<KellaDbContext>();
+                if (state.OrganizationId != Guid.Empty && await db.IsOrganizationActiveAsync(state.OrganizationId, ctx.RequestAborted))
                     ctx.RequestServices.GetRequiredService<OrgContext>().Set(state.OrganizationId);
             }
             await next();

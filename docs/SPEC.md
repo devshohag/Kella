@@ -471,6 +471,7 @@ Windows, Docker and Kubernetes are explicitly **included** in current Phases 6â€
 
 - Keep Organization as the shared panel's primary isolation boundary. An unrelated company receives a separate organization/account; a provider's end customer is a Tenant within that organization.
 - Add audited manual organization/owner provisioning and optional workspace grouping. Directly owned assets must not require a fake customer record.
+- The local `org-admin` command provisions, lists, configures and disables organizations using operator database access. `organizations.DisabledAt` is nullable so existing accounts remain active after migration. Disabled organizations retain their records. Dashboard, agent and webhook access check current status, including access with previously issued credentials. Creation, configuration and disable operations record the supplied operator identifier in the audit log.
 - Introduce nullable tenant/workspace ownership, scoped permission associations and cross-reference constraints with explicit migrations. Preserve existing data/IDs and API compatibility.
 - Add revocable session state and a tested RLS/app-role strategy; only authorized users/workers can operate within their scope. Document privileged migration/maintenance behavior separately.
 - Generalize platform/node metadata through compatible extensions; do not rename existing servers/tenants tables/routes solely for branding or terminology. Publish any necessary versioned aliases and migration behavior before use.

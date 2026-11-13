@@ -89,7 +89,7 @@ public static class WebhookEndpoints
             var user = await db.Users.IgnoreQueryFilters()
                 .FirstOrDefaultAsync(u => u.TelegramChatId == chatId, ct);
 
-            if (user is null || user.Role == UserRole.Viewer)
+            if (user is null || user.Role == UserRole.Viewer || !await db.IsOrganizationActiveAsync(user.OrganizationId, ct))
                 return Results.Ok(); // Ignored or unauthorized
 
             org.Set(user.OrganizationId);

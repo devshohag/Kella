@@ -40,7 +40,8 @@ public static class AgentEndpoints
         // Enrollment arrives without an organization, so this single lookup bypasses the org filter.
         var key = await db.EnrollmentKeys.IgnoreQueryFilters()
             .FirstOrDefaultAsync(k => k.KeyHash == keyHash && k.ExpiresAt > DateTimeOffset.UtcNow && k.UsesLeft > 0, ct);
-        if (key is null) return Results.Problem("Enrollment key is invalid or expired.", statusCode: 401);
+        if (key is null || !await db.IsOrganizationActiveAsync(key.OrganizationId, ct))
+            return Results.Problem("Enrollment key is invalid or expired.", statusCode: 401);
 
         org.Set(key.OrganizationId);
         key.UsesLeft--;
@@ -136,6 +137,7 @@ public static class AgentEndpoints
 
         while (true)
         {
+            if (!await db.IsOrganizationActiveAsync(server.OrganizationId, ct)) return Results.Unauthorized();
             var now = DateTimeOffset.UtcNow;
             var queued = await db.AgentCommands
                 .Where(c => c.ServerId == server.Id && c.Status == "queued")
@@ -213,7 +215,8 @@ public sealed class AgentAuthFilter(KellaDbContext db, OrgContext org) : IEndpoi
         // Agent requests carry no organization yet; the token identifies it. Only bypass of the org filter in the API.
         var server = await db.Servers.IgnoreQueryFilters().AsNoTracking()
             .FirstOrDefaultAsync(s => s.KeyHash == hash && s.Status != ServerStatus.Disabled);
-        if (server is null) return Results.Unauthorized();
+        if (server is null || !await db.IsOrganizationActiveAsync(server.OrganizationId, ctx.HttpContext.RequestAborted))
+            return Results.Unauthorized();
 
         org.Set(server.OrganizationId);
         ctx.HttpContext.Items[ItemKey] = server;

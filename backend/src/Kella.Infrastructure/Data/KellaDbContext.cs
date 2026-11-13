@@ -32,9 +32,13 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     public DbSet<TelegramUpdate> TelegramUpdates => Set<TelegramUpdate>();
     public DbSet<IpReputation> IpReputations => Set<IpReputation>();
 
+    public Task<bool> IsOrganizationActiveAsync(Guid id, CancellationToken ct) =>
+        Organizations.AnyAsync(o => o.Id == id && o.DisabledAt == null, ct);
+
     protected override void OnModelCreating(ModelBuilder b)
     {
         b.Entity<Organization>().ToTable("organizations");
+        b.Entity<Organization>().Property(x => x.DisabledAt).IsConcurrencyToken();
         b.Entity<Organization>().Property(x => x.Settings).HasJsonConversion().HasColumnType("jsonb");
 
         b.Entity<User>().ToTable("users").HasIndex(x => x.Email).IsUnique();

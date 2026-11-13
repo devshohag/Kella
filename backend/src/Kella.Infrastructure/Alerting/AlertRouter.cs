@@ -29,6 +29,8 @@ public sealed class AlertRouter(
 
     public async Task RouteAsync(Incident incident, CancellationToken ct)
     {
+        if (!await db.IsOrganizationActiveAsync(incident.OrganizationId, ct)) return;
+
         var pendingActions = await db.Actions
             .Where(a => a.IncidentId == incident.Id && a.Status == ActionStatus.PendingApproval)
             .OrderBy(a => a.CreatedAt).ThenBy(a => a.Id)

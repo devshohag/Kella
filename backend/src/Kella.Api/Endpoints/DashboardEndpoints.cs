@@ -44,7 +44,7 @@ public static class DashboardEndpoints
             return s is null ? Results.NotFound() : Results.Ok(new ServerListItem(s.Id, s.Name, s.PublicIp, s.Status.ToString(), s.Detected, s.Guards, s.LastSeenAt));
         });
 
-        g.MapGet("/servers/{id:guid}/status-stream", async (Guid id, KellaDbContext db, HttpContext http, CancellationToken ct) =>
+        g.MapGet("/servers/{id:guid}/status-stream", async (Guid id, KellaDbContext db, Infrastructure.OrgContext org, HttpContext http, CancellationToken ct) =>
         {
             http.Response.Headers.ContentType = "text/event-stream";
             http.Response.Headers.CacheControl = "no-cache";
@@ -55,6 +55,8 @@ public static class DashboardEndpoints
             var deadline = DateTimeOffset.UtcNow.AddMinutes(5);
             while (!ct.IsCancellationRequested && DateTimeOffset.UtcNow < deadline)
             {
+                if (org.OrganizationId is not Guid organizationId || !await db.IsOrganizationActiveAsync(organizationId, ct))
+                    break;
                 var s = await db.Servers.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
                 if (s is null) break;
 

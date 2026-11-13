@@ -46,7 +46,8 @@ public static class AuthEndpoints
         var email = req.Email.Trim().ToLowerInvariant();
         // Login has no organization yet; the email lookup is the only cross-tenant read in auth (CLAUDE.md rule 5).
         var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Email == email, ct);
-        if (user is null) return Results.Problem("Email or password is incorrect.", statusCode: 401);
+        if (user is null || !await db.IsOrganizationActiveAsync(user.OrganizationId, ct))
+            return Results.Problem("Email or password is incorrect.", statusCode: 401);
 
         var now = DateTimeOffset.UtcNow;
         if (user.LockoutUntil > now)
@@ -103,7 +104,7 @@ public static class AuthEndpoints
 
         org.Set(orgId);
         var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
-        if (user is null)
+        if (user is null || !await db.IsOrganizationActiveAsync(orgId, ct))
         {
             tokens.ClearSessionCookies(http.Response);
             return Results.Unauthorized();
@@ -157,7 +158,7 @@ public static class AuthEndpoints
         }
 
         // Development convenience: report the seeded owner while dashboard login is bypassed.
-        if (dev.OrganizationId != Guid.Empty)
+        if (dev.OrganizationId != Guid.Empty && await db.IsOrganizationActiveAsync(dev.OrganizationId, ct))
         {
             org.Set(dev.OrganizationId);
             var user = await db.Users.OrderBy(u => u.CreatedAt).FirstOrDefaultAsync(ct);
@@ -185,7 +186,8 @@ public static class AuthEndpoints
 
         org.Set(orgId);
         var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
-        if (user is null) return Results.Problem("Setup token is invalid or expired.", statusCode: 401);
+        if (user is null || !await db.IsOrganizationActiveAsync(orgId, ct))
+            return Results.Problem("Setup token is invalid or expired.", statusCode: 401);
 
         var issuer = config["Kella:BrandName"] ?? "Kella";
         return Results.Ok(new TotpSetupResponse(secret, Totp.OtpauthUri(issuer, user.Email, secret)));
@@ -209,7 +211,8 @@ public static class AuthEndpoints
 
         org.Set(orgId);
         var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
-        if (user is null) return Results.Problem("Setup token is invalid or expired.", statusCode: 401);
+        if (user is null || !await db.IsOrganizationActiveAsync(orgId, ct))
+            return Results.Problem("Setup token is invalid or expired.", statusCode: 401);
         if (!string.IsNullOrEmpty(user.TotpSecret))
             return Results.Problem("Two-factor authentication is already enabled.", statusCode: 409);
         if (!Totp.Verify(secret, req.Code, DateTimeOffset.UtcNow))

@@ -5,9 +5,17 @@ using Kella.Api.Endpoints;
 using Kella.Core.Domain;
 using Kella.Infrastructure;
 using Kella.Infrastructure.Security;
+using Kella.Infrastructure.Data;
+using Kella.Api.Administration;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.IdentityModel.Tokens;
+
+if (args is ["org-admin", .. var command])
+{
+    Environment.ExitCode = await OrganizationAdminCommand.RunAsync(command, CancellationToken.None);
+    return;
+}
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -52,11 +60,17 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
                 ctx.Token = token;
             return Task.CompletedTask;
         },
-        OnTokenValidated = ctx =>
+        OnTokenValidated = async ctx =>
         {
             if (ctx.Principal?.FindFirst("typ")?.Value != AuthTokens.AccessType)
+            {
                 ctx.Fail("Not an access token.");
-            return Task.CompletedTask;
+                return;
+            }
+            var db = ctx.HttpContext.RequestServices.GetRequiredService<KellaDbContext>();
+            if (!Guid.TryParse(ctx.Principal.FindFirst("org")?.Value, out var id) ||
+                !await db.IsOrganizationActiveAsync(id, ctx.HttpContext.RequestAborted))
+                ctx.Fail("Organization is unavailable.");
         },
     };
 });
