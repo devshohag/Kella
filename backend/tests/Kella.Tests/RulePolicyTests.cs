@@ -13,6 +13,10 @@ public sealed class RulePolicyTests
     [InlineData(null, "disabled", "enforce", "disabled")]
     [InlineData(null, "enforce", "disabled", "disabled")]
     [InlineData(null, "alert-only", "enforce", "alert-only")]
+    [InlineData("approval-required", "enforce", "enforce", "approval-required")]
+    [InlineData(null, "approval-required", "enforce", "approval-required")]
+    [InlineData(null, "enforce", "approval-required", "approval-required")]
+    [InlineData(null, null, "approval-required", "alert-only")]
     public void Both_attributions_must_allow_enforcement(string? organizationMode, string? workspaceMode, string? customerMode, string expected)
     {
         const string code = "mail.outbound_spike";

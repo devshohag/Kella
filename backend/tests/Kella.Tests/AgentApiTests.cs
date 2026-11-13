@@ -39,6 +39,35 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task Approval_policy_waits_for_dashboard_decision_before_delivering_a_command()
+    {
+        var (client, enrolled) = await EnrollAsync();
+        using var dashboard = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var server = await db.Servers.IgnoreQueryFilters().SingleAsync(s => s.Id == enrolled.ServerId);
+        var organization = await db.Organizations.SingleAsync(o => o.Id == server.OrganizationId);
+        organization.Settings["rules:organization:ssh.bruteforce"] = "approval-required";
+        await db.SaveChangesAsync();
+
+        var now = DateTimeOffset.UtcNow;
+        var events = Enumerable.Range(0, 10).Select(i => new AgentEventDto(
+            $"approval-{i}", now.AddSeconds(i), "server", "server.ssh_auth_failed", "info", "192.0.2.40", [])).ToList();
+        (await client.PostAsJsonAsync("/api/agent/events", new EventBatch("test", enrolled.ServerId, now, events))).EnsureSuccessStatusCode();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var actions = db.Actions.IgnoreQueryFilters().AsNoTracking().Where(a => a.ServerId == enrolled.ServerId);
+        while (!await actions.AnyAsync(timeout.Token))
+            await Task.Delay(50, timeout.Token);
+        var action = await actions.SingleAsync(timeout.Token);
+        Assert.Equal(ActionStatus.PendingApproval, action.Status);
+        Assert.Empty((await client.GetFromJsonAsync<CommandDto[]>("/api/agent/commands", timeout.Token))!);
+
+        (await dashboard.PostAsync($"/api/actions/{action.Id}/approve", null, timeout.Token)).EnsureSuccessStatusCode();
+        var command = Assert.Single((await client.GetFromJsonAsync<CommandDto[]>("/api/agent/commands", timeout.Token))!);
+        Assert.Equal(action.Id, command.ActionId);
+    }
+
+    [Fact]
     public async Task Retried_batches_are_stored_once_with_server_scoped_tenant_attribution()
     {
         var (client, enrolled) = await EnrollAsync();

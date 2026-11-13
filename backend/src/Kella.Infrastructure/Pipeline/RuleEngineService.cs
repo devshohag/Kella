@@ -63,6 +63,8 @@ public sealed class RuleEngineService(
                 var match = rule.Evaluate(evt);
                 if (match is null) continue;
                 if (mode == RulePolicy.AlertOnly) match = match with { Actions = [] };
+                if (mode == RulePolicy.ApprovalRequired)
+                    match = match with { Actions = match.Actions.Select(action => action with { Mode = ActionMode.Approval }).ToArray() };
                 // Retain this match during transient database failures; evaluating again mutates rule windows.
                 while (!ct.IsCancellationRequested)
                 {

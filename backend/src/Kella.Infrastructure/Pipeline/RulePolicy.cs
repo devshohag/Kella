@@ -4,6 +4,7 @@ public static class RulePolicy
 {
     public const string Enforce = "enforce";
     public const string AlertOnly = "alert-only";
+    public const string ApprovalRequired = "approval-required";
     public const string Disabled = "disabled";
 
     public static string Key(string code, Guid? workspaceId, Guid? tenantId = null) =>
@@ -18,8 +19,11 @@ public static class RulePolicy
         var customer = tenantId.HasValue ? settings.GetValueOrDefault(Key(code, null, tenantId)) : null;
         if (organization == Disabled || workspace == Disabled || customer == Disabled) return Disabled;
         if (organization == AlertOnly || workspace == AlertOnly || customer == AlertOnly) return AlertOnly;
-        if ((workspaceId.HasValue && workspace != Enforce) || (tenantId.HasValue && customer != Enforce))
+        if ((workspaceId.HasValue && workspace is not (Enforce or ApprovalRequired)) ||
+            (tenantId.HasValue && customer is not (Enforce or ApprovalRequired)))
             return AlertOnly;
+        if (organization == ApprovalRequired || workspace == ApprovalRequired || customer == ApprovalRequired)
+            return ApprovalRequired;
         return Enforce;
     }
 }

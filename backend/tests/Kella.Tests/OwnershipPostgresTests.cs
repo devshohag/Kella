@@ -288,6 +288,9 @@ public sealed class OwnershipPostgresTests
         Assert.Single(await outcome.Findings.IgnoreQueryFilters().Where(f => f.RuleCode == "ssh.bruteforce").ToListAsync());
         Assert.Single(await outcome.Actions.IgnoreQueryFilters().Where(a => a.ServerId == credentials.ServerId).ToListAsync());
 
+        // The next stage uses JetStream exclusively. A still-running in-process
+        // publisher could otherwise consume its receipts from the shared database.
+        replayHost.Dispose();
         await using var broker = new ContainerBuilder("nats:2.10-alpine")
             .WithCommand("-js", "-sd", "/data")
             .WithPortBinding(4222, true)

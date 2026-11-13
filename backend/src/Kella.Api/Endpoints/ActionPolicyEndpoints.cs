@@ -49,7 +49,7 @@ public static class ActionPolicyEndpoints
         {
             if (await ValidateScopeAsync(db, workspaceId, tenantId, ct) is { } error) return error;
             if (!rules.Any(r => r.Code == code)) return Results.NotFound();
-            if (input.Mode is not ("inherit" or RulePolicy.AlertOnly or RulePolicy.Enforce or RulePolicy.Disabled))
+            if (input.Mode is not ("inherit" or RulePolicy.AlertOnly or RulePolicy.ApprovalRequired or RulePolicy.Enforce or RulePolicy.Disabled))
                 return Results.BadRequest();
 
             var organization = await db.Organizations.SingleAsync(o => o.Id == org.OrganizationId, ct);

@@ -35,6 +35,7 @@ function RuleSettings() {
           onChange={event => save.mutate({ code: rule.code, mode: event.target.value, scope })}>
           <option value="inherit">Default</option>
           <option value="alert-only">Alert only</option>
+          <option value="approval-required">Approval required</option>
           <option value="enforce">Enforce</option>
           <option value="disabled">Disabled</option>
         </select></td>
