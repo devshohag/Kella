@@ -161,10 +161,11 @@ public static class DashboardEndpoints
         {
             var action = await db.Actions.FirstOrDefaultAsync(a => a.Id == id, ct);
             if (action is null) return Results.NotFound();
+            if (action.Status == ActionStatus.Expired) return Results.StatusCode(410);
             if (action.Status != ActionStatus.PendingApproval) return Results.Problem("Action is not waiting for approval.", statusCode: 409);
+            if (action.ExpiresAt <= DateTimeOffset.UtcNow) return await RejectOrExpireAsync(action, db, http, ct);
             if (!ActionPause.IsRecovery(action.Kind) && await ActionPause.IsPausedAsync(db, action.OrganizationId, ct))
                 return Results.Problem("Actions are paused for this organization.", statusCode: 409);
-            if (action.ExpiresAt < DateTimeOffset.UtcNow) { action.Status = ActionStatus.Expired; await db.SaveChangesAsync(ct); return Results.Problem("Approval expired.", statusCode: 410); }
 
             action.Status = ActionStatus.Queued;
             action.ApprovedBy = http.User.FindFirst("sub")?.Value ?? "system";
@@ -180,8 +181,19 @@ public static class DashboardEndpoints
                 OrganizationId = action.OrganizationId, ActorType = "user", ActorId = action.ApprovedBy,
                 Verb = "action.approved", Target = $"action:{action.Id}",
             });
-            await db.SaveChangesAsync(ct);
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
             return Results.NoContent();
+        });
+
+        writes.MapPost("/actions/{id:guid}/reject", async (Guid id, KellaDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            var action = await db.Actions.SingleOrDefaultAsync(a => a.Id == id, ct);
+            if (action is null) return Results.NotFound();
+            if (action.Status == ActionStatus.Rejected) return Results.NoContent();
+            if (action.Status == ActionStatus.Expired) return Results.StatusCode(410);
+            if (action.Status != ActionStatus.PendingApproval) return Results.Conflict();
+            return await RejectOrExpireAsync(action, db, http, ct);
         });
 
         writes.MapPost("/actions/{id:guid}/release", async (Guid id, KellaDbContext db, HttpContext http, SenderReleaseService releases, CancellationToken ct) =>
@@ -199,6 +211,17 @@ public static class DashboardEndpoints
                 ? Results.Problem("A release is already queued for this sender.", statusCode: 409)
                 : Results.NoContent();
         });
+    }
+
+    private static async Task<IResult> RejectOrExpireAsync(KellaAction action, KellaDbContext db, HttpContext http, CancellationToken ct)
+    {
+        var expired = action.ExpiresAt <= DateTimeOffset.UtcNow;
+        action.Status = expired ? ActionStatus.Expired : ActionStatus.Rejected;
+        action.UpdatedAt = DateTimeOffset.UtcNow;
+        TenantEndpoints.Audit(db, action.OrganizationId, http, expired ? "action.expired" : "action.rejected", $"action:{action.Id}");
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+        return expired ? Results.StatusCode(410) : Results.NoContent();
     }
 
     private static IncidentListItem ToListItem(Incident i) =>

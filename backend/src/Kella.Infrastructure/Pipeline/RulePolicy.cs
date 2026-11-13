@@ -1,5 +1,3 @@
-using Kella.Core.Domain;
-
 namespace Kella.Infrastructure.Pipeline;
 
 public static class RulePolicy
@@ -8,15 +6,20 @@ public static class RulePolicy
     public const string AlertOnly = "alert-only";
     public const string Disabled = "disabled";
 
-    public static string Key(string code, Guid? workspaceId) => $"rules:{workspaceId?.ToString("D") ?? "organization"}:{code}";
+    public static string Key(string code, Guid? workspaceId, Guid? tenantId = null) =>
+        tenantId is Guid customer
+            ? $"rules:customer:{customer:D}:{code}"
+            : $"rules:{workspaceId?.ToString("D") ?? "organization"}:{code}";
 
     public static string Resolve(IReadOnlyDictionary<string, string> settings, string code, Guid? workspaceId, Guid? tenantId)
     {
         var organization = settings.GetValueOrDefault(Key(code, null));
-        if (organization == Disabled) return Disabled;
         var workspace = workspaceId.HasValue ? settings.GetValueOrDefault(Key(code, workspaceId)) : null;
-        if (workspace == Disabled) return Disabled;
-        if (organization == AlertOnly) return AlertOnly;
-        return workspace ?? (workspaceId.HasValue || tenantId.HasValue ? AlertOnly : Enforce);
+        var customer = tenantId.HasValue ? settings.GetValueOrDefault(Key(code, null, tenantId)) : null;
+        if (organization == Disabled || workspace == Disabled || customer == Disabled) return Disabled;
+        if (organization == AlertOnly || workspace == AlertOnly || customer == AlertOnly) return AlertOnly;
+        if ((workspaceId.HasValue && workspace != Enforce) || (tenantId.HasValue && customer != Enforce))
+            return AlertOnly;
+        return Enforce;
     }
 }

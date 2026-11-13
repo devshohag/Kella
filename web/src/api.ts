@@ -150,10 +150,10 @@ export const api = {
   guard: (module: string) => request<GuardData>(`/api/guards/${module}`),
   alertSettings: () => request<AlertSettings>('/api/settings/alerts'),
   actionPolicy: () => request<{ paused: boolean }>('/api/settings/actions'),
-  rulePolicies: (workspaceId: string) => request<{ code: string; mode: string | null; effectiveMode: string }[]>(
-    `/api/settings/actions/rules${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`),
-  setRulePolicy: ({ code, mode, workspaceId }: { code: string; mode: string; workspaceId: string }) => request<void>(
-    `/api/settings/actions/rules/${encodeURIComponent(code)}${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
+  rulePolicies: (scope: string) => request<{ code: string; mode: string | null; effectiveMode: string }[]>(
+    `/api/settings/actions/rules${scope}`),
+  setRulePolicy: ({ code, mode, scope }: { code: string; mode: string; scope: string }) => request<void>(
+    `/api/settings/actions/rules/${encodeURIComponent(code)}${scope}`,
     { method: 'PUT', body: JSON.stringify({ mode }) }),
   setActionPause: (paused: boolean) => request<void>('/api/settings/actions', { method: 'PUT', body: JSON.stringify({ paused }) }),
   saveAlertSettings: (routes: AlertRoute[]) => request<void>('/api/settings/alerts', { method: 'PUT', body: JSON.stringify({ routes }) }),
@@ -180,6 +180,7 @@ export const api = {
   },
   incident: (id: string) => request<IncidentDetail>(`/api/incidents/${id}`),
   approveAction: (id: string) => request<void>(`/api/actions/${id}/approve`, { method: 'POST' }),
+  rejectAction: (id: string) => request<void>(`/api/actions/${id}/reject`, { method: 'POST' }),
   releaseAction: (id: string) => request<void>(`/api/actions/${id}/release`, { method: 'POST' }),
 }
 

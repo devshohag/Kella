@@ -6,6 +6,7 @@ using Kella.Api.Endpoints;
 using Kella.Core.Domain;
 using Kella.Infrastructure;
 using Kella.Infrastructure.Data;
+using Kella.Infrastructure.Pipeline;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -41,6 +42,76 @@ public sealed class DashboardSafetyTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, "reject", HttpStatusCode.NoContent, ActionStatus.Rejected, "action.rejected")]
+    [InlineData(true, "reject", HttpStatusCode.Gone, ActionStatus.Expired, "action.expired")]
+    [InlineData(true, "approve", HttpStatusCode.Gone, ActionStatus.Expired, "action.expired")]
+    public async Task Pending_action_rejection_and_expiry_are_audited_once(bool expired, string operation,
+        HttpStatusCode response, ActionStatus status, string verb)
+    {
+        using var client = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var organization = new Organization { Name = "Action decision" };
+        var user = new User { OrganizationId = organization.Id, Name = "Responder", Email = $"{Guid.NewGuid():N}@test.local", Role = UserRole.Responder };
+        var action = new KellaAction
+        {
+            OrganizationId = organization.Id, ServerId = Guid.NewGuid(), Kind = "hold_sender",
+            Mode = ActionMode.Approval, Status = ActionStatus.PendingApproval,
+            ExpiresAt = DateTimeOffset.UtcNow.AddHours(expired ? -1 : 1),
+        };
+        db.AddRange(organization, action);
+        await db.SaveChangesAsync();
+        await SignInAsync(client, scope.ServiceProvider, user);
+        var path = $"/api/actions/{action.Id}/{operation}";
+        Assert.Equal(response, (await client.PostAsync(path, null)).StatusCode);
+        Assert.Equal(response, (await client.PostAsync(path, null)).StatusCode);
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organization.Id);
+        db.ChangeTracker.Clear();
+        Assert.Equal(status, (await db.Actions.SingleAsync(a => a.Id == action.Id)).Status);
+        Assert.Equal(1, await db.AuditLog.CountAsync(a => a.Target == $"action:{action.Id}" && a.Verb == verb));
+        Assert.False(await db.AgentCommands.AnyAsync(c => c.ActionId == action.Id));
+    }
+
+    [Fact]
+    public async Task Scheduled_expiry_only_updates_due_pending_actions_in_active_organizations()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var active = new Organization { Name = "Active expiry" };
+        var disabled = new Organization { Name = "Disabled expiry", DisabledAt = DateTimeOffset.UtcNow };
+        var now = DateTimeOffset.UtcNow;
+        KellaAction Action(Organization org, ActionStatus status, DateTimeOffset? expiresAt) => new()
+        {
+            OrganizationId = org.Id, ServerId = Guid.NewGuid(), Kind = "hold_sender",
+            Mode = ActionMode.Approval, Status = status, ExpiresAt = expiresAt,
+        };
+        var due = Action(active, ActionStatus.PendingApproval, now.AddMinutes(-1));
+        var future = Action(active, ActionStatus.PendingApproval, now.AddHours(1));
+        var undated = Action(active, ActionStatus.PendingApproval, null);
+        var queued = Action(active, ActionStatus.Queued, now.AddMinutes(-1));
+        var disabledAction = Action(disabled, ActionStatus.PendingApproval, now.AddMinutes(-1));
+        db.AddRange(active, disabled, due, future, undated, queued, disabledAction);
+        await db.SaveChangesAsync();
+
+        var service = ActivatorUtilities.CreateInstance<PendingActionExpiryService>(_factory.Services);
+        await service.ExpireOnceAsync(CancellationToken.None);
+        await service.ExpireOnceAsync(CancellationToken.None);
+        db.ChangeTracker.Clear();
+        var states = await db.Actions.IgnoreQueryFilters().ToDictionaryAsync(a => a.Id, a => a.Status);
+        Assert.Equal(ActionStatus.Expired, states[due.Id]);
+        Assert.Equal(ActionStatus.PendingApproval, states[future.Id]);
+        Assert.Equal(ActionStatus.PendingApproval, states[undated.Id]);
+        Assert.Equal(ActionStatus.Queued, states[queued.Id]);
+        Assert.Equal(ActionStatus.PendingApproval, states[disabledAction.Id]);
+        var audit = Assert.Single(await db.AuditLog.IgnoreQueryFilters()
+            .Where(a => a.Target == $"action:{due.Id}").ToListAsync());
+        Assert.Equal("action.expired", audit.Verb);
+        Assert.Equal("system", audit.ActorType);
+        Assert.False(await db.AgentCommands.AnyAsync(c => c.ActionId == due.Id));
+    }
+
+    [Theory]
+    [InlineData(UserRole.Viewer, "reject", HttpStatusCode.Forbidden)]
     [InlineData(UserRole.Viewer, "approve", HttpStatusCode.Forbidden)]
     [InlineData(UserRole.Viewer, "release", HttpStatusCode.Forbidden)]
     [InlineData(UserRole.Responder, "approve", HttpStatusCode.NoContent)]

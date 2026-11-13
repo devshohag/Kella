@@ -3,21 +3,28 @@ import { useState } from 'react'
 import { api, type AlertRoute } from '../api'
 
 function RuleSettings() {
-  const [workspaceId, setWorkspaceId] = useState('')
+  const [scope, setScope] = useState('')
   const qc = useQueryClient()
   const workspaces = useQuery({ queryKey: ['workspaces'], queryFn: api.workspaces })
-  const policies = useQuery({ queryKey: ['rulePolicies', workspaceId], queryFn: () => api.rulePolicies(workspaceId) })
+  const customers = useQuery({ queryKey: ['tenants'], queryFn: api.tenants })
+  const policies = useQuery({ queryKey: ['rulePolicies', scope], queryFn: () => api.rulePolicies(scope) })
   const save = useMutation({
     mutationFn: api.setRulePolicy,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['rulePolicies'] }),
   })
   return <section className="panel">
     <h2>Detection rule policies</h2>
-    <label>Scope <select value={workspaceId} onChange={event => setWorkspaceId(event.target.value)}>
+    <label>Scope <select value={scope} onChange={event => setScope(event.target.value)}>
       <option value="">Organization</option>
-      {workspaces.data?.map(workspace => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
+      <optgroup label="Workspaces">
+        {workspaces.data?.map(workspace => <option key={workspace.id} value={`?workspaceId=${encodeURIComponent(workspace.id)}`}>{workspace.name}</option>)}
+      </optgroup>
+      <optgroup label="Customers">
+        {customers.data?.map(customer => <option key={customer.id} value={`?tenantId=${encodeURIComponent(customer.id)}`}>{customer.name}</option>)}
+      </optgroup>
     </select></label>
     {workspaces.error && <p role="alert">{workspaces.error.message}</p>}
+    {customers.error && <p role="alert">{customers.error.message}</p>}
     {policies.isPending && <p role="status">Loading rules…</p>}
     {policies.error && <p role="alert">{policies.error.message}</p>}
     {policies.data && <table>
@@ -25,7 +32,7 @@ function RuleSettings() {
       <tbody>{policies.data.map(rule => <tr key={rule.code}>
         <td>{rule.code}</td>
         <td><select aria-label={`Policy for ${rule.code}`} value={rule.mode ?? 'inherit'} disabled={save.isPending}
-          onChange={event => save.mutate({ code: rule.code, mode: event.target.value, workspaceId })}>
+          onChange={event => save.mutate({ code: rule.code, mode: event.target.value, scope })}>
           <option value="inherit">Default</option>
           <option value="alert-only">Alert only</option>
           <option value="enforce">Enforce</option>

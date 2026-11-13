@@ -46,6 +46,10 @@ export function IncidentDetail() {
     mutationFn: api.releaseAction,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
   })
+  const reject = useMutation({
+    mutationFn: api.rejectAction,
+    onSettled: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
+  })
 
   if (error) return <div className="page"><div className="error">Could not load the incident: {error.message}</div></div>
   if (!data) return <div className="page"><div className="cap">Loading…</div></div>
@@ -181,6 +185,7 @@ export function IncidentDetail() {
           <section className="panel">
             <h2 style={{ marginBottom: 12 }}>Waiting for your decision</h2>
             {approve.error && <div className="error">{approve.error.message}</div>}
+            {reject.error && <div className="error">{reject.error.message}</div>}
             {pending.length === 0 && <div className="cap">Nothing to approve.</div>}
             {pending.map((a) => (
               <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderBottom: '1px solid var(--line)' }}>
@@ -190,7 +195,8 @@ export function IncidentDetail() {
                     <div className="cap mono">{JSON.stringify(a.params)}</div>
                   )}
                 </div>
-                <button className="btn primary" onClick={() => approve.mutate(a.id)} disabled={!canRespond || approve.isPending}>Approve</button>
+                <button className="btn primary" onClick={() => approve.mutate(a.id)} disabled={!canRespond || approve.isPending || reject.isPending}>Approve</button>
+                <button className="btn" onClick={() => reject.mutate(a.id)} disabled={!canRespond || approve.isPending || reject.isPending}>Reject</button>
               </div>
             ))}
           </section>

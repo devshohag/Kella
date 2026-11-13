@@ -409,7 +409,16 @@ public sealed class OwnershipPostgresTests
         using (var updatedRules = JsonDocument.Parse(await policyClient.GetStringAsync($"/api/settings/actions/rules?workspaceId={workspace.Id}")))
             Assert.Equal("enforce", updatedRules.RootElement.EnumerateArray().Single(r => r.GetProperty("code").GetString() == "ssh.bruteforce")
                 .GetProperty("effectiveMode").GetString());
-        Assert.Equal(1, await outcome.AuditLog.IgnoreQueryFilters().CountAsync(a =>
+        var customerPath = $"/api/settings/actions/rules/ssh.bruteforce?tenantId={tenant.Id}";
+        Assert.Equal(HttpStatusCode.NotFound, (await policyClient.PutAsJsonAsync(
+            $"/api/settings/actions/rules/ssh.bruteforce?tenantId={foreignTenant.Id}", new RulePolicyInput("enforce"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await policyClient.PutAsJsonAsync(
+            $"{customerPath}&workspaceId={workspace.Id}", new RulePolicyInput("enforce"))).StatusCode);
+        (await policyClient.PutAsJsonAsync(customerPath, new RulePolicyInput("enforce"))).EnsureSuccessStatusCode();
+        using (var customerRules = JsonDocument.Parse(await policyClient.GetStringAsync($"/api/settings/actions/rules?tenantId={tenant.Id}")))
+            Assert.Equal("enforce", customerRules.RootElement.EnumerateArray().Single(r => r.GetProperty("code").GetString() == "ssh.bruteforce")
+                .GetProperty("effectiveMode").GetString());
+        Assert.Equal(2, await outcome.AuditLog.IgnoreQueryFilters().CountAsync(a =>
             a.OrganizationId == first.Id && a.Verb == "rule.policy_updated"));
         (await policyClient.PutAsJsonAsync(policyPath, new ActionPauseInput(true))).EnsureSuccessStatusCode();
         Assert.True((await policyClient.GetFromJsonAsync<ActionPauseInput>(policyPath))?.Paused);

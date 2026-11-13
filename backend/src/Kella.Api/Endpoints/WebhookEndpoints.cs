@@ -233,7 +233,8 @@ public static class WebhookEndpoints
                             db.TelegramUpdates.Add(new TelegramUpdate { UpdateId = updateId.Value, ProcessedAt = DateTimeOffset.UtcNow });
                         }
 
-                        await db.SaveChangesAsync(ct);
+                        try { await db.SaveChangesAsync(ct); }
+                        catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
                         await telegram.SendMessageAsync(chatId, $"Approved action {optionNumber} for INC-{targetIncident.Number}.", ct);
                         return Results.Ok();
                     }

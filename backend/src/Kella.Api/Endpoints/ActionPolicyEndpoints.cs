@@ -32,39 +32,47 @@ public static class ActionPolicyEndpoints
             return Results.NoContent();
         });
 
-        group.MapGet("/rules", async (Guid? workspaceId, IEnumerable<IRule> rules, OrgContext org, KellaDbContext db, CancellationToken ct) =>
+        group.MapGet("/rules", async (Guid? workspaceId, Guid? tenantId, IEnumerable<IRule> rules, OrgContext org, KellaDbContext db, CancellationToken ct) =>
         {
-            if (workspaceId.HasValue && !await db.Workspaces.AnyAsync(w => w.Id == workspaceId, ct))
-                return Results.NotFound();
+            if (await ValidateScopeAsync(db, workspaceId, tenantId, ct) is { } error) return error;
             var organization = await db.Organizations.AsNoTracking().SingleAsync(o => o.Id == org.OrganizationId, ct);
             return Results.Ok(rules.OrderBy(r => r.Code).Select(r => new
             {
                 r.Code,
-                Mode = organization.Settings.GetValueOrDefault(RulePolicy.Key(r.Code, workspaceId)),
-                EffectiveMode = RulePolicy.Resolve(organization.Settings, r.Code, workspaceId, null),
+                Mode = organization.Settings.GetValueOrDefault(RulePolicy.Key(r.Code, workspaceId, tenantId)),
+                EffectiveMode = RulePolicy.Resolve(organization.Settings, r.Code, workspaceId, tenantId),
             }));
         });
 
-        group.MapPut("/rules/{code}", async (string code, Guid? workspaceId, RulePolicyInput input, IEnumerable<IRule> rules,
+        group.MapPut("/rules/{code}", async (string code, Guid? workspaceId, Guid? tenantId, RulePolicyInput input, IEnumerable<IRule> rules,
             OrgContext org, KellaDbContext db, HttpContext http, CancellationToken ct) =>
         {
-            if (!rules.Any(r => r.Code == code) ||
-                (workspaceId.HasValue && !await db.Workspaces.AnyAsync(w => w.Id == workspaceId, ct)))
-                return Results.NotFound();
+            if (await ValidateScopeAsync(db, workspaceId, tenantId, ct) is { } error) return error;
+            if (!rules.Any(r => r.Code == code)) return Results.NotFound();
             if (input.Mode is not ("inherit" or RulePolicy.AlertOnly or RulePolicy.Enforce or RulePolicy.Disabled))
                 return Results.BadRequest();
 
             var organization = await db.Organizations.SingleAsync(o => o.Id == org.OrganizationId, ct);
-            var key = RulePolicy.Key(code, workspaceId);
+            var key = RulePolicy.Key(code, workspaceId, tenantId);
             var mode = input.Mode == "inherit" ? null : input.Mode;
             if (organization.Settings.GetValueOrDefault(key) == mode) return Results.NoContent();
             if (mode is null) organization.Settings.Remove(key);
             else organization.Settings[key] = mode;
             TenantEndpoints.Audit(db, organization.Id, http, "rule.policy_updated", key,
-                System.Text.Json.JsonSerializer.Serialize(new { input.Mode, workspaceId }));
+                System.Text.Json.JsonSerializer.Serialize(new { input.Mode, workspaceId, tenantId }));
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
             return Results.NoContent();
         });
+    }
+
+    private static async Task<IResult?> ValidateScopeAsync(KellaDbContext db, Guid? workspaceId, Guid? tenantId, CancellationToken ct)
+    {
+        if (workspaceId.HasValue && tenantId.HasValue)
+            return Results.Problem("Choose one scope to configure.", statusCode: 400);
+        if ((workspaceId.HasValue && !await db.Workspaces.AnyAsync(w => w.Id == workspaceId, ct)) ||
+            (tenantId.HasValue && !await db.Tenants.AnyAsync(t => t.Id == tenantId, ct)))
+            return Results.NotFound();
+        return null;
     }
 }

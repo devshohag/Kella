@@ -72,6 +72,7 @@ public static class DependencyInjection
         services.AddHostedService(sp => sp.GetRequiredService<ServerHealthMonitor>());
         services.AddSingleton<HoldExpiryService>();
         services.AddHostedService(sp => sp.GetRequiredService<HoldExpiryService>());
+        services.AddHostedService<PendingActionExpiryService>();
         return services;
     }
 }

@@ -95,6 +95,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
         b.Entity<Incident>().Property(x => x.AiAnalysisJson).HasColumnType("jsonb");
 
         b.Entity<KellaAction>().ToTable("actions");
+        b.Entity<KellaAction>().Property(x => x.Status).IsConcurrencyToken();
         b.Entity<KellaAction>().Property(x => x.Params).HasJsonConversion().HasColumnType("jsonb");
         b.Entity<KellaAction>().Property(x => x.ResultJson).HasColumnType("jsonb");
 
