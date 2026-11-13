@@ -1,6 +1,8 @@
 using DotNet.Testcontainers.Builders;
 using Kella.Core.Domain;
 using Kella.Infrastructure.Pipeline;
+using NATS.Client.Core;
+using NATS.Client.JetStream;
 
 namespace Kella.Tests;
 
@@ -26,6 +28,17 @@ public sealed class NatsEventBusTests
         }
         await server.StopAsync(timeout.Token);
         await server.StartAsync(timeout.Token);
+        await using (var connection = new NatsConnection(new NatsOpts { Url = Url() }))
+        {
+            var context = new NatsJSContext(connection);
+            (await context.PublishAsync(NatsEventBus.Subject, new byte[] { 123 }, cancellationToken: timeout.Token)).EnsureSuccess();
+            await using var publisher = new NatsEventBus(Url());
+            await publisher.PublishAsync(new KellaEvent
+            {
+                OrganizationId = evt.OrganizationId, ServerId = evt.ServerId, Ts = evt.Ts,
+                Module = evt.Module, Type = evt.Type,
+            }, timeout.Token);
+        }
         await using var worker = new NatsEventBus(Url());
         await using (var subscription = worker.SubscribeAsync(timeout.Token).GetAsyncEnumerator(timeout.Token))
         {
@@ -35,6 +48,14 @@ public sealed class NatsEventBusTests
             Assert.Equal(evt.OrganizationId, received.Event.OrganizationId);
             Assert.Equal("10", received.Event.Attrs["uptimeSec"]);
             await received.AcknowledgeAsync(timeout.Token);
+            Assert.True(await subscription.MoveNextAsync());
+            Assert.NotEqual(evt.Id, subscription.Current.Event.Id);
+            await subscription.Current.AcknowledgeAsync(timeout.Token);
+        }
+        await using (var connection = new NatsConnection(new NatsOpts { Url = Url() }))
+        {
+            var deadLetters = await new NatsJSContext(connection).GetStreamAsync(NatsEventBus.DeadLetterStream, cancellationToken: timeout.Token);
+            Assert.Equal(1L, deadLetters.Info.State.Messages);
         }
         // A new process with the same durable consumer sees neither the acknowledged event nor its duplicate.
         await using var replacement = new NatsEventBus(Url());

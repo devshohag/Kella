@@ -26,6 +26,22 @@ public sealed class RuleEngineService(
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         await RestoreWindowsAsync(ct);
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await ConsumeAsync(ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                log.LogError(ex, "Event subscription interrupted. Retrying.");
+            }
+            if (!ct.IsCancellationRequested) await Task.Delay(TimeSpan.FromSeconds(2), ct);
+        }
+    }
+
+    private async Task ConsumeAsync(CancellationToken ct)
+    {
         await foreach (var delivery in bus.SubscribeAsync(ct))
         {
             var evt = delivery.Event;

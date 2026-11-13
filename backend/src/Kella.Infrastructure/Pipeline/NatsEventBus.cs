@@ -16,6 +16,8 @@ public sealed class NatsEventBus(string url) : IEventBus, IAsyncDisposable
     private INatsJSContext? _context;
     public const string Stream = "KELLA_EVENTS";
     public const string Subject = "kella.events";
+    public const string DeadLetterStream = "KELLA_EVENT_DEAD_LETTERS";
+    public const string DeadLetterSubject = "kella.events.dead";
 
     private async Task<INatsJSContext> ContextAsync(CancellationToken ct)
     {
@@ -30,6 +32,12 @@ public sealed class NatsEventBus(string url) : IEventBus, IAsyncDisposable
                 Retention = StreamConfigRetention.Workqueue,
                 Discard = StreamConfigDiscard.New,
                 MaxBytes = 1024L * 1024 * 1024,
+            }, cancellationToken: ct);
+            await context.CreateOrUpdateStreamAsync(new StreamConfig(DeadLetterStream, [DeadLetterSubject])
+            {
+                Storage = StreamConfigStorage.File,
+                Discard = StreamConfigDiscard.New,
+                MaxBytes = 128L * 1024 * 1024,
             }, cancellationToken: ct);
             return _context = context;
         }
@@ -56,8 +64,25 @@ public sealed class NatsEventBus(string url) : IEventBus, IAsyncDisposable
         }, cancellationToken: ct);
         await foreach (var message in consumer.ConsumeAsync<byte[]>(cancellationToken: ct))
         {
-            var evt = JsonSerializer.Deserialize<KellaEvent>(message.Data!)
-                ?? throw new InvalidDataException("Empty event in JetStream.");
+            KellaEvent? evt;
+            try
+            {
+                evt = message.Data is null ? null : JsonSerializer.Deserialize<KellaEvent>(message.Data);
+            }
+            catch (JsonException)
+            {
+                evt = null;
+            }
+            if (evt is null || evt.Id == Guid.Empty || evt.OrganizationId == Guid.Empty ||
+                evt.ServerId == Guid.Empty || string.IsNullOrWhiteSpace(evt.Type) || evt.Attrs is null)
+            {
+                var metadata = message.Metadata ?? throw new InvalidDataException("Missing JetStream metadata.");
+                var ack = await context.PublishAsync(DeadLetterSubject, message.Data ?? [],
+                    opts: new NatsJSPubOpts { MsgId = $"{Stream}:{metadata.Sequence.Stream}" }, cancellationToken: ct);
+                if (!ack.Duplicate) ack.EnsureSuccess();
+                await message.AckAsync(cancellationToken: ct);
+                continue;
+            }
             yield return new EventDelivery(evt, token => message.AckAsync(cancellationToken: token));
         }
     }
