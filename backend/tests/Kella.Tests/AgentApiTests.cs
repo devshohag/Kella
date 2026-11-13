@@ -39,6 +39,55 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task Delivery_limits_defer_new_enforcement_and_preserve_recovery()
+    {
+        using var limited = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Kella:Actions:ServerPerMinute", "1");
+            builder.UseSetting("Kella:Actions:OrganizationPerMinute", "1");
+        });
+        using var first = limited.CreateClient();
+        using var second = limited.CreateClient();
+        using var scope = limited.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var signer = scope.ServiceProvider.GetRequiredService<Kella.Infrastructure.Security.CommandSigner>();
+        var organization = await db.Organizations.FirstAsync();
+        var firstServer = new Server { OrganizationId = organization.Id, Name = "First", KeyHash = Kella.Infrastructure.Security.Tokens.Hash("first-token") };
+        var secondServer = new Server { OrganizationId = organization.Id, Name = "Second", KeyHash = Kella.Infrastructure.Security.Tokens.Hash("second-token") };
+        db.Servers.AddRange(firstServer, secondServer);
+        first.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "first-token");
+        second.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "second-token");
+        first.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
+        second.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
+        var now = DateTimeOffset.UtcNow;
+        AgentCommand Queue(Server server, string kind, string ip)
+        {
+            var action = new KellaAction
+            {
+                OrganizationId = organization.Id, ServerId = server.Id, Kind = kind,
+                Status = ActionStatus.Queued, Params = new() { ["ip"] = ip },
+            };
+            db.Actions.Add(action);
+            var command = Kella.Infrastructure.Security.AgentCommands.Queue(signer, server.Id, action.Id, kind, action.Params, now.AddMinutes(10));
+            db.AgentCommands.Add(command);
+            return command;
+        }
+        Queue(firstServer, "block_ip", "192.0.2.5");
+        Queue(firstServer, "block_ip", "192.0.2.6");
+        var deferred = Queue(secondServer, "block_ip", "192.0.2.7");
+        var recovery = Queue(secondServer, "unblock_ip", "192.0.2.8");
+        await db.SaveChangesAsync();
+        var delivered = Assert.Single((await first.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!);
+        Assert.Empty((await first.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!);
+        Assert.Equal(recovery.Id, Assert.Single((await second.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!).Id);
+        db.ChangeTracker.Clear();
+        var used = await db.AgentCommands.SingleAsync(c => c.Id == delivered.Id);
+        used.EnforcementDeliveredAt = now.AddMinutes(-2);
+        await db.SaveChangesAsync();
+        Assert.Equal(deferred.Id, Assert.Single((await second.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!).Id);
+    }
+
+    [Fact]
     public async Task Empty_playbook_keeps_detection_and_suppresses_actions()
     {
         var (client, enrolled) = await EnrollAsync();

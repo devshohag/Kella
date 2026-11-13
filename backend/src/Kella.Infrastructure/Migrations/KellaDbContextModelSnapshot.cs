@@ -39,6 +39,9 @@ namespace Kella.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("EnforcementDeliveredAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("FetchedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -61,6 +64,8 @@ namespace Kella.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("EnforcementDeliveredAt");
 
                     b.HasIndex("ServerId", "Status");
 
@@ -763,8 +768,8 @@ namespace Kella.Infrastructure.Migrations
                         .HasColumnType("text");
 
                     b.Property<string>("KeyHash")
-                        .IsRequired()
                         .IsConcurrencyToken()
+                        .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<DateTimeOffset?>("LastSeenAt")

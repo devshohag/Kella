@@ -162,13 +162,14 @@ public static class AgentEndpoints
     }
 
     /// <summary>Long-poll: returns as soon as commands exist, or an empty list after <paramref name="wait"/> seconds.</summary>
-    private static async Task<IResult> GetCommandsAsync(HttpContext http, KellaDbContext db, CommandSigner signer, int? wait, CancellationToken ct)
+    private static async Task<IResult> GetCommandsAsync(HttpContext http, KellaDbContext db, CommandSigner signer, IConfiguration config, int? wait, CancellationToken ct)
     {
         var server = AgentAuthFilter.CurrentServer(http);
         var deadline = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(wait ?? 0, 0, 30));
 
         while (true)
         {
+            await using var deliveryTransaction = await IpActionGate.LockDeliveryAsync(db, server.OrganizationId, ct);
             var policy = await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == server.OrganizationId && o.DisabledAt == null, ct);
             if (policy is null) return Results.Unauthorized();
             var allowlist = OrganizationIpAllowlist.Read(policy.Settings);
@@ -183,7 +184,21 @@ public static class AgentEndpoints
             if (ActionPause.IsPaused(policy))
                 eligible = eligible.Where(c => db.Actions.Any(a => a.Id == c.ActionId &&
                     (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp)));
-            var queued = await eligible.OrderBy(c => c.CreatedAt).Take(50).ToListAsync(ct);
+            var recoveryIds = db.Actions.Where(a => a.ServerId == server.Id &&
+                (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp)).Select(a => a.Id);
+            var queued = await eligible.OrderByDescending(c => recoveryIds.Contains(c.ActionId))
+                .ThenBy(c => c.CreatedAt).ThenBy(c => c.Id).Take(50).ToListAsync(ct);
+
+            var cutoff = now.AddMinutes(-1);
+            var deliveries = db.AgentCommands.Where(c => c.EnforcementDeliveredAt > cutoff &&
+                db.Servers.Any(s => s.Id == c.ServerId));
+            var organizationBudget = Math.Clamp(config.GetValue("Kella:Actions:OrganizationPerMinute", 100), 1, 100);
+            var serverBudget = Math.Clamp(config.GetValue("Kella:Actions:ServerPerMinute", 20), 1, 20);
+            if (queued.Count > 0)
+            {
+                organizationBudget -= await deliveries.CountAsync(ct);
+                serverBudget -= await deliveries.CountAsync(c => c.ServerId == server.Id, ct);
+            }
 
             var ready = new List<(AgentCommand Command, AgentCommandPayload Payload)>();
             foreach (var command in queued)
@@ -236,17 +251,27 @@ public static class AgentEndpoints
                     command.Payload = AgentCommandPayloadJson.Serialize(payload);
                     command.Signature = signer.Sign(command.Id, command.ServerId, command.ActionId, payload);
                 }
+                if (!ActionPause.IsRecovery(payload.Kind) && command.FetchedAt is null)
+                {
+                    if (organizationBudget <= 0 || serverBudget <= 0) continue;
+                    organizationBudget--;
+                    serverBudget--;
+                    command.EnforcementDeliveredAt = now;
+                }
                 ready.Add((command, payload));
             }
 
+            foreach (var (command, _) in ready) { command.Status = "sent"; command.FetchedAt = now; }
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+            if (deliveryTransaction is not null) await deliveryTransaction.CommitAsync(ct);
             if (ready.Count > 0 || now >= deadline)
             {
-                foreach (var (command, _) in ready) { command.Status = "sent"; command.FetchedAt = now; }
-                await db.SaveChangesAsync(ct);
                 return Results.Ok(ready.Select(x => new CommandDto(
                     x.Command.Id, x.Payload.Kind, x.Payload.Params, x.Payload.ExpiresAt, x.Command.Signature,
                     x.Payload.Version, x.Command.ServerId, x.Command.ActionId)));
             }
+            db.ChangeTracker.Clear();
             await Task.Delay(1000, ct);
         }
     }

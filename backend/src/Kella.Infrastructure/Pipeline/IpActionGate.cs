@@ -10,10 +10,16 @@ namespace Kella.Infrastructure.Pipeline;
 
 public static class IpActionGate
 {
-    public static async Task<IDbContextTransaction?> LockServerAsync(KellaDbContext db, Guid serverId, CancellationToken ct)
+    public static Task<IDbContextTransaction?> LockServerAsync(KellaDbContext db, Guid serverId, CancellationToken ct) =>
+        LockAsync(db, serverId, 0, ct);
+
+    public static Task<IDbContextTransaction?> LockDeliveryAsync(KellaDbContext db, Guid organizationId, CancellationToken ct) =>
+        LockAsync(db, organizationId, 1, ct);
+
+    private static async Task<IDbContextTransaction?> LockAsync(KellaDbContext db, Guid id, long domain, CancellationToken ct)
     {
         if (!db.Database.IsNpgsql()) return null;
-        var key = BinaryPrimitives.ReadInt64BigEndian(SHA256.HashData(serverId.ToByteArray()));
+        var key = (BinaryPrimitives.ReadInt64BigEndian(SHA256.HashData(id.ToByteArray())) & ~1L) | domain;
         var transaction = await db.Database.BeginTransactionAsync(ct);
         try
         {

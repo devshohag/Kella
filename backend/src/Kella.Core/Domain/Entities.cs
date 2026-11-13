@@ -189,6 +189,7 @@ public sealed class AgentCommand : Entity
     public string Signature { get; set; } = "";
     public string Status { get; set; } = "queued";
     public DateTimeOffset? FetchedAt { get; set; }
+    public DateTimeOffset? EnforcementDeliveredAt { get; set; }
     public DateTimeOffset? AckedAt { get; set; }
 }
 
