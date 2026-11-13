@@ -23,6 +23,13 @@ public static class DatabaseSeeder
 
     public static async Task InitializeAsync(WebApplication app, bool devBypass)
     {
+        if (app.Configuration.GetValue<bool>("Kella:Database:UseRestrictedRole"))
+        {
+            if (devBypass)
+                throw new InvalidOperationException("Restricted database access requires the development login bypass to be disabled.");
+            return;
+        }
+
         using var scope = app.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
 

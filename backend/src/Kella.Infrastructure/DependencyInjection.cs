@@ -21,10 +21,15 @@ public static class DependencyInjection
         // Unique name per host: EF's in-memory store is process-wide, so a fixed name would leak rows
         // between test hosts (and between parallel test classes).
         var inMemoryName = $"kella-{Guid.NewGuid():N}";
-        services.AddDbContext<KellaDbContext>(o =>
+        var enforceIsolation = config.GetValue<bool>("Kella:Database:UseRestrictedRole");
+        if (enforceIsolation && (string.IsNullOrWhiteSpace(cs) || new Npgsql.NpgsqlConnectionStringBuilder(cs).NoResetOnClose))
+            throw new InvalidOperationException("Restricted database access requires PostgreSQL with connection reset enabled.");
+        services.AddDbContext<KellaDbContext>((sp, o) =>
         {
             if (string.IsNullOrWhiteSpace(cs)) o.UseInMemoryDatabase(inMemoryName);
             else o.UseNpgsql(cs);
+            if (enforceIsolation)
+                o.AddInterceptors(new OrganizationConnectionInterceptor(sp.GetRequiredService<IOrgContext>()));
         });
 
         var natsUrl = config["Nats:Url"];

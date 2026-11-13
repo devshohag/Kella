@@ -1,0 +1,13 @@
+-- Run as the migration owner after applying migrations.
+-- Create the kella_runtime role and grant it to a dedicated login before running this script.
+BEGIN;
+GRANT USAGE ON SCHEMA public TO kella_runtime;
+GRANT SELECT ON organizations TO kella_runtime;
+GRANT SELECT, UPDATE ON users TO kella_runtime;
+GRANT SELECT ON rules TO kella_runtime;
+GRANT SELECT, INSERT, UPDATE ON servers, enrollment_keys, telegram_updates TO kella_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON auth_sessions, assets, workspaces, tenants,
+    events, findings, incidents, actions, agent_commands, baselines, ip_reputation,
+    alert_routes, alert_deliveries TO kella_runtime;
+GRANT SELECT, INSERT ON audit_log TO kella_runtime;
+COMMIT;

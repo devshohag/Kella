@@ -48,6 +48,14 @@ public static class AuthEndpoints
         if (user is null || !await db.IsOrganizationActiveAsync(user.OrganizationId, ct))
             return Results.Problem("Email or password is incorrect.", statusCode: 401);
 
+        // A login can replace a browser session from another organization.
+        using var loginScope = http.RequestServices.CreateScope();
+        loginScope.ServiceProvider.GetRequiredService<OrgContext>().Set(user.OrganizationId);
+        db = loginScope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var userId = user.Id;
+        user = await db.Users.SingleOrDefaultAsync(u => u.Id == userId, ct);
+        if (user is null) return Results.Problem("Email or password is incorrect.", statusCode: 401);
+
         var now = DateTimeOffset.UtcNow;
         if (user.LockoutUntil > now)
             return Results.Problem("Too many failed attempts. Try again later.", statusCode: 423);

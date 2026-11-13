@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Kella.Core.Domain;
 using Kella.Core.Events;
+using Kella.Infrastructure;
 using Kella.Infrastructure.Data;
 using Kella.Infrastructure.Pipeline;
 using Microsoft.EntityFrameworkCore;
@@ -24,6 +25,49 @@ public class BaselinePostgresTests : IAsyncLifetime
     public Task InitializeAsync() => _postgres.StartAsync();
 
     public Task DisposeAsync() => _postgres.DisposeAsync().AsTask();
+
+    [Fact]
+    public async Task Runtime_role_denies_unscoped_and_foreign_rows_on_reused_connections()
+    {
+        var ownerOptions = new DbContextOptionsBuilder<KellaDbContext>()
+            .UseNpgsql(_postgres.GetConnectionString()).Options;
+        await using var owner = new KellaDbContext(ownerOptions, new NullOrgContext());
+        await owner.Database.MigrateAsync();
+        await owner.Database.ExecuteSqlRawAsync("""
+            CREATE ROLE test_runtime LOGIN PASSWORD 'test-only' NOSUPERUSER NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA public TO test_runtime;
+            GRANT SELECT, INSERT ON workspaces TO test_runtime;
+            """);
+        var first = new Workspace { OrganizationId = Guid.NewGuid(), Name = "First" };
+        var second = new Workspace { OrganizationId = Guid.NewGuid(), Name = "Second" };
+        owner.Workspaces.AddRange(first, second);
+        await owner.SaveChangesAsync();
+
+        var connection = new NpgsqlConnectionStringBuilder(_postgres.GetConnectionString())
+        {
+            Username = "test_runtime", Password = "test-only", MaxPoolSize = 1,
+        }.ConnectionString;
+        KellaDbContext Runtime(Guid? organization)
+        {
+            var context = new OrgContext();
+            if (organization is Guid id) context.Set(id);
+            var options = new DbContextOptionsBuilder<KellaDbContext>().UseNpgsql(connection)
+                .AddInterceptors(new OrganizationConnectionInterceptor(context)).Options;
+            return new KellaDbContext(options, context);
+        }
+
+        await using (var db = Runtime(first.OrganizationId))
+        {
+            Assert.Equal(first.Id, (await db.Workspaces.IgnoreQueryFilters().SingleAsync()).Id);
+            db.Workspaces.Add(new Workspace { OrganizationId = second.OrganizationId, Name = "Rejected" });
+            var failure = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, Assert.IsType<PostgresException>(failure.InnerException).SqlState);
+        }
+        await using (var db = Runtime(null))
+            Assert.Empty(await db.Workspaces.IgnoreQueryFilters().ToListAsync());
+        await using (var db = Runtime(second.OrganizationId))
+            Assert.Equal(second.Id, (await db.Workspaces.IgnoreQueryFilters().SingleAsync()).Id);
+    }
 
     [Fact]
     public async Task BucketAggregationSql_computes_hour_of_week_in_utc_with_non_utc_session_timezone()
