@@ -196,11 +196,27 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         Assert.Equal("unblock_ip", unblock.Kind);
         Assert.Equal(cmd.Params["ip"], unblock.Params["ip"]);
         Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync($"/api/agent/commands/{unblock.Id}/ack",
+            new CommandAck(false, "temporary failure"))).StatusCode);
+        Assert.Equal(ActionStatus.Succeeded, await db.Actions.IgnoreQueryFilters()
+            .Where(a => a.Id == cmd.ActionId).Select(a => a.Status).SingleAsync());
+        Assert.Equal(HttpStatusCode.NoContent, (await dashboard.PostAsync(revertPath, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await dashboard.PostAsync(revertPath, null)).StatusCode);
+        var retried = Assert.Single((await client.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!);
+        Assert.NotEqual(unblock.Id, retried.Id);
+        Assert.Equal(unblock.ActionId, retried.ActionId);
+        Assert.Equal(unblock.Params["ip"], retried.Params["ip"]);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync($"/api/agent/commands/{unblock.Id}/ack",
+            new CommandAck(true, "duplicate acknowledgement"))).StatusCode);
+        Assert.Equal(ActionStatus.Succeeded, await db.Actions.IgnoreQueryFilters()
+            .Where(a => a.Id == cmd.ActionId).Select(a => a.Status).SingleAsync());
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync($"/api/agent/commands/{retried.Id}/ack",
             new CommandAck(true, "unblocked"))).StatusCode);
         Assert.Equal(ActionStatus.Reverted, await db.Actions.IgnoreQueryFilters()
             .Where(a => a.Id == cmd.ActionId).Select(a => a.Status).SingleAsync());
         Assert.Equal(HttpStatusCode.NoContent, (await dashboard.PostAsync(revertPath, null)).StatusCode);
         Assert.Equal(1, await db.AuditLog.IgnoreQueryFilters()
             .CountAsync(a => a.Target == $"action:{cmd.ActionId}" && a.Verb == "action.revert_requested"));
+        Assert.Equal(1, await db.AuditLog.IgnoreQueryFilters()
+            .CountAsync(a => a.Target == $"action:{cmd.ActionId}" && a.Verb == "action.revert_retried"));
     }
 }

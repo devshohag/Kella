@@ -213,7 +213,11 @@ public static class DashboardEndpoints
 
             var revertId = new Guid(System.Security.Cryptography.SHA256.HashData(
                 System.Text.Encoding.UTF8.GetBytes($"revert:{id:D}")).AsSpan(0, 16));
-            if (await db.Actions.AnyAsync(a => a.Id == revertId, ct)) return Results.Conflict();
+            var revert = await db.Actions.SingleOrDefaultAsync(a => a.Id == revertId, ct);
+            if (revert is not null && (revert.Status != ActionStatus.Failed ||
+                !await db.AgentCommands.AnyAsync(c => c.ActionId == revertId && c.ServerId == action.ServerId &&
+                    c.Status == "failed" && c.AckedAt != null, ct)))
+                return Results.Conflict();
             var laterBlocks = await db.Actions.AsNoTracking().Where(a => a.ServerId == action.ServerId &&
                 a.Kind == ActionKinds.BlockIp && a.Id != id && a.CreatedAt >= action.CreatedAt &&
                 (a.Status == ActionStatus.Queued || a.Status == ActionStatus.Sent || a.Status == ActionStatus.Succeeded))
@@ -223,19 +227,30 @@ public static class DashboardEndpoints
                 return Results.Conflict();
 
             var parameters = new Dictionary<string, string> { ["ip"] = ip };
-            var revert = new KellaAction
+            var retry = revert is not null;
+            if (revert is null)
             {
-                Id = revertId, OrganizationId = action.OrganizationId, ServerId = action.ServerId,
-                IncidentId = action.IncidentId, Kind = ActionKinds.UnblockIp,
-                Mode = ActionMode.Approval, Status = ActionStatus.Queued, RequestedBy = actor, ApprovedBy = actor,
-                Params = new(parameters) { ["revertsActionId"] = id.ToString() },
-            };
-            db.Actions.Add(revert);
-            db.AgentCommands.Add(AgentCommands.Queue(signer, revert.ServerId, revert.Id, revert.Kind, parameters,
-                DateTimeOffset.UtcNow.AddMinutes(10)));
-            TenantEndpoints.Audit(db, action.OrganizationId, http, "action.revert_requested", $"action:{id}",
-                System.Text.Json.JsonSerializer.Serialize(new { revertActionId = revert.Id }));
+                revert = new KellaAction
+                {
+                    Id = revertId, OrganizationId = action.OrganizationId, ServerId = action.ServerId,
+                    IncidentId = action.IncidentId, Kind = ActionKinds.UnblockIp, Mode = ActionMode.Approval,
+                    Params = new(parameters) { ["revertsActionId"] = id.ToString() },
+                };
+                db.Actions.Add(revert);
+            }
+            var now = DateTimeOffset.UtcNow;
+            revert.Status = ActionStatus.Queued;
+            revert.RequestedBy = actor;
+            revert.ApprovedBy = actor;
+            revert.UpdatedAt = now;
+            revert.ExecutedAt = null;
+            revert.ResultJson = null;
+            var command = AgentCommands.Queue(signer, revert.ServerId, revert.Id, revert.Kind, parameters, now.AddMinutes(10));
+            db.AgentCommands.Add(command);
+            TenantEndpoints.Audit(db, action.OrganizationId, http, retry ? "action.revert_retried" : "action.revert_requested", $"action:{id}",
+                System.Text.Json.JsonSerializer.Serialize(new { revertActionId = revert.Id, commandId = command.Id }));
             try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
             catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
             {
                 return Results.Conflict();
