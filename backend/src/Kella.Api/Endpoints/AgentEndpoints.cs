@@ -16,7 +16,8 @@ public sealed record FactsRequest(List<string> Detected, List<string> Guards);
 public sealed record AgentEventDto(string Id, DateTimeOffset Ts, string Module, string Type, string Severity, string? SourceIp, Dictionary<string, string>? Attrs);
 public sealed record EventBatch(string AgentVersion, Guid ServerId, DateTimeOffset SentAt, List<AgentEventDto> Events,
     int SchemaVersion = 1, string? Platform = null);
-public sealed record CommandDto(Guid Id, string Kind, Dictionary<string, string> Params, DateTimeOffset ExpiresAt, string Signature);
+public sealed record CommandDto(Guid Id, string Kind, Dictionary<string, string> Params, DateTimeOffset ExpiresAt, string Signature,
+    int Version, Guid ServerId, Guid ActionId);
 public sealed record CommandAck(bool Ok, string? Output);
 
 public static class AgentEndpoints
@@ -160,7 +161,7 @@ public static class AgentEndpoints
     }
 
     /// <summary>Long-poll: returns as soon as commands exist, or an empty list after <paramref name="wait"/> seconds.</summary>
-    private static async Task<IResult> GetCommandsAsync(HttpContext http, KellaDbContext db, int? wait, CancellationToken ct)
+    private static async Task<IResult> GetCommandsAsync(HttpContext http, KellaDbContext db, CommandSigner signer, int? wait, CancellationToken ct)
     {
         var server = AgentAuthFilter.CurrentServer(http);
         var deadline = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(wait ?? 0, 0, 30));
@@ -171,18 +172,35 @@ public static class AgentEndpoints
             if (!await db.Servers.AnyAsync(s => s.Id == server.Id && s.KeyHash == server.KeyHash &&
                 s.Status != ServerStatus.Disabled, ct)) return Results.Unauthorized();
             var now = DateTimeOffset.UtcNow;
+            var retryBefore = now.AddMinutes(-2);
             var queued = await db.AgentCommands
-                .Where(c => c.ServerId == server.Id && c.Status == "queued")
+                .Where(c => c.ServerId == server.Id && (c.Status == "queued" ||
+                    (c.Status == "sent" && c.FetchedAt <= retryBefore)))
                 .OrderBy(c => c.CreatedAt).Take(50).ToListAsync(ct);
 
             var ready = new List<(AgentCommand Command, AgentCommandPayload Payload)>();
             foreach (var command in queued)
             {
                 var payload = AgentCommandPayloadJson.TryParse(command.Payload);
-                if (payload is null || payload.ExpiresAt <= now)
+                if (payload is null || payload.Params is null || string.IsNullOrWhiteSpace(payload.Kind) || payload.ExpiresAt <= now ||
+                    payload.Version is not (1 or CommandSigner.ProtocolVersion))
                 {
                     command.Status = "expired";
                     continue;
+                }
+                if (http.Request.Headers["X-Kella-Command-Version"] != "2")
+                    return Results.Problem("Upgrade the agent to command protocol v2.", statusCode: 426);
+                if (payload.Version == 1)
+                {
+                    if (command.FetchedAt != null)
+                    {
+                        command.Status = "expired";
+                        continue;
+                    }
+                    payload = payload with { Version = CommandSigner.ProtocolVersion,
+                        ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(payload.ExpiresAt.ToUnixTimeSeconds()) };
+                    command.Payload = AgentCommandPayloadJson.Serialize(payload);
+                    command.Signature = signer.Sign(command.Id, command.ServerId, command.ActionId, payload);
                 }
                 ready.Add((command, payload));
             }
@@ -192,7 +210,8 @@ public static class AgentEndpoints
                 foreach (var (command, _) in ready) { command.Status = "sent"; command.FetchedAt = now; }
                 await db.SaveChangesAsync(ct);
                 return Results.Ok(ready.Select(x => new CommandDto(
-                    x.Command.Id, x.Payload.Kind, x.Payload.Params, x.Payload.ExpiresAt, x.Command.Signature)));
+                    x.Command.Id, x.Payload.Kind, x.Payload.Params, x.Payload.ExpiresAt, x.Command.Signature,
+                    x.Payload.Version, x.Command.ServerId, x.Command.ActionId)));
             }
             await Task.Delay(1000, ct);
         }
@@ -203,6 +222,8 @@ public static class AgentEndpoints
         var server = AgentAuthFilter.CurrentServer(http);
         var cmd = await db.AgentCommands.FirstOrDefaultAsync(c => c.Id == id && c.ServerId == server.Id, ct);
         if (cmd is null) return Results.NotFound();
+        if (cmd.AckedAt.HasValue) return Results.NoContent();
+        if (cmd.Status is not ("sent" or "expired") || cmd.FetchedAt is null) return Results.Conflict();
 
         cmd.Status = ack.Ok ? "succeeded" : "failed";
         cmd.AckedAt = DateTimeOffset.UtcNow;
@@ -226,7 +247,16 @@ public static class AgentEndpoints
                 Verb = $"action.{cmd.Status}", Target = $"action:{action.Id}", DataJson = action.ResultJson,
             });
         }
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            if (await db.AgentCommands.AnyAsync(c => c.Id == id && c.ServerId == server.Id && c.AckedAt != null, ct))
+                return Results.NoContent();
+            throw;
+        }
         return Results.NoContent();
     }
 }

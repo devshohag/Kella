@@ -114,6 +114,7 @@ public sealed class OwnershipPostgresTests
             enrolled.EnsureSuccessStatusCode();
             credentials = (await enrolled.Content.ReadFromJsonAsync<EnrollResponse>())!;
             agent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
+            agent.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
             (await agent.GetAsync("/api/agent/commands")).EnsureSuccessStatusCode();
             var now = DateTimeOffset.UtcNow;
             var batch = new EventBatch("test", credentials.ServerId, now,
@@ -259,6 +260,7 @@ public sealed class OwnershipPostgresTests
         });
         using var replayAgent = replayHost.CreateClient();
         replayAgent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
+        replayAgent.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
         Assert.Empty((await replayAgent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands?wait=1"))!);
         await using var outcome = new KellaDbContext(options, new OrgContext());
         await outcome.Database.ExecuteSqlRawAsync("""
@@ -361,6 +363,7 @@ public sealed class OwnershipPostgresTests
         {
             using var agent = interrupted.CreateClient();
             agent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
+            agent.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
             (await agent.PostAsJsonAsync("/api/agent/events",
                 new EventBatch("test", credentials.ServerId, sentAt, [trigger]))).EnsureSuccessStatusCode();
             CommandDto[] commands = [];
@@ -398,6 +401,7 @@ public sealed class OwnershipPostgresTests
         var rotated = (await rotation.Content.ReadFromJsonAsync<EnrollResponse>())!;
         Assert.Equal(credentials.ServerId, rotated.ServerId);
         replacementAgent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
+        replacementAgent.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
         Assert.Equal(HttpStatusCode.Unauthorized, (await replacementAgent.GetAsync("/api/agent/commands")).StatusCode);
         replacementAgent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", rotated.AgentToken);
         (await replacementAgent.GetAsync("/api/agent/commands")).EnsureSuccessStatusCode();

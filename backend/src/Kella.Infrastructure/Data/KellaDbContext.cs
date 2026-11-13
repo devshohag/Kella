@@ -100,6 +100,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
 
         b.Entity<AgentCommand>().ToTable("agent_commands").HasIndex(x => new { x.ServerId, x.Status });
         b.Entity<AgentCommand>().Property(x => x.Payload).HasColumnType("jsonb");
+        b.Entity<AgentCommand>().Property(x => x.AckedAt).IsConcurrencyToken();
 
         b.Entity<Rule>().ToTable("rules").HasIndex(x => new { x.OrganizationId, x.Code }).IsUnique();
         b.Entity<Rule>().Property(x => x.Params).HasJsonConversion().HasColumnType("jsonb");

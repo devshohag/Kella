@@ -77,10 +77,29 @@ func TestSignatureRequired(t *testing.T) {
 	r, calls := newTestRunner(t, true, base64.StdEncoding.EncodeToString(pub))
 
 	c := cmd("45.148.10.92")
+	r.ServerID = "11111111-1111-4111-8111-111111111111"
+	c.Version = 2
+	c.ServerID = r.ServerID
+	c.ID = "22222222-2222-4222-8222-222222222222"
+	c.ActionID = "33333333-3333-4333-8333-333333333333"
+	c.ExpiresAt = c.ExpiresAt.Truncate(time.Second)
 	if _, err := r.Execute(context.Background(), c); !errors.Is(err, ErrUnsigned) {
 		t.Fatalf("unsigned: err = %v", err)
 	}
 	c.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, CanonicalPayload(c)))
+	for _, change := range []func(*model.Command){
+		func(cmd *model.Command) { cmd.Version = 1 },
+		func(cmd *model.Command) { cmd.ServerID = "44444444-4444-4444-8444-444444444444" },
+		func(cmd *model.Command) { cmd.ActionID = "44444444-4444-4444-8444-444444444444" },
+		func(cmd *model.Command) { cmd.ID = "44444444-4444-4444-8444-444444444444" },
+		func(cmd *model.Command) { cmd.ExpiresAt = cmd.ExpiresAt.Add(time.Second) },
+	} {
+		modified := c
+		change(&modified)
+		if _, err := r.Execute(context.Background(), modified); err == nil {
+			t.Fatal("modified command accepted")
+		}
+	}
 	if _, err := r.Execute(context.Background(), c); err != nil {
 		t.Fatalf("signed: %v", err)
 	}

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using Kella.Core.Actions;
 using Kella.Core.Domain;
@@ -49,20 +48,23 @@ public sealed class CommandSigner
 
     public string PublicKeyBase64 { get; }
 
-    /// <summary>id|kind|expiresAt(RFC3339, whole seconds)|k1=v1&amp;k2=v2 with ordinal-sorted keys.</summary>
+    public const int ProtocolVersion = 2;
+
+    // Base64 fields keep delimiters out of strings. Sort encoded keys for identical ordinal ordering in Go.
     public static string CanonicalPayload(
-        Guid id, string kind, IReadOnlyDictionary<string, string> parameters, DateTimeOffset expiresAt)
+        Guid id, Guid serverId, Guid actionId, string kind, IReadOnlyDictionary<string, string> parameters, DateTimeOffset expiresAt)
     {
+        static string Encode(string value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
         var pairs = parameters
+            .Select(p => (Key: Encode(p.Key), Value: Encode(p.Value)))
             .OrderBy(p => p.Key, StringComparer.Ordinal)
-            .Select(p => $"{p.Key}={p.Value}");
-        var timestamp = expiresAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
-        return $"{id}|{kind}|{timestamp}|{string.Join('&', pairs)}";
+            .Select(p => $"{p.Key}:{p.Value}");
+        return FormattableString.Invariant($"kella-command-v2|{id}|{serverId}|{actionId}|{Encode(kind)}|{expiresAt.ToUnixTimeSeconds()}|{string.Join('&', pairs)}");
     }
 
-    public string Sign(Guid id, string kind, IReadOnlyDictionary<string, string> parameters, DateTimeOffset expiresAt)
+    public string Sign(Guid id, Guid serverId, Guid actionId, AgentCommandPayload payload)
     {
-        var message = Encoding.UTF8.GetBytes(CanonicalPayload(id, kind, parameters, expiresAt));
+        var message = Encoding.UTF8.GetBytes(CanonicalPayload(id, serverId, actionId, payload.Kind, payload.Params, payload.ExpiresAt));
         var signer = new Ed25519Signer();
         signer.Init(true, _privateKey);
         signer.BlockUpdate(message, 0, message.Length);
@@ -92,14 +94,15 @@ public static class AgentCommands
         DateTimeOffset expiresAt)
     {
         var copy = new Dictionary<string, string>(parameters, StringComparer.Ordinal);
+        var payload = new AgentCommandPayload(kind, copy,
+            DateTimeOffset.FromUnixTimeSeconds(expiresAt.ToUnixTimeSeconds()), CommandSigner.ProtocolVersion);
         var command = new AgentCommand
         {
             ServerId = serverId,
             ActionId = actionId,
-            Payload = AgentCommandPayloadJson.Serialize(
-                new AgentCommandPayload(kind, copy, expiresAt)),
+            Payload = AgentCommandPayloadJson.Serialize(payload),
         };
-        command.Signature = signer.Sign(command.Id, kind, copy, expiresAt);
+        command.Signature = signer.Sign(command.Id, serverId, actionId, payload);
         return command;
     }
 }

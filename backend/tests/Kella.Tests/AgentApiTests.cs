@@ -34,6 +34,7 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         res.EnsureSuccessStatusCode();
         var enrolled = (await res.Content.ReadFromJsonAsync<EnrollResponse>())!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", enrolled.AgentToken);
+        client.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
         return (client, enrolled);
     }
 
@@ -128,6 +129,33 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task Queued_legacy_command_requires_upgrade_and_is_signed_as_v2()
+    {
+        var (client, enrolled) = await EnrollAsync();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var command = new AgentCommand
+        {
+            ServerId = enrolled.ServerId, ActionId = Guid.NewGuid(), Signature = "legacy",
+            Payload = """{"kind":"run_check","params":{"check":"test"},"expiresAt":""" +
+                System.Text.Json.JsonSerializer.Serialize(DateTimeOffset.UtcNow.AddMinutes(5)) + "}",
+        };
+        db.AgentCommands.Add(command);
+        await db.SaveChangesAsync();
+        client.DefaultRequestHeaders.Remove("X-Kella-Command-Version");
+        Assert.Equal((HttpStatusCode)426, (await client.GetAsync("/api/agent/commands")).StatusCode);
+        client.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
+        var delivered = Assert.Single((await client.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!);
+        Assert.Equal(2, delivered.Version);
+        Assert.Equal(enrolled.ServerId, delivered.ServerId);
+        Assert.Equal(command.Id, delivered.Id);
+        Assert.Equal(command.ActionId, delivered.ActionId);
+        var payload = Kella.Infrastructure.Security.CommandSigner.CanonicalPayload(delivered.Id, delivered.ServerId,
+            delivered.ActionId, delivered.Kind, delivered.Params, delivered.ExpiresAt);
+        Assert.True(Kella.Infrastructure.Security.CommandSigner.Verify(enrolled.CommandPublicKey, payload, delivered.Signature));
+    }
+
+    [Fact]
     public async Task Ssh_bruteforce_events_produce_a_block_ip_command()
     {
         var (client, enrolled) = await EnrollAsync();
@@ -151,5 +179,11 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
 
         var ack = await client.PostAsJsonAsync($"/api/agent/commands/{cmd.Id}/ack", new CommandAck(true, "added to kella_block"));
         Assert.Equal(HttpStatusCode.NoContent, ack.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync($"/api/agent/commands/{cmd.Id}/ack",
+            new CommandAck(false, "second acknowledgement"))).StatusCode);
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        Assert.Equal("succeeded", (await db.AgentCommands.SingleAsync(c => c.Id == cmd.Id)).Status);
+        Assert.Equal(1, await db.AuditLog.IgnoreQueryFilters().CountAsync(a => a.Target == $"action:{cmd.ActionId}"));
     }
 }

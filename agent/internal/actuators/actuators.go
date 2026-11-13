@@ -27,9 +27,11 @@ import (
 var (
 	ErrUnsigned      = errors.New("command is not signed or signature is invalid")
 	ErrExpired       = errors.New("command expired")
+	ErrEnvelope      = errors.New("invalid command version, identity, or target")
 	ErrUnknownKind   = errors.New("unknown command kind")
 	ErrAllowlisted   = errors.New("ip is allowlisted")
 	ErrInvalidSender = errors.New("invalid sender email address")
+	commandIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 	// strictEmail matches standard mailbox addresses without quotes, backticks, spaces, or shell metacharacters
 	strictEmail = regexp.MustCompile(`^[a-zA-Z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$`)
@@ -40,6 +42,7 @@ type Runner struct {
 	DryRun           bool
 	RequireSigned    bool
 	PublicKey        ed25519.PublicKey
+	ServerID         string
 	allow            []*net.IPNet
 	Exec             func(ctx context.Context, name string, args ...string) (string, error)
 	Now              func() time.Time
@@ -95,12 +98,23 @@ func (r *Runner) SetPublicKey(b64 string) error {
 	return nil
 }
 
+// VerifyEnvelope checks the signed identity before the agent records it.
+func (r *Runner) VerifyEnvelope(c model.Command) error {
+	if r.ServerID != "" && (c.Version != 2 || !strings.EqualFold(c.ServerID, r.ServerID) ||
+		!commandIDPattern.MatchString(c.ID) || !commandIDPattern.MatchString(c.ActionID) ||
+		!commandIDPattern.MatchString(c.ServerID) || c.ExpiresAt.IsZero() || c.ExpiresAt.Nanosecond() != 0 ||
+		c.ExpiresAt.After(r.Now().Add(24*time.Hour))) {
+		return ErrEnvelope
+	}
+	return r.verify(c)
+}
+
 // Execute validates and runs one command. The returned string goes into the ack output.
 func (r *Runner) Execute(ctx context.Context, c model.Command) (string, error) {
-	if !c.ExpiresAt.IsZero() && r.Now().After(c.ExpiresAt) {
+	if !c.ExpiresAt.IsZero() && !r.Now().Before(c.ExpiresAt) {
 		return "", ErrExpired
 	}
-	if err := r.verify(c); err != nil {
+	if err := r.VerifyEnvelope(c); err != nil {
 		return "", err
 	}
 	switch c.Kind {
@@ -120,22 +134,27 @@ func (r *Runner) Execute(ctx context.Context, c model.Command) (string, error) {
 	}
 }
 
-// CanonicalPayload is what the cloud signs: id|kind|expiresAt(RFC3339)|k1=v1&k2=v2 (keys sorted).
+// CanonicalPayload encodes command protocol v2 identically to the cloud signer.
 func CanonicalPayload(c model.Command) []byte {
+	encode := func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) }
+	values := make(map[string]string, len(c.Params))
 	keys := make([]string, 0, len(c.Params))
-	for k := range c.Params {
-		keys = append(keys, k)
+	for k, v := range c.Params {
+		key := encode(k)
+		keys = append(keys, key)
+		values[key] = encode(v)
 	}
 	sort.Strings(keys)
 	parts := make([]string, len(keys))
 	for i, k := range keys {
-		parts[i] = k + "=" + c.Params[k]
+		parts[i] = k + ":" + values[k]
 	}
-	return []byte(fmt.Sprintf("%s|%s|%s|%s", c.ID, c.Kind, c.ExpiresAt.UTC().Format(time.RFC3339), strings.Join(parts, "&")))
+	return []byte(fmt.Sprintf("kella-command-v2|%s|%s|%s|%s|%d|%s",
+		c.ID, c.ServerID, c.ActionID, encode(c.Kind), c.ExpiresAt.Unix(), strings.Join(parts, "&")))
 }
 
 func (r *Runner) verify(c model.Command) error {
-	if !r.RequireSigned {
+	if !r.RequireSigned && r.ServerID == "" {
 		return nil
 	}
 	sig, err := base64.StdEncoding.DecodeString(c.Signature)

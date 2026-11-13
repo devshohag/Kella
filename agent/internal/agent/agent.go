@@ -59,6 +59,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err := a.ensureEnrolled(ctx); err != nil {
 		return err
 	}
+	a.runner.ServerID = a.serverID
 	a.reportFacts(ctx)
 
 	var wg sync.WaitGroup
@@ -212,7 +213,21 @@ func (a *Agent) flush(ctx context.Context) {
 	}
 }
 func (a *Agent) commandLoop(ctx context.Context) {
+	journal := commandJournal{dir: filepath.Join(a.cfg.StatePath, "commands", a.serverID)}
+	if err := os.MkdirAll(journal.dir, 0o700); err != nil {
+		slog.Error("initialize command journal", "err", err)
+		return
+	}
+	for _, dir := range []string{journal.dir, filepath.Dir(journal.dir), a.cfg.StatePath} {
+		if err := syncJournal(dir); err != nil {
+			slog.Error("sync command journal", "err", err)
+			return
+		}
+	}
 	for ctx.Err() == nil {
+		if err := journal.flush(ctx, a.api.Ack); err != nil {
+			slog.Warn("retry command acknowledgement", "err", err)
+		}
 		cmds, err := a.api.PollCommands(ctx, 30)
 		if err != nil {
 			slog.Warn("poll commands", "err", err)
@@ -220,16 +235,12 @@ func (a *Agent) commandLoop(ctx context.Context) {
 			continue
 		}
 		for _, c := range cmds {
-			out, err := a.runner.Execute(ctx, c)
-			ack := model.CommandAck{Ok: err == nil, Output: out}
-			if err != nil {
-				ack.Output = err.Error()
-				slog.Warn("command failed", "kind", c.Kind, "err", err)
-			} else {
-				slog.Info("command done", "kind", c.Kind, "params", c.Params)
+			if err := a.runner.VerifyEnvelope(c); err != nil {
+				slog.Warn("reject command", "err", err)
+				continue
 			}
-			if err := a.api.Ack(ctx, c.ID, ack); err != nil {
-				slog.Warn("ack", "err", err)
+			if err := journal.execute(ctx, c, a.runner.Execute); err != nil {
+				slog.Error("record command", "err", err)
 			}
 		}
 	}

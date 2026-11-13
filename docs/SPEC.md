@@ -219,7 +219,9 @@ The table maps discovery candidates, not verified protection. ROADMAP 2.1 adds c
 - Parsers live in `agent/internal/parsers/<name>.go` with table-driven tests using real log samples in `testdata/`.
 
 ### 8.5 Actuators
-Commands arrive via long-poll. Each command is **signed** by the cloud (Ed25519, public key shipped in config). The agent rejects unsigned, expired or unknown commands. ROADMAP 1.7 extends the signed envelope to include target identity, action ID, nonce and protocol version, with durable execution deduplication/results, safe acknowledgement retry and credential rotation/revocation. Existing signatures and expiry alone do not satisfy the expanded replay-protection requirement.
+Commands arrive via long-poll. The v2 agent sends `X-Kella-Command-Version: 2`. The cloud signs each envelope with Ed25519, covering the protocol version, target server ID, action ID, command ID (the nonce), kind, parameters and expiry in Unix seconds. The agent verifies the signature and server identity before execution and rejects unsupported versions, expired commands and unknown kinds. When a command is ready, legacy clients receive HTTP 426. The API upgrades unexpired queued v1 commands to v2 on delivery to upgraded agents. ROADMAP 1.7 also requires durable execution deduplication/results, safe acknowledgement retry and credential rotation/revocation.
+
+The Linux agent records a command claim under its configured state directory before execution. It saves the result and retries acknowledgement across restarts. If execution is interrupted before the result is saved, the agent reports an unknown outcome and leaves the operation for manual verification. The API keeps the first acknowledgement and can redeliver unexpired commands after two minutes. Previously delivered v1 commands are not upgraded for redelivery.
 
 | Command | Implementation | Reversible |
 |---|---|---|

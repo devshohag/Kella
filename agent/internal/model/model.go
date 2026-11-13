@@ -44,6 +44,9 @@ type Facts struct {
 }
 
 type Command struct {
+	Version   int               `json:"version"`
+	ServerID  string            `json:"serverId"`
+	ActionID  string            `json:"actionId"`
 	ID        string            `json:"id"`
 	Kind      string            `json:"kind"`
 	Params    map[string]string `json:"params"`

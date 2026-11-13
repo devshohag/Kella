@@ -67,6 +67,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any, gz bo
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
+	if method == http.MethodGet && strings.HasPrefix(path, "/api/agent/commands?") {
+		req.Header.Set("X-Kella-Command-Version", "2")
+	}
 	if in != nil {
 		raw, err := json.Marshal(in)
 		if err != nil {
