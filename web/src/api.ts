@@ -182,6 +182,7 @@ export const api = {
   approveAction: (id: string) => request<void>(`/api/actions/${id}/approve`, { method: 'POST' }),
   rejectAction: (id: string) => request<void>(`/api/actions/${id}/reject`, { method: 'POST' }),
   releaseAction: (id: string) => request<void>(`/api/actions/${id}/release`, { method: 'POST' }),
+  revertAction: (id: string) => request<void>(`/api/actions/${id}/revert`, { method: 'POST' }),
 }
 
 export const severityClass: Record<Severity, string> = { Info: '', Warning: 'warn', Critical: 'crit', Down: 'crit' }

@@ -16,6 +16,19 @@ public static class ActionLifecycleHelper
         action.Status = ActionStatus.Succeeded;
         action.ExecutedAt = DateTimeOffset.UtcNow;
 
+        if (action.Kind == ActionKinds.UnblockIp && action.Params.TryGetValue("revertsActionId", out var raw) &&
+            Guid.TryParse(raw, out var originalId))
+        {
+            var original = await db.Actions.SingleOrDefaultAsync(a => a.Id == originalId &&
+                a.OrganizationId == action.OrganizationId && a.ServerId == action.ServerId &&
+                a.Kind == ActionKinds.BlockIp && a.Status == ActionStatus.Succeeded, ct);
+            if (original is not null)
+            {
+                original.Status = ActionStatus.Reverted;
+                original.UpdatedAt = action.ExecutedAt.Value;
+            }
+        }
+
         if (action.Kind == ActionKinds.ReleaseSender && action.Params.TryGetValue("sender", out var sender))
         {
             var priorHolds = await db.Actions

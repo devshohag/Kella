@@ -196,6 +196,53 @@ public static class DashboardEndpoints
             return await RejectOrExpireAsync(action, db, http, ct);
         });
 
+        writes.MapPost("/actions/{id:guid}/revert", async (Guid id, KellaDbContext db, HttpContext http, CommandSigner signer,
+            SenderReleaseService releases, CancellationToken ct) =>
+        {
+            var action = await db.Actions.SingleOrDefaultAsync(a => a.Id == id, ct);
+            if (action is null) return Results.NotFound();
+            if (action.Status == ActionStatus.Reverted) return Results.NoContent();
+            if (action.Status != ActionStatus.Succeeded) return Results.Conflict();
+            var actor = http.User.FindFirst("sub")?.Value ?? "system";
+            if (action.Kind == ActionKinds.HoldSender)
+                return await releases.QueueForActionAsync(id, "user", actor, "dashboard", ct) > 0
+                    ? Results.NoContent() : Results.Conflict();
+            if (action.Kind != ActionKinds.BlockIp || !action.Params.TryGetValue("ip", out var ip) ||
+                !System.Net.IPAddress.TryParse(ip, out var blockedIp))
+                return Results.Conflict();
+
+            var revertId = new Guid(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes($"revert:{id:D}")).AsSpan(0, 16));
+            if (await db.Actions.AnyAsync(a => a.Id == revertId, ct)) return Results.Conflict();
+            var laterBlocks = await db.Actions.AsNoTracking().Where(a => a.ServerId == action.ServerId &&
+                a.Kind == ActionKinds.BlockIp && a.Id != id && a.CreatedAt >= action.CreatedAt &&
+                (a.Status == ActionStatus.Queued || a.Status == ActionStatus.Sent || a.Status == ActionStatus.Succeeded))
+                .ToListAsync(ct);
+            if (laterBlocks.Any(a => a.Params.TryGetValue("ip", out var laterIp) &&
+                System.Net.IPAddress.TryParse(laterIp, out var parsed) && parsed.Equals(blockedIp)))
+                return Results.Conflict();
+
+            var parameters = new Dictionary<string, string> { ["ip"] = ip };
+            var revert = new KellaAction
+            {
+                Id = revertId, OrganizationId = action.OrganizationId, ServerId = action.ServerId,
+                IncidentId = action.IncidentId, Kind = ActionKinds.UnblockIp,
+                Mode = ActionMode.Approval, Status = ActionStatus.Queued, RequestedBy = actor, ApprovedBy = actor,
+                Params = new(parameters) { ["revertsActionId"] = id.ToString() },
+            };
+            db.Actions.Add(revert);
+            db.AgentCommands.Add(AgentCommands.Queue(signer, revert.ServerId, revert.Id, revert.Kind, parameters,
+                DateTimeOffset.UtcNow.AddMinutes(10)));
+            TenantEndpoints.Audit(db, action.OrganizationId, http, "action.revert_requested", $"action:{id}",
+                System.Text.Json.JsonSerializer.Serialize(new { revertActionId = revert.Id }));
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+            {
+                return Results.Conflict();
+            }
+            return Results.NoContent();
+        });
+
         writes.MapPost("/actions/{id:guid}/release", async (Guid id, KellaDbContext db, HttpContext http, SenderReleaseService releases, CancellationToken ct) =>
         {
             var hold = await db.Actions.FirstOrDefaultAsync(a => a.Id == id, ct);

@@ -43,7 +43,7 @@ export function IncidentDetail() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
   })
   const release = useMutation({
-    mutationFn: api.releaseAction,
+    mutationFn: ({ id, kind }: { id: string; kind: string }) => kind === 'block_ip' ? api.revertAction(id) : api.releaseAction(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
   })
   const reject = useMutation({
@@ -218,8 +218,13 @@ export function IncidentDetail() {
                     <td><span className={`pill ${a.status === 'Succeeded' ? 'ok' : a.status === 'Failed' ? 'crit' : ''}`}>{a.status}</span></td>
                     <td style={{ textAlign: 'right' }}>
                       {a.kind === 'hold_sender' && ['Queued', 'Sent', 'Succeeded'].includes(a.status) && (
-                        <button className="btn" onClick={() => release.mutate(a.id)} disabled={!canRespond || release.isPending}>
+                        <button className="btn" onClick={() => release.mutate({ id: a.id, kind: a.kind })} disabled={!canRespond || release.isPending}>
                           Release
+                        </button>
+                      )}
+                      {a.kind === 'block_ip' && a.status === 'Succeeded' && (
+                        <button className="btn" onClick={() => release.mutate({ id: a.id, kind: a.kind })} disabled={!canRespond || release.isPending}>
+                          Unblock IP
                         </button>
                       )}
                     </td>

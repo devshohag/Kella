@@ -112,6 +112,7 @@ public sealed class DashboardSafetyTests : IDisposable
 
     [Theory]
     [InlineData(UserRole.Viewer, "reject", HttpStatusCode.Forbidden)]
+    [InlineData(UserRole.Viewer, "revert", HttpStatusCode.Forbidden)]
     [InlineData(UserRole.Viewer, "approve", HttpStatusCode.Forbidden)]
     [InlineData(UserRole.Viewer, "release", HttpStatusCode.Forbidden)]
     [InlineData(UserRole.Responder, "approve", HttpStatusCode.NoContent)]

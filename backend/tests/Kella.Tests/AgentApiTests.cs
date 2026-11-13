@@ -185,5 +185,22 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
         Assert.Equal("succeeded", (await db.AgentCommands.SingleAsync(c => c.Id == cmd.Id)).Status);
         Assert.Equal(1, await db.AuditLog.IgnoreQueryFilters().CountAsync(a => a.Target == $"action:{cmd.ActionId}"));
+
+        using var dashboard = _factory.CreateClient();
+        var revertPath = $"/api/actions/{cmd.ActionId}/revert";
+        Assert.Equal(HttpStatusCode.NoContent, (await dashboard.PostAsync(revertPath, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await dashboard.PostAsync(revertPath, null)).StatusCode);
+        Assert.Equal(ActionStatus.Succeeded, await db.Actions.IgnoreQueryFilters()
+            .Where(a => a.Id == cmd.ActionId).Select(a => a.Status).SingleAsync());
+        var unblock = Assert.Single((await client.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!);
+        Assert.Equal("unblock_ip", unblock.Kind);
+        Assert.Equal(cmd.Params["ip"], unblock.Params["ip"]);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync($"/api/agent/commands/{unblock.Id}/ack",
+            new CommandAck(true, "unblocked"))).StatusCode);
+        Assert.Equal(ActionStatus.Reverted, await db.Actions.IgnoreQueryFilters()
+            .Where(a => a.Id == cmd.ActionId).Select(a => a.Status).SingleAsync());
+        Assert.Equal(HttpStatusCode.NoContent, (await dashboard.PostAsync(revertPath, null)).StatusCode);
+        Assert.Equal(1, await db.AuditLog.IgnoreQueryFilters()
+            .CountAsync(a => a.Target == $"action:{cmd.ActionId}" && a.Verb == "action.revert_requested"));
     }
 }
