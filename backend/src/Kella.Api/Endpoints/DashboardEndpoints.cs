@@ -162,6 +162,8 @@ public static class DashboardEndpoints
             var action = await db.Actions.FirstOrDefaultAsync(a => a.Id == id, ct);
             if (action is null) return Results.NotFound();
             if (action.Status != ActionStatus.PendingApproval) return Results.Problem("Action is not waiting for approval.", statusCode: 409);
+            if (!ActionPause.IsRecovery(action.Kind) && await ActionPause.IsPausedAsync(db, action.OrganizationId, ct))
+                return Results.Problem("Actions are paused for this organization.", statusCode: 409);
             if (action.ExpiresAt < DateTimeOffset.UtcNow) { action.Status = ActionStatus.Expired; await db.SaveChangesAsync(ct); return Results.Problem("Approval expired.", statusCode: 410); }
 
             action.Status = ActionStatus.Queued;

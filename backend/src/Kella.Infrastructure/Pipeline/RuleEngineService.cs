@@ -223,8 +223,10 @@ public sealed class RuleEngineService(
             .Where(a => a.IncidentId == incident.Id && a.Status != ActionStatus.Rejected && a.Status != ActionStatus.Failed)
             .ToListAsync(ct);
 
+        var paused = match.Actions.Count > 0 && await ActionPause.IsPausedAsync(db, evt.OrganizationId, ct);
         foreach (var s in match.Actions)
         {
+            if (paused && !ActionPause.IsRecovery(s.Kind)) continue;
             if (s.Mode == ActionMode.Auto)
             {
                 var duplicateAuto = activeServerActions.Any(ea =>

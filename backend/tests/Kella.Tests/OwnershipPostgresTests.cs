@@ -366,11 +366,11 @@ public sealed class OwnershipPostgresTests
             agent.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
             (await agent.PostAsJsonAsync("/api/agent/events",
                 new EventBatch("test", credentials.ServerId, sentAt, [trigger]))).EnsureSuccessStatusCode();
-            CommandDto[] commands = [];
             using var commandTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-            while (commands.Length == 0)
-                commands = (await agent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands?wait=10", commandTimeout.Token))!;
-            var queued = Assert.Single(commands);
+            while (!await outcome.AgentCommands.AnyAsync(c =>
+                c.ServerId == credentials.ServerId && c.Status == "queued", commandTimeout.Token))
+                await Task.Delay(250, commandTimeout.Token);
+            var queued = Assert.Single((await agent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands", commandTimeout.Token))!);
             Assert.Equal(redeliveryIp, queued.Params["ip"]);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var pending = await outcome.EventReceipts.IgnoreQueryFilters().AsNoTracking().SingleAsync(
@@ -390,18 +390,45 @@ public sealed class OwnershipPostgresTests
         Assert.Equal(2, await outcome.Actions.IgnoreQueryFilters().CountAsync(a => a.ServerId == credentials.ServerId));
 
         var credentialPath = $"/api/servers/{credentials.ServerId}/credential";
+        using var policyClient = replacement.CreateClient();
+        const string policyPath = "/api/settings/actions";
         await SignInAsync(first.Id, UserRole.Responder);
+        policyClient.DefaultRequestHeaders.Authorization = client.DefaultRequestHeaders.Authorization;
+        Assert.Equal(HttpStatusCode.Forbidden, (await policyClient.PutAsJsonAsync(policyPath, new ActionPauseInput(true))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync(credentialPath + "/rotate", null)).StatusCode);
         await SignInAsync(second.Id);
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync(credentialPath + "/rotate", null)).StatusCode);
         await SignInAsync(first.Id);
+        policyClient.DefaultRequestHeaders.Authorization = client.DefaultRequestHeaders.Authorization;
+        (await policyClient.PutAsJsonAsync(policyPath, new ActionPauseInput(true))).EnsureSuccessStatusCode();
+        Assert.True((await policyClient.GetFromJsonAsync<ActionPauseInput>(policyPath))?.Paused);
+        var pendingAction = new KellaAction
+        {
+            OrganizationId = first.Id, ServerId = credentials.ServerId, Kind = "hold_sender",
+            Mode = ActionMode.Approval, Status = ActionStatus.PendingApproval,
+            Params = new() { ["sender"] = "test@example.com" },
+        };
+        outcome.Actions.Add(pendingAction);
+        await outcome.SaveChangesAsync();
+        var approvePath = $"/api/actions/{pendingAction.Id}/approve";
+        Assert.Equal(HttpStatusCode.Conflict, (await policyClient.PostAsync(approvePath, null)).StatusCode);
+        (await policyClient.PutAsJsonAsync(policyPath, new ActionPauseInput(false))).EnsureSuccessStatusCode();
+        (await policyClient.PostAsync(approvePath, null)).EnsureSuccessStatusCode();
+        replacementAgent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
+        replacementAgent.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
+        (await policyClient.PutAsJsonAsync(policyPath, new ActionPauseInput(true))).EnsureSuccessStatusCode();
+        Assert.Empty((await replacementAgent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!);
+        (await policyClient.PutAsJsonAsync(policyPath, new ActionPauseInput(false))).EnsureSuccessStatusCode();
+        Assert.Contains((await replacementAgent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!,
+            command => command.ActionId == pendingAction.Id);
+        Assert.Equal(4, await outcome.AuditLog.IgnoreQueryFilters().CountAsync(a =>
+            a.OrganizationId == first.Id && (a.Verb == "actions.paused" || a.Verb == "actions.resumed")));
         var rotation = await client.PostAsync(credentialPath + "/rotate", null);
         rotation.EnsureSuccessStatusCode();
         Assert.True(rotation.Headers.CacheControl?.NoStore);
         var rotated = (await rotation.Content.ReadFromJsonAsync<EnrollResponse>())!;
         Assert.Equal(credentials.ServerId, rotated.ServerId);
         replacementAgent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
-        replacementAgent.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
         Assert.Equal(HttpStatusCode.Unauthorized, (await replacementAgent.GetAsync("/api/agent/commands")).StatusCode);
         replacementAgent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", rotated.AgentToken);
         (await replacementAgent.GetAsync("/api/agent/commands")).EnsureSuccessStatusCode();

@@ -5,6 +5,7 @@ using Kella.Core.Domain;
 using Kella.Core.Events;
 using Kella.Infrastructure;
 using Kella.Infrastructure.Data;
+using Kella.Infrastructure.Pipeline;
 using Kella.Infrastructure.Security;
 
 namespace Kella.Api.Endpoints;
@@ -173,10 +174,13 @@ public static class AgentEndpoints
                 s.Status != ServerStatus.Disabled, ct)) return Results.Unauthorized();
             var now = DateTimeOffset.UtcNow;
             var retryBefore = now.AddMinutes(-2);
-            var queued = await db.AgentCommands
+            var eligible = db.AgentCommands
                 .Where(c => c.ServerId == server.Id && (c.Status == "queued" ||
-                    (c.Status == "sent" && c.FetchedAt <= retryBefore)))
-                .OrderBy(c => c.CreatedAt).Take(50).ToListAsync(ct);
+                    (c.Status == "sent" && c.FetchedAt <= retryBefore)));
+            if (await ActionPause.IsPausedAsync(db, server.OrganizationId, ct))
+                eligible = eligible.Where(c => db.Actions.Any(a => a.Id == c.ActionId &&
+                    (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp)));
+            var queued = await eligible.OrderBy(c => c.CreatedAt).Take(50).ToListAsync(ct);
 
             var ready = new List<(AgentCommand Command, AgentCommandPayload Payload)>();
             foreach (var command in queued)

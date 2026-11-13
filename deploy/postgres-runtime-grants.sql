@@ -5,6 +5,7 @@ GRANT USAGE ON SCHEMA public TO kella_runtime;
 GRANT EXECUTE ON FUNCTION public.kella_login_org(text), public.kella_telegram_org(text),
     public.kella_agent_org(text), public.kella_enrollment_org(text) TO kella_runtime;
 GRANT SELECT ON organizations TO kella_runtime;
+GRANT UPDATE ("Settings") ON organizations TO kella_runtime;
 GRANT SELECT, UPDATE ON users TO kella_runtime;
 GRANT SELECT ON rules TO kella_runtime;
 GRANT SELECT, INSERT, UPDATE ON servers, enrollment_keys, telegram_updates TO kella_runtime;

@@ -199,6 +199,7 @@ app.MapGuardEndpoints(requireAuth: !devBypass);
 app.MapWebhookEndpoints();
 app.MapProcessingEndpoints();
 app.MapAgentCredentialEndpoints();
+app.MapActionPolicyEndpoints();
 
 app.Run();
 

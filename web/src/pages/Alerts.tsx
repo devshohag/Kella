@@ -7,6 +7,11 @@ export function Alerts() {
   const query = useQuery({ queryKey: ['alertSettings'], queryFn: api.alertSettings })
   const me = useQuery({ queryKey: ['me'], queryFn: api.me })
   const canEdit = me.data?.role === 'Owner' || me.data?.role === 'Admin'
+  const policy = useQuery({ queryKey: ['actionPolicy'], queryFn: api.actionPolicy, enabled: canEdit })
+  const pause = useMutation({
+    mutationFn: api.setActionPause,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['actionPolicy'] }),
+  })
   const [draft, setDraft] = useState<AlertRoute[] | null>(null)
   const save = useMutation({ mutationFn: api.saveAlertSettings, onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['alertSettings'] }); setDraft(null) } })
   const test = useMutation({ mutationFn: api.testAlert })
@@ -18,6 +23,16 @@ export function Alerts() {
       {canEdit && <button className="btn primary" disabled={!draft || save.isPending} onClick={() => save.mutate(routes)}>Save alert routing</button>}
       {save.error && <p className="error">{save.error.message}</p>}{save.isSuccess && <p role="status">Alert routing saved.</p>}
     </section>
+    {canEdit && <section className="panel">
+      <h2>Emergency action pause</h2>
+      <p className="sub">Pause new enforcement actions and queued deliveries. Detection and recovery actions continue.</p>
+      {policy.isPending && <p role="status">Loading action policy…</p>}
+      {policy.error && <p role="alert">{policy.error.message}</p>}
+      {policy.data && <button className="btn" disabled={pause.isPending} onClick={() => pause.mutate(!policy.data.paused)}>
+        {policy.data.paused ? 'Resume enforcement' : 'Pause enforcement'}
+      </button>}
+      {pause.error && <p role="alert">{pause.error.message}</p>}
+    </section>}
     {canEdit && <section className="panel"><h2>Test Telegram</h2><p className="sub">Send a test to the Telegram chat registered on your account.</p><button className="btn" disabled={test.isPending} onClick={() => test.mutate()}>Send test alert</button>{test.error && <p className="error">{test.error.message}</p>}{test.isSuccess && <p role="status">Test alert sent.</p>}</section>}
   </div>
 }
