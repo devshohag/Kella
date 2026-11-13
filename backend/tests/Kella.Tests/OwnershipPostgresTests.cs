@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using Kella.Api.Auth;
 using Kella.Api.Endpoints;
 using Kella.Core.Domain;
+using Kella.Core.Events;
 using Kella.Infrastructure;
 using Kella.Infrastructure.Data;
 using Kella.Infrastructure.Pipeline;
@@ -83,6 +84,7 @@ public sealed class OwnershipPostgresTests
         {
             Username = "runtime_api", Password = "test-only", MaxPoolSize = 1,
         }.ConnectionString;
+        EnrollResponse credentials;
         using var runtimeTemplate = new WebApplicationFactory<Program>();
         void ConfigureRuntime(IWebHostBuilder builder)
         {
@@ -109,7 +111,7 @@ public sealed class OwnershipPostgresTests
             var enrolled = await agent.PostAsJsonAsync("/api/agent/enroll",
                 new EnrollRequest(enrollment, "runtime-agent", "linux", 2, 1024, null, "test"));
             enrolled.EnsureSuccessStatusCode();
-            var credentials = (await enrolled.Content.ReadFromJsonAsync<EnrollResponse>())!;
+            credentials = (await enrolled.Content.ReadFromJsonAsync<EnrollResponse>())!;
             agent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
             (await agent.GetAsync("/api/agent/commands")).EnsureSuccessStatusCode();
             var now = DateTimeOffset.UtcNow;
@@ -223,5 +225,44 @@ public sealed class OwnershipPostgresTests
         db.Assets.Add(new Asset { OrganizationId = first.Id, ServerId = server.Id, WorkspaceId = foreignWorkspace.Id, Kind = AssetKind.Site, Identifier = "invalid.example" });
         var failure = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, Assert.IsType<PostgresException>(failure.InnerException).SqlState);
+
+        var replayStart = DateTimeOffset.UtcNow.AddMinutes(-1);
+        await using (var history = new KellaDbContext(options, new OrgContext()))
+        {
+            for (var i = 0; i < 19; i++)
+            {
+                var at = replayStart.AddSeconds(i);
+                var historicalEvent = new KellaEvent
+                {
+                    OrganizationId = first.Id, ServerId = credentials.ServerId, Ts = at,
+                    Module = Modules.Server, Type = EventTypes.SshAuthFailed, SourceIp = "192.0.2.42",
+                };
+                history.Events.Add(historicalEvent);
+                history.EventReceipts.Add(new EventReceipt
+                {
+                    Id = historicalEvent.Id, OrganizationId = first.Id, EventTs = at, ReceivedAt = at,
+                    SchemaVersion = 1, PublishedAt = at, ProcessedAt = at,
+                });
+            }
+            await history.SaveChangesAsync();
+        }
+
+        using var replayHost = runtimeTemplate.WithWebHostBuilder(builder =>
+        {
+            ConfigureRuntime(builder);
+            builder.UseSetting("Kella:RunPipelineInApi", "true");
+        });
+        using var replayAgent = replayHost.CreateClient();
+        replayAgent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
+        Assert.Empty((await replayAgent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands?wait=1"))!);
+        var newEventAt = DateTimeOffset.UtcNow;
+        (await replayAgent.PostAsJsonAsync("/api/agent/events", new EventBatch("test", credentials.ServerId, newEventAt,
+            [new AgentEventDto("after-restart", newEventAt, Modules.Server, EventTypes.SshAuthFailed, "info", "192.0.2.42", [])])))
+            .EnsureSuccessStatusCode();
+        var command = Assert.Single((await replayAgent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands?wait=10"))!);
+        Assert.Equal("block_ip", command.Kind);
+        Assert.Equal("192.0.2.42", command.Params["ip"]);
+        await using var outcome = new KellaDbContext(options, new OrgContext());
+        Assert.Single(await outcome.Findings.IgnoreQueryFilters().Where(f => f.RuleCode == "ssh.bruteforce").ToListAsync());
     }
 }
