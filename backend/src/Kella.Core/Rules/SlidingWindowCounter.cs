@@ -1,37 +1,67 @@
-using System.Collections.Concurrent;
-
 namespace Kella.Core.Rules;
 
-/// <summary>
-/// Counts occurrences per key within a time window. In-memory, single node.
-/// TODO(Phase 2): move to the Signal Aggregator with persistence so restarts do not reset counts.
-/// </summary>
-public sealed class SlidingWindowCounter(TimeSpan window)
+/// <summary>Counts hits against each key's latest event time, including late hits still in that window.</summary>
+public sealed class SlidingWindowCounter(TimeSpan window, int maxKeys = 4096, int maxHitsPerKey = 4096)
 {
-    private readonly ConcurrentDictionary<string, Queue<DateTimeOffset>> _hits = new();
+    private sealed class Window(DateTimeOffset at, LinkedListNode<string> node)
+    {
+        public DateTimeOffset Latest { get; set; } = at;
+        public LinkedListNode<string> Node { get; } = node;
+        public PriorityQueue<DateTimeOffset, DateTimeOffset> Hits { get; } = new();
+    }
+
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Window> _windows = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> _recency = new();
 
     public int Add(string key, DateTimeOffset at)
     {
-        var q = _hits.GetOrAdd(key, _ => new Queue<DateTimeOffset>());
-        lock (q)
+        lock (_gate)
         {
-            q.Enqueue(at);
-            while (q.Count > 0 && at - q.Peek() > window)
-                q.Dequeue();
-            return q.Count;
+            if (!_windows.TryGetValue(key, out var state))
+            {
+                if (_windows.Count == maxKeys) Remove(_recency.First!.Value);
+                state = new Window(at, _recency.AddLast(key));
+                _windows.Add(key, state);
+            }
+
+            if (at > state.Latest) state.Latest = at;
+            var cutoff = state.Latest - window;
+            if (at < cutoff) return 0;
+
+            while (state.Hits.TryPeek(out var oldest, out _) && oldest < cutoff)
+                state.Hits.Dequeue();
+
+            state.Hits.Enqueue(at, at);
+            if (state.Hits.Count > maxHitsPerKey) state.Hits.Dequeue();
+            _recency.Remove(state.Node);
+            _recency.AddLast(state.Node);
+            return state.Hits.Count;
         }
     }
 
     public int Count(string key, DateTimeOffset at)
     {
-        if (!_hits.TryGetValue(key, out var q)) return 0;
-        lock (q)
+        lock (_gate)
         {
-            while (q.Count > 0 && at - q.Peek() > window)
-                q.Dequeue();
-            return q.Count;
+            if (!_windows.TryGetValue(key, out var state)) return 0;
+            var cutoff = at - window;
+            return state.Hits.UnorderedItems.Count(hit => hit.Element >= cutoff && hit.Element <= at);
         }
     }
 
-    public void Reset(string key) => _hits.TryRemove(key, out _);
+    public void Reset(string key)
+    {
+        lock (_gate)
+        {
+            if (_windows.TryGetValue(key, out var state)) state.Hits.Clear();
+        }
+    }
+
+    private void Remove(string key)
+    {
+        var state = _windows[key];
+        _recency.Remove(state.Node);
+        _windows.Remove(key);
+    }
 }

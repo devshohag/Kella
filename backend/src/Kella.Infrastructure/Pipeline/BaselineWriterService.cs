@@ -186,6 +186,7 @@ public sealed class BaselineWriterService(
         }
 
         var bySender = buckets.GroupBy(b => (b.OrganizationId, b.ServerId, b.Sender));
+        var cacheUpdates = new List<(string EntityKey, int Hour, double P95)>();
 
         foreach (var group in bySender)
         {
@@ -237,10 +238,12 @@ public sealed class BaselineWriterService(
                     });
                 }
 
-                baselineProvider.UpdateCache(group.Key.OrganizationId, "mailbox", entityKey, hourOfWeek, p95);
+                cacheUpdates.Add((entityKey, hourOfWeek, p95));
             }
         }
 
         await db.SaveChangesAsync(ct);
+        foreach (var update in cacheUpdates)
+            baselineProvider.UpdateCache(organizationId, "mailbox", update.EntityKey, update.Hour, update.P95);
     }
 }

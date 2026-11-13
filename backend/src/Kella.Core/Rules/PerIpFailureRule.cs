@@ -22,7 +22,7 @@ public abstract class PerIpFailureRule(int threshold, TimeSpan window, TimeSpan 
     {
         if (string.IsNullOrEmpty(evt.SourceIp)) return null;
 
-        var key = $"{evt.ServerId}:{evt.SourceIp}";
+        var key = $"{evt.OrganizationId}:{evt.ServerId}:{evt.SourceIp}";
         var count = _counter.Add(key, evt.Ts);
         if (count < threshold) return null;
 

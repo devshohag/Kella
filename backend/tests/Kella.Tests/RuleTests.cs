@@ -9,10 +9,26 @@ namespace Kella.Tests;
 public class RuleTests
 {
     private static readonly Guid Server = Guid.NewGuid();
+    private static readonly Guid Organization = Guid.NewGuid();
+
+    [Fact]
+    public void Ssh_windows_do_not_combine_organizations_for_the_same_server_and_ip()
+    {
+        var rule = new SshBruteForceRule();
+        var at = DateTimeOffset.UtcNow;
+        var other = Guid.NewGuid();
+        for (var i = 0; i < 18; i++)
+        {
+            var evt = Failed("192.0.2.1", at.AddSeconds(i));
+            if (i % 2 == 0) evt.OrganizationId = other;
+            Assert.Null(rule.Evaluate(evt));
+        }
+        Assert.NotNull(rule.Evaluate(Failed("192.0.2.1", at.AddSeconds(18))));
+    }
 
     private static KellaEvent Failed(string ip, DateTimeOffset at) => new()
     {
-        OrganizationId = Guid.NewGuid(), ServerId = Server, Ts = at,
+        OrganizationId = Organization, ServerId = Server, Ts = at,
         Module = Modules.Server, Type = EventTypes.SshAuthFailed, SourceIp = ip,
         Attrs = new() { ["user"] = "root" },
     };
@@ -78,7 +94,7 @@ public class RuleTests
         {
             var evt = new KellaEvent
             {
-                OrganizationId = Guid.NewGuid(),
+                OrganizationId = Organization,
                 ServerId = Server,
                 Ts = t0.AddSeconds(i * 10),
                 Module = Modules.Mail,
@@ -90,7 +106,7 @@ public class RuleTests
 
         var spikeEvt = new KellaEvent
         {
-            OrganizationId = Guid.NewGuid(),
+            OrganizationId = Organization,
             ServerId = Server,
             Ts = t0.AddSeconds(50),
             Module = Modules.Mail,
@@ -167,7 +183,7 @@ public class RuleTests
         {
             var queueEvt = new KellaEvent
             {
-                OrganizationId = Guid.NewGuid(),
+                OrganizationId = Organization,
                 ServerId = Server,
                 Ts = t0.AddSeconds(i * 10),
                 Module = Modules.Mail,
@@ -182,7 +198,7 @@ public class RuleTests
         {
             var authFail = new KellaEvent
             {
-                OrganizationId = Guid.NewGuid(),
+                OrganizationId = Organization,
                 ServerId = Server,
                 Ts = t0.AddMinutes(10).AddSeconds(i * 5),
                 Module = Modules.Mail,
@@ -197,7 +213,7 @@ public class RuleTests
         {
             var queueEvt = new KellaEvent
             {
-                OrganizationId = Guid.NewGuid(),
+                OrganizationId = Organization,
                 ServerId = Server,
                 Ts = t0.AddMinutes(15).AddSeconds(i * 5),
                 Module = Modules.Mail,
@@ -209,7 +225,7 @@ public class RuleTests
 
         var triggerEvt = new KellaEvent
         {
-            OrganizationId = Guid.NewGuid(),
+            OrganizationId = Organization,
             ServerId = Server,
             Ts = t0.AddMinutes(16),
             Module = Modules.Mail,
@@ -235,7 +251,7 @@ public class RuleTests
         {
             rule.Evaluate(new KellaEvent
             {
-                OrganizationId = Guid.NewGuid(),
+                OrganizationId = Organization,
                 ServerId = Server,
                 Ts = t0.AddSeconds(i),
                 Module = Modules.Mail,
@@ -246,7 +262,7 @@ public class RuleTests
 
         var match = rule.Evaluate(new KellaEvent
         {
-            OrganizationId = Guid.NewGuid(),
+            OrganizationId = Organization,
             ServerId = Server,
             Ts = t0.AddSeconds(10),
             Module = Modules.Mail,
@@ -274,7 +290,7 @@ public class RuleTests
         {
             var evt = new KellaEvent
             {
-                OrganizationId = Guid.NewGuid(),
+                OrganizationId = Organization,
                 ServerId = Server,
                 Ts = t0.AddSeconds(i),
                 Module = Modules.Mail,
@@ -304,7 +320,7 @@ public class RuleTests
         {
             var evt = new KellaEvent
             {
-                OrganizationId = Guid.NewGuid(),
+                OrganizationId = Organization,
                 ServerId = Server,
                 Ts = t0.AddSeconds(i),
                 Module = Modules.Mail,

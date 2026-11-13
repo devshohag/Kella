@@ -25,6 +25,7 @@ public sealed class RuleEngineService(
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
+        await RestoreWindowsAsync(ct);
         await foreach (var delivery in bus.SubscribeAsync(ct))
         {
             var evt = delivery.Event;
@@ -58,6 +59,33 @@ public sealed class RuleEngineService(
             await delivery.AcknowledgeAsync(ct);
         }
     }
+
+    private async Task RestoreWindowsAsync(CancellationToken ct)
+    {
+        using var discovery = scopes.CreateScope();
+        var baselineProvider = discovery.ServiceProvider.GetRequiredService<IBaselineProvider>();
+        var organizations = await discovery.ServiceProvider.GetRequiredService<KellaDbContext>().Organizations
+            .Where(o => o.DisabledAt == null).Select(o => o.Id).ToListAsync(ct);
+        var cutoff = DateTimeOffset.UtcNow.AddHours(-2);
+        var eventTypes = _rules.SelectMany(r => r.EventTypes).Distinct().ToArray();
+        foreach (var organizationId in organizations)
+        {
+            baselineProvider.PopulateFromDatabase(organizationId);
+            using var scope = scopes.CreateScope();
+            scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
+            var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+            var recent = await (from receipt in db.EventReceipts
+                join evt in db.Events on new { receipt.Id, Ts = receipt.EventTs } equals new { evt.Id, evt.Ts }
+                where receipt.ProcessedAt != null && evt.Ts >= cutoff && eventTypes.Contains(evt.Type)
+                orderby receipt.ProcessedAt descending, evt.Id descending
+                select evt).Take(50_000).AsNoTracking().ToListAsync(ct);
+            recent.Reverse();
+            foreach (var evt in recent)
+                foreach (var rule in _rules.Where(r => r.EventTypes.Contains(evt.Type)))
+                    rule.Evaluate(evt); // Rebuild window state without emitting findings or actions.
+        }
+    }
+
     public Task PersistMatchAsync(KellaEvent evt, RuleMatch match, CancellationToken ct = default) =>
         PersistAsync(evt, match, ct);
 

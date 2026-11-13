@@ -56,7 +56,8 @@ public sealed class MailOutboundSpikeRule : IRule
 
         var senderLower = sender.ToLowerInvariant();
         var key = $"{evt.ServerId}:{senderLower}";
-        var count = _counter.Add(key, evt.Ts);
+        var windowKey = $"{evt.OrganizationId}:{evt.WorkspaceId}:{evt.TenantId}:{key}";
+        var count = _counter.Add(windowKey, evt.Ts);
 
         // Check against baselines if 24h data exist (SPEC §9)
         // hour of week in UTC: 0 = Monday 00:00 ... 167 = Sunday 23:00
@@ -81,7 +82,7 @@ public sealed class MailOutboundSpikeRule : IRule
         if (!isSpike)
             return null;
 
-        _counter.Reset(key);
+        _counter.Reset(windowKey);
 
         var evidence = new Dictionary<string, string>
         {
@@ -142,7 +143,7 @@ public sealed class MailAccountTakeoverRule : IRule
         {
             if (evt.Attrs.TryGetValue("user", out var user) && !string.IsNullOrWhiteSpace(user))
             {
-                var key = $"{evt.ServerId}:{user.ToLowerInvariant()}";
+                 var key = $"{evt.OrganizationId}:{evt.WorkspaceId}:{evt.TenantId}:{evt.ServerId}:{user.ToLowerInvariant()}";
                 _failedLogins.Add(key, evt.Ts);
             }
             return null;
@@ -167,7 +168,7 @@ public sealed class MailAccountTakeoverRule : IRule
                 return null;
             }
 
-            var key = $"{evt.ServerId}:{sender.ToLowerInvariant()}";
+             var key = $"{evt.OrganizationId}:{evt.WorkspaceId}:{evt.TenantId}:{evt.ServerId}:{sender.ToLowerInvariant()}";
 
             // Track outbound messages without polluting the auth failure counter
             var outboundCount = _outboundCounts.Add(key, evt.Ts);
