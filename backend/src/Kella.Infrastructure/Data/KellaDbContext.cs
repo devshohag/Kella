@@ -42,7 +42,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     {
         b.Entity<Organization>().ToTable("organizations");
         b.Entity<Organization>().Property(x => x.DisabledAt).IsConcurrencyToken();
-        b.Entity<Organization>().Property(x => x.Settings).HasJsonConversion().HasColumnType("jsonb");
+        b.Entity<Organization>().Property(x => x.Settings).HasJsonConversion().HasColumnType("jsonb").IsConcurrencyToken();
 
         b.Entity<User>().ToTable("users").HasIndex(x => x.Email).IsUnique();
         b.Entity<User>().HasOne<Workspace>().WithMany()

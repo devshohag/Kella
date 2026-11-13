@@ -400,6 +400,17 @@ public sealed class OwnershipPostgresTests
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync(credentialPath + "/rotate", null)).StatusCode);
         await SignInAsync(first.Id);
         policyClient.DefaultRequestHeaders.Authorization = client.DefaultRequestHeaders.Authorization;
+        var rulePath = $"/api/settings/actions/rules/ssh.bruteforce?workspaceId={workspace.Id}";
+        Assert.Equal(HttpStatusCode.NotFound, (await policyClient.PutAsJsonAsync(
+            $"/api/settings/actions/rules/ssh.bruteforce?workspaceId={foreignWorkspace.Id}", new RulePolicyInput("enforce"))).StatusCode);
+        using (var defaults = JsonDocument.Parse(await policyClient.GetStringAsync($"/api/settings/actions/rules?workspaceId={workspace.Id}")))
+            Assert.All(defaults.RootElement.EnumerateArray(), rule => Assert.Equal("alert-only", rule.GetProperty("effectiveMode").GetString()));
+        (await policyClient.PutAsJsonAsync(rulePath, new RulePolicyInput("enforce"))).EnsureSuccessStatusCode();
+        using (var updatedRules = JsonDocument.Parse(await policyClient.GetStringAsync($"/api/settings/actions/rules?workspaceId={workspace.Id}")))
+            Assert.Equal("enforce", updatedRules.RootElement.EnumerateArray().Single(r => r.GetProperty("code").GetString() == "ssh.bruteforce")
+                .GetProperty("effectiveMode").GetString());
+        Assert.Equal(1, await outcome.AuditLog.IgnoreQueryFilters().CountAsync(a =>
+            a.OrganizationId == first.Id && a.Verb == "rule.policy_updated"));
         (await policyClient.PutAsJsonAsync(policyPath, new ActionPauseInput(true))).EnsureSuccessStatusCode();
         Assert.True((await policyClient.GetFromJsonAsync<ActionPauseInput>(policyPath))?.Paused);
         var pendingAction = new KellaAction

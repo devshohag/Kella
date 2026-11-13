@@ -150,6 +150,11 @@ export const api = {
   guard: (module: string) => request<GuardData>(`/api/guards/${module}`),
   alertSettings: () => request<AlertSettings>('/api/settings/alerts'),
   actionPolicy: () => request<{ paused: boolean }>('/api/settings/actions'),
+  rulePolicies: (workspaceId: string) => request<{ code: string; mode: string | null; effectiveMode: string }[]>(
+    `/api/settings/actions/rules${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`),
+  setRulePolicy: ({ code, mode, workspaceId }: { code: string; mode: string; workspaceId: string }) => request<void>(
+    `/api/settings/actions/rules/${encodeURIComponent(code)}${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''}`,
+    { method: 'PUT', body: JSON.stringify({ mode }) }),
   setActionPause: (paused: boolean) => request<void>('/api/settings/actions', { method: 'PUT', body: JSON.stringify({ paused }) }),
   saveAlertSettings: (routes: AlertRoute[]) => request<void>('/api/settings/alerts', { method: 'PUT', body: JSON.stringify({ routes }) }),
   testAlert: () => request<void>('/api/settings/alerts/test', { method: 'POST' }),

@@ -687,6 +687,7 @@ namespace Kella.Infrastructure.Migrations
                         .HasColumnType("text");
 
                     b.Property<string>("Settings")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasColumnType("jsonb");
 

@@ -54,10 +54,15 @@ public sealed class RuleEngineService(
                 await delivery.AcknowledgeAsync(ct);
                 continue;
             }
+            var organization = await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == evt.OrganizationId, ct);
             foreach (var rule in _rules.Where(r => r.EventTypes.Contains(evt.Type)))
             {
+                if (organization is null || organization.DisabledAt.HasValue) break;
+                var mode = RulePolicy.Resolve(organization.Settings, rule.Code, evt.WorkspaceId, evt.TenantId);
+                if (mode == RulePolicy.Disabled) continue;
                 var match = rule.Evaluate(evt);
                 if (match is null) continue;
+                if (mode == RulePolicy.AlertOnly) match = match with { Actions = [] };
                 // Retain this match during transient database failures; evaluating again mutates rule windows.
                 while (!ct.IsCancellationRequested)
                 {
@@ -89,11 +94,12 @@ public sealed class RuleEngineService(
         using var discovery = scopes.CreateScope();
         var baselineProvider = discovery.ServiceProvider.GetRequiredService<IBaselineProvider>();
         var organizations = await discovery.ServiceProvider.GetRequiredService<KellaDbContext>().Organizations
-            .Where(o => o.DisabledAt == null).Select(o => o.Id).ToListAsync(ct);
+            .AsNoTracking().Where(o => o.DisabledAt == null).ToListAsync(ct);
         var cutoff = DateTimeOffset.UtcNow.AddHours(-2);
         var eventTypes = _rules.SelectMany(r => r.EventTypes).Distinct().ToArray();
-        foreach (var organizationId in organizations)
+        foreach (var organization in organizations)
         {
+            var organizationId = organization.Id;
             baselineProvider.PopulateFromDatabase(organizationId);
             using var scope = scopes.CreateScope();
             scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
@@ -105,7 +111,8 @@ public sealed class RuleEngineService(
                 select evt).Take(50_000).AsNoTracking().ToListAsync(ct);
             recent.Reverse();
             foreach (var evt in recent)
-                foreach (var rule in _rules.Where(r => r.EventTypes.Contains(evt.Type)))
+                foreach (var rule in _rules.Where(r => r.EventTypes.Contains(evt.Type) &&
+                    RulePolicy.Resolve(organization.Settings, r.Code, evt.WorkspaceId, evt.TenantId) != RulePolicy.Disabled))
                     rule.Evaluate(evt); // Rebuild window state without emitting findings or actions.
         }
     }

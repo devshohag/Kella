@@ -52,6 +52,6 @@ public static class TenantEndpoints
         writes.MapPost("/{id:guid}/assets", (Guid id, AssetInput input, KellaDbContext db, OrgContext org, HttpContext http, CancellationToken ct) =>
             OwnershipEndpoints.SaveAssetAsync(db, org, http, input with { TenantId = id }, null, ct));
     }
-    internal static void Audit(KellaDbContext db, Guid org, HttpContext http, string verb, string target) =>
-        db.AuditLog.Add(new AuditEntry { OrganizationId = org, ActorType = "user", ActorId = http.User.FindFirst("sub")?.Value ?? "dev", Verb = verb, Target = target });
+    internal static void Audit(KellaDbContext db, Guid org, HttpContext http, string verb, string target, string? dataJson = null) =>
+        db.AuditLog.Add(new AuditEntry { OrganizationId = org, ActorType = "user", ActorId = http.User.FindFirst("sub")?.Value ?? "dev", Verb = verb, Target = target, DataJson = dataJson });
 }

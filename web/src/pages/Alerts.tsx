@@ -2,6 +2,42 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, type AlertRoute } from '../api'
 
+function RuleSettings() {
+  const [workspaceId, setWorkspaceId] = useState('')
+  const qc = useQueryClient()
+  const workspaces = useQuery({ queryKey: ['workspaces'], queryFn: api.workspaces })
+  const policies = useQuery({ queryKey: ['rulePolicies', workspaceId], queryFn: () => api.rulePolicies(workspaceId) })
+  const save = useMutation({
+    mutationFn: api.setRulePolicy,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['rulePolicies'] }),
+  })
+  return <section className="panel">
+    <h2>Detection rule policies</h2>
+    <label>Scope <select value={workspaceId} onChange={event => setWorkspaceId(event.target.value)}>
+      <option value="">Organization</option>
+      {workspaces.data?.map(workspace => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
+    </select></label>
+    {workspaces.error && <p role="alert">{workspaces.error.message}</p>}
+    {policies.isPending && <p role="status">Loading rules…</p>}
+    {policies.error && <p role="alert">{policies.error.message}</p>}
+    {policies.data && <table>
+      <thead><tr><th>Rule</th><th>Policy</th><th>Effective mode</th></tr></thead>
+      <tbody>{policies.data.map(rule => <tr key={rule.code}>
+        <td>{rule.code}</td>
+        <td><select aria-label={`Policy for ${rule.code}`} value={rule.mode ?? 'inherit'} disabled={save.isPending}
+          onChange={event => save.mutate({ code: rule.code, mode: event.target.value, workspaceId })}>
+          <option value="inherit">Default</option>
+          <option value="alert-only">Alert only</option>
+          <option value="enforce">Enforce</option>
+          <option value="disabled">Disabled</option>
+        </select></td>
+        <td>{rule.effectiveMode}</td>
+      </tr>)}</tbody>
+    </table>}
+    {save.error && <p role="alert">{save.error.message}</p>}
+  </section>
+}
+
 export function Alerts() {
   const qc = useQueryClient()
   const query = useQuery({ queryKey: ['alertSettings'], queryFn: api.alertSettings })
@@ -33,6 +69,7 @@ export function Alerts() {
       </button>}
       {pause.error && <p role="alert">{pause.error.message}</p>}
     </section>}
+    {canEdit && <RuleSettings />}
     {canEdit && <section className="panel"><h2>Test Telegram</h2><p className="sub">Send a test to the Telegram chat registered on your account.</p><button className="btn" disabled={test.isPending} onClick={() => test.mutate()}>Send test alert</button>{test.error && <p className="error">{test.error.message}</p>}{test.isSuccess && <p role="status">Test alert sent.</p>}</section>}
   </div>
 }
