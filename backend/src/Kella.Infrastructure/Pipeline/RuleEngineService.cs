@@ -31,7 +31,8 @@ public sealed class RuleEngineService(
             using var scope = scopes.CreateScope();
             scope.ServiceProvider.GetRequiredService<OrgContext>().Set(evt.OrganizationId);
             var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
-            if (await db.Events.AnyAsync(e => e.Id == evt.Id && e.Ts == evt.Ts, ct))
+            var receipt = await db.EventReceipts.SingleOrDefaultAsync(r => r.Id == evt.Id, ct);
+            if (receipt?.ProcessedAt != null || (receipt is null && await db.Events.AnyAsync(e => e.Id == evt.Id && e.Ts == evt.Ts, ct)))
             {
                 await delivery.AcknowledgeAsync(ct);
                 continue;
@@ -51,7 +52,8 @@ public sealed class RuleEngineService(
                     }
                 }
             }
-            db.Events.Add(evt);
+            if (receipt is null) db.Events.Add(evt);
+            else receipt.ProcessedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
             await delivery.AcknowledgeAsync(ct);
         }

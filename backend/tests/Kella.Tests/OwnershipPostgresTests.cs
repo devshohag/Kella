@@ -110,6 +110,19 @@ public sealed class OwnershipPostgresTests
             var credentials = (await enrolled.Content.ReadFromJsonAsync<EnrollResponse>())!;
             agent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
             (await agent.GetAsync("/api/agent/commands")).EnsureSuccessStatusCode();
+            var now = DateTimeOffset.UtcNow;
+            var batch = new EventBatch("test", credentials.ServerId, now,
+                [new AgentEventDto("persist-before-publish", now, "server", "server.heartbeat", "info", null, [])]);
+            (await agent.PostAsJsonAsync("/api/agent/events", batch)).EnsureSuccessStatusCode();
+            await using (var before = new KellaDbContext(options, new OrgContext()))
+            {
+                Assert.Single(await before.Events.IgnoreQueryFilters().Where(e => e.ServerId == credentials.ServerId).ToListAsync());
+                Assert.Null((await before.EventReceipts.IgnoreQueryFilters().SingleAsync()).PublishedAt);
+            }
+            var publisher = ActivatorUtilities.CreateInstance<EventReceiptPublisher>(runtimeFactory.Services);
+            await publisher.PublishPendingAsync(CancellationToken.None);
+            await using (var after = new KellaDbContext(options, new OrgContext()))
+                Assert.NotNull((await after.EventReceipts.IgnoreQueryFilters().SingleAsync()).PublishedAt);
 
             var monitor = ActivatorUtilities.CreateInstance<ServerHealthMonitor>(runtimeFactory.Services);
             Assert.Equal(1, await monitor.CheckOnceAsync(CancellationToken.None));

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Kella.Core;
 using Kella.Core.Actions;
 using Kella.Core.Domain;
+using Kella.Core.Events;
 using Kella.Infrastructure;
 using Kella.Infrastructure.Data;
 using Kella.Infrastructure.Security;
@@ -13,13 +14,16 @@ public sealed record EnrollRequest(string EnrollmentKey, string Hostname, string
 public sealed record EnrollResponse(Guid ServerId, string AgentToken, string CommandPublicKey);
 public sealed record FactsRequest(List<string> Detected, List<string> Guards);
 public sealed record AgentEventDto(string Id, DateTimeOffset Ts, string Module, string Type, string Severity, string? SourceIp, Dictionary<string, string>? Attrs);
-public sealed record EventBatch(string AgentVersion, Guid ServerId, DateTimeOffset SentAt, List<AgentEventDto> Events);
+public sealed record EventBatch(string AgentVersion, Guid ServerId, DateTimeOffset SentAt, List<AgentEventDto> Events,
+    int SchemaVersion = 1, string? Platform = null);
 public sealed record CommandDto(Guid Id, string Kind, Dictionary<string, string> Params, DateTimeOffset ExpiresAt, string Signature);
 public sealed record CommandAck(bool Ok, string? Output);
 
 public static class AgentEndpoints
 {
     public const int MaxEventsPerBatch = 1000;
+    private static readonly HashSet<string> SupportedEventTypes = typeof(EventTypes).GetFields()
+        .Select(field => (string)field.GetRawConstantValue()!).ToHashSet(StringComparer.Ordinal);
 
     public static void MapAgentEndpoints(this WebApplication app)
     {
@@ -29,7 +33,8 @@ public static class AgentEndpoints
 
         var authed = g.MapGroup("").AddEndpointFilter<AgentAuthFilter>();
         authed.MapPut("/facts", PutFactsAsync);
-        authed.MapPost("/events", PostEventsAsync);
+        authed.MapPost("/events", PostEventsAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4 * 1024 * 1024));
         authed.MapGet("/commands", GetCommandsAsync);
         authed.MapPost("/commands/{id:guid}/ack", AckCommandAsync);
     }
@@ -85,25 +90,39 @@ public static class AgentEndpoints
         return Results.NoContent();
     }
 
-    private static async Task<IResult> PostEventsAsync(EventBatch batch, HttpContext http, IEventBus bus, KellaDbContext db, CancellationToken ct)
+    private static async Task<IResult> PostEventsAsync(EventBatch batch, HttpContext http, KellaDbContext db, CancellationToken ct)
     {
         var server = AgentAuthFilter.CurrentServer(http);
         if (batch.ServerId != server.Id) return Results.Problem("serverId does not match token.", statusCode: 403);
+        var now = DateTimeOffset.UtcNow;
+        if (batch.Events is null || batch.SchemaVersion != 1 || batch.Platform?.Length > 32 ||
+            string.IsNullOrWhiteSpace(batch.AgentVersion) || batch.AgentVersion.Length > 64 ||
+            batch.SentAt == default || batch.SentAt > now.AddMinutes(5))
+            return Results.Problem("Invalid event batch metadata.", statusCode: 400);
         if (batch.Events.Count > MaxEventsPerBatch) return Results.Problem($"Max {MaxEventsPerBatch} events per batch.", statusCode: 413);
-        if (batch.Events.Any(e => string.IsNullOrWhiteSpace(e.Id) || string.IsNullOrWhiteSpace(e.Type) || string.IsNullOrWhiteSpace(e.Module)))
-            return Results.Problem("Every event requires an id, type and module.", statusCode: 400);
+        if (batch.Events.Any(e => e is null || string.IsNullOrWhiteSpace(e.Id) || e.Id.Length > 128 ||
+            e.Ts < now.AddDays(-90) || e.Ts > now.AddMinutes(5) ||
+            e.Type is null || !SupportedEventTypes.Contains(e.Type) ||
+            string.IsNullOrEmpty(e.Module) || !e.Type.StartsWith(e.Module + ".", StringComparison.Ordinal) ||
+            !Enum.TryParse<Severity>(e.Severity, true, out var severity) || !Enum.IsDefined(severity) ||
+            (e.SourceIp is not null && !System.Net.IPAddress.TryParse(e.SourceIp, out _)) ||
+            (e.Attrs is not null && (e.Attrs.Count > 64 || e.Attrs.Any(a => a.Key.Length > 128 || a.Value is null || a.Value.Length > 4096)))))
+            return Results.Problem("The batch contains an invalid event.", statusCode: 400);
 
         var assets = await db.Assets.AsNoTracking().Where(a => a.ServerId == server.Id).ToListAsync(ct);
+        var ids = batch.Events.Select(e => EventIdentity(server.Id, e.Id)).Distinct().ToArray();
+        var stored = (await db.EventReceipts.Where(r => ids.Contains(r.Id)).Select(r => r.Id).ToListAsync(ct)).ToHashSet();
+        stored.UnionWith(await db.Events.Where(e => e.ServerId == server.Id && ids.Contains(e.Id)).Select(e => e.Id).ToListAsync(ct));
         var accepted = 0;
         foreach (var e in batch.Events)
         {
-            if (string.IsNullOrWhiteSpace(e.Type) || string.IsNullOrWhiteSpace(e.Module)) continue;
+            if (!stored.Add(EventIdentity(server.Id, e.Id))) continue;
             var evt = new KellaEvent
             {
                 Id = EventIdentity(server.Id, e.Id),
                 OrganizationId = server.OrganizationId,
                 ServerId = server.Id,
-                Ts = e.Ts,
+                Ts = e.Ts.ToUniversalTime(),
                 Module = e.Module,
                 Type = e.Type,
                 Severity = Enum.TryParse<Severity>(e.Severity, true, out var sev) ? sev : Severity.Info,
@@ -111,7 +130,12 @@ public static class AgentEndpoints
                 Attrs = e.Attrs ?? [],
             };
             EventAttribution.Apply(evt, assets);
-            await bus.PublishAsync(evt, ct);
+            db.Events.Add(evt);
+            db.EventReceipts.Add(new EventReceipt
+            {
+                Id = evt.Id, OrganizationId = evt.OrganizationId, EventTs = evt.Ts, ReceivedAt = now,
+                SchemaVersion = batch.SchemaVersion, Platform = batch.Platform,
+            });
             accepted++;
         }
 
@@ -119,7 +143,11 @@ public static class AgentEndpoints
         tracked.LastSeenAt = DateTimeOffset.UtcNow;
         tracked.Status = ServerStatus.Online;
         tracked.AgentVersion = batch.AgentVersion;
-        await db.SaveChangesAsync(ct);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+        {
+            return Results.Problem("Concurrent event upload. Retry the batch.", statusCode: 503);
+        }
 
         return Results.Ok(new { accepted });
     }

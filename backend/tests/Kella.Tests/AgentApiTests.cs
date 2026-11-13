@@ -58,8 +58,18 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         var now = DateTimeOffset.UtcNow;
         var first = new EventBatch("0.1.0", enrolled.ServerId, now,
             [new AgentEventDto("stable-id", now, "mail", "mail.auth_succeeded", "info", null, new() { ["user"] = "BILL@EXAMPLE.COM" })]);
+        var invalid = first with { Events = [first.Events[0], first.Events[0] with { Id = "invalid", Type = "mail.invalid" }] };
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/agent/events", invalid)).StatusCode);
+        using (var check = _factory.Services.CreateScope())
+        {
+            check.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
+            Assert.False(await check.ServiceProvider.GetRequiredService<KellaDbContext>().Events.AnyAsync());
+        }
         (await client.PostAsJsonAsync("/api/agent/events", first)).EnsureSuccessStatusCode();
-        (await client.PostAsJsonAsync("/api/agent/events", first)).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/agent/events", first with
+        {
+            Events = [first.Events[0] with { Ts = now.AddSeconds(1) }],
+        })).EnsureSuccessStatusCode();
         (await client.PostAsJsonAsync("/api/agent/events", new EventBatch("0.1.0", enrolled.ServerId, now,
             [new AgentEventDto("end-of-batch", now.AddSeconds(1), "server", "server.heartbeat", "info", null, [])]))).EnsureSuccessStatusCode();
         using var read = _factory.Services.CreateScope();

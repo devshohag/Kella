@@ -14,10 +14,12 @@ type Event struct {
 }
 
 type EventBatch struct {
-	AgentVersion string    `json:"agentVersion"`
-	ServerID     string    `json:"serverId"`
-	SentAt       time.Time `json:"sentAt"`
-	Events       []Event   `json:"events"`
+	AgentVersion  string    `json:"agentVersion"`
+	ServerID      string    `json:"serverId"`
+	SentAt        time.Time `json:"sentAt"`
+	Events        []Event   `json:"events"`
+	SchemaVersion int       `json:"schemaVersion,omitempty"`
+	Platform      string    `json:"platform,omitempty"`
 }
 
 type EnrollRequest struct {

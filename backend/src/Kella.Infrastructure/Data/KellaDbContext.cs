@@ -22,6 +22,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     public DbSet<Asset> Assets => Set<Asset>();
     public DbSet<Workspace> Workspaces => Set<Workspace>();
     public DbSet<KellaEvent> Events => Set<KellaEvent>();
+    public DbSet<EventReceipt> EventReceipts => Set<EventReceipt>();
     public DbSet<Finding> Findings => Set<Finding>();
     public DbSet<Incident> Incidents => Set<Incident>();
     public DbSet<KellaAction> Actions => Set<KellaAction>();
@@ -81,6 +82,8 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
 
         // events is range-partitioned by ts in the migration; a partitioned table's primary key must contain it.
         b.Entity<KellaEvent>().ToTable("events").HasKey(x => new { x.Id, x.Ts });
+        b.Entity<EventReceipt>().ToTable("event_receipts").HasKey(x => new { x.OrganizationId, x.Id });
+        b.Entity<EventReceipt>().HasIndex(x => new { x.OrganizationId, x.PublishedAt, x.ReceivedAt });
         b.Entity<KellaEvent>().HasIndex(x => new { x.OrganizationId, x.Ts });
         b.Entity<KellaEvent>().Property(x => x.Attrs).HasJsonConversion().HasColumnType("jsonb");
 

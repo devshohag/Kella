@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
 
@@ -44,6 +45,8 @@ func (c *Client) PutFacts(ctx context.Context, f model.Facts) error {
 }
 
 func (c *Client) SendEvents(ctx context.Context, b model.EventBatch) error {
+	b.SchemaVersion = 1
+	b.Platform = runtime.GOOS
 	return c.do(ctx, http.MethodPost, "/api/agent/events", b, nil, true)
 }
 

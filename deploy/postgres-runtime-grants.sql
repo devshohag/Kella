@@ -12,4 +12,5 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON auth_sessions, assets, workspaces, tenan
     events, findings, incidents, actions, agent_commands, baselines, ip_reputation,
     alert_routes, alert_deliveries TO kella_runtime;
 GRANT SELECT, INSERT ON audit_log TO kella_runtime;
+GRANT SELECT, INSERT, UPDATE ON event_receipts TO kella_runtime;
 COMMIT;

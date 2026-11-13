@@ -132,7 +132,10 @@ builder.Services.AddRateLimiter(o =>
 });
 
 // Single-process mode: run the rule engine inside the API (default in Development).
-if (builder.Configuration.GetValue("Kella:RunPipelineInApi", builder.Environment.IsDevelopment()))
+var runPipelineInApi = builder.Configuration.GetValue("Kella:RunPipelineInApi", builder.Environment.IsDevelopment());
+if (runPipelineInApi || !string.IsNullOrWhiteSpace(builder.Configuration["Nats:Url"]))
+    builder.Services.AddHostedService<Kella.Infrastructure.Pipeline.EventReceiptPublisher>();
+if (runPipelineInApi)
     builder.Services.AddKellaPipeline();
 
 var app = builder.Build();

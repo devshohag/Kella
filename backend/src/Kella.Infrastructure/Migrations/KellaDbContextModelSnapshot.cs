@@ -344,6 +344,39 @@ namespace Kella.Infrastructure.Migrations
                     b.ToTable("enrollment_keys", (string)null);
                 });
 
+            modelBuilder.Entity("Kella.Core.Domain.EventReceipt", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("EventTs")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Platform")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("ProcessedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("PublishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("ReceivedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("SchemaVersion")
+                        .HasColumnType("integer");
+
+                    b.HasKey("OrganizationId", "Id");
+
+                    b.HasIndex("OrganizationId", "PublishedAt", "ReceivedAt");
+
+                    b.ToTable("event_receipts", (string)null);
+                });
+
             modelBuilder.Entity("Kella.Core.Domain.Finding", b =>
                 {
                     b.Property<Guid>("Id")
