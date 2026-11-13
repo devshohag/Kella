@@ -168,6 +168,8 @@ public static class AgentEndpoints
         while (true)
         {
             if (!await db.IsOrganizationActiveAsync(server.OrganizationId, ct)) return Results.Unauthorized();
+            if (!await db.Servers.AnyAsync(s => s.Id == server.Id && s.KeyHash == server.KeyHash &&
+                s.Status != ServerStatus.Disabled, ct)) return Results.Unauthorized();
             var now = DateTimeOffset.UtcNow;
             var queued = await db.AgentCommands
                 .Where(c => c.ServerId == server.Id && c.Status == "queued")

@@ -761,6 +761,7 @@ namespace Kella.Infrastructure.Migrations
 
                     b.Property<string>("KeyHash")
                         .IsRequired()
+                        .IsConcurrencyToken()
                         .HasColumnType("text");
 
                     b.Property<DateTimeOffset?>("LastSeenAt")

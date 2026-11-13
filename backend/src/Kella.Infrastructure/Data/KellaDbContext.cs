@@ -59,6 +59,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
             .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Cascade);
 
         b.Entity<Server>().ToTable("servers").HasIndex(x => x.KeyHash);
+        b.Entity<Server>().Property(x => x.KeyHash).IsConcurrencyToken();
         b.Entity<Server>().PrimitiveCollection(x => x.Detected).HasColumnType("jsonb");
         b.Entity<Server>().PrimitiveCollection(x => x.Guards).HasColumnType("text[]");
 

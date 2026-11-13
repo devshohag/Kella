@@ -229,6 +229,7 @@ public sealed class OwnershipPostgresTests
         db.Assets.Add(new Asset { OrganizationId = first.Id, ServerId = server.Id, WorkspaceId = foreignWorkspace.Id, Kind = AssetKind.Site, Identifier = "invalid.example" });
         var failure = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, Assert.IsType<PostgresException>(failure.InnerException).SqlState);
+        db.ChangeTracker.Clear();
 
         var replayStart = DateTimeOffset.UtcNow.AddMinutes(-1);
         await using (var history = new KellaDbContext(options, new OrgContext()))
@@ -362,7 +363,11 @@ public sealed class OwnershipPostgresTests
             agent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
             (await agent.PostAsJsonAsync("/api/agent/events",
                 new EventBatch("test", credentials.ServerId, sentAt, [trigger]))).EnsureSuccessStatusCode();
-            var queued = Assert.Single((await agent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands?wait=10"))!);
+            CommandDto[] commands = [];
+            using var commandTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            while (commands.Length == 0)
+                commands = (await agent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands?wait=10", commandTimeout.Token))!;
+            var queued = Assert.Single(commands);
             Assert.Equal(redeliveryIp, queued.Params["ip"]);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var pending = await outcome.EventReceipts.IgnoreQueryFilters().AsNoTracking().SingleAsync(
@@ -380,5 +385,26 @@ public sealed class OwnershipPostgresTests
             await Task.Delay(100, recoveryTimeout.Token);
         Assert.Equal(2, await outcome.Findings.IgnoreQueryFilters().CountAsync(f => f.RuleCode == "ssh.bruteforce"));
         Assert.Equal(2, await outcome.Actions.IgnoreQueryFilters().CountAsync(a => a.ServerId == credentials.ServerId));
+
+        var credentialPath = $"/api/servers/{credentials.ServerId}/credential";
+        await SignInAsync(first.Id, UserRole.Responder);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync(credentialPath + "/rotate", null)).StatusCode);
+        await SignInAsync(second.Id);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync(credentialPath + "/rotate", null)).StatusCode);
+        await SignInAsync(first.Id);
+        var rotation = await client.PostAsync(credentialPath + "/rotate", null);
+        rotation.EnsureSuccessStatusCode();
+        Assert.True(rotation.Headers.CacheControl?.NoStore);
+        var rotated = (await rotation.Content.ReadFromJsonAsync<EnrollResponse>())!;
+        Assert.Equal(credentials.ServerId, rotated.ServerId);
+        replacementAgent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await replacementAgent.GetAsync("/api/agent/commands")).StatusCode);
+        replacementAgent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", rotated.AgentToken);
+        (await replacementAgent.GetAsync("/api/agent/commands")).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync(credentialPath + "/revoke", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await replacementAgent.GetAsync("/api/agent/commands")).StatusCode);
+        Assert.Equal(2, await outcome.AuditLog.IgnoreQueryFilters().CountAsync(a =>
+            a.OrganizationId == first.Id && a.Target == $"server:{credentials.ServerId}" &&
+            (a.Verb == "agent.credential_rotated" || a.Verb == "agent.credential_revoked")));
     }
 }
