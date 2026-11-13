@@ -19,8 +19,8 @@ public static class ActionLifecycleHelper
         if (action.Kind == ActionKinds.ReleaseSender && action.Params.TryGetValue("sender", out var sender))
         {
             var priorHolds = await db.Actions
-                .IgnoreQueryFilters()
-                .Where(a => a.ServerId == action.ServerId && a.Kind == ActionKinds.HoldSender &&
+                .Where(a => a.OrganizationId == action.OrganizationId &&
+                            a.ServerId == action.ServerId && a.Kind == ActionKinds.HoldSender &&
                             (a.Status == ActionStatus.Succeeded || a.Status == ActionStatus.Sent || a.Status == ActionStatus.Queued))
                 .ToListAsync(ct);
 

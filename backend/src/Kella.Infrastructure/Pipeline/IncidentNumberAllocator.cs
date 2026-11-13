@@ -12,7 +12,7 @@ public static class IncidentNumberAllocator
 {
     public static async Task<int> AllocateNextNumberAsync(KellaDbContext db, Guid organizationId, CancellationToken ct = default)
     {
-        var max = await db.Incidents.IgnoreQueryFilters()
+        var max = await db.Incidents
             .Where(i => i.OrganizationId == organizationId)
             .MaxAsync(i => (int?)i.Number, ct);
         return (max ?? 2000) + 1;

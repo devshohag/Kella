@@ -43,6 +43,7 @@ public sealed class BaselineWriterService(
             MAX(e."Ts") AS "MaxTs"
         FROM events e
         WHERE e."Module" = 'mail'
+          AND e."OrganizationId" = {1}
           AND e."Type" = 'mail.message_queued'
           AND e."Ts" >= {0}
           AND LOWER(e."Attrs"->>'authenticated') = 'true'
@@ -57,7 +58,7 @@ public sealed class BaselineWriterService(
         {
             using var scope = scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
-            var orgs = await db.Organizations.IgnoreQueryFilters().Select(o => o.Id).ToListAsync(stoppingToken);
+            var orgs = await db.Organizations.Where(o => o.DisabledAt == null).Select(o => o.Id).ToListAsync(stoppingToken);
             foreach (var orgId in orgs)
             {
                 baselineProvider.PopulateFromDatabase(orgId);
@@ -89,21 +90,29 @@ public sealed class BaselineWriterService(
 
     public async Task ComputeBaselinesAsync(CancellationToken ct = default)
     {
-        using var scope = scopes.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
-
+        using var discovery = scopes.CreateScope();
+        var db = discovery.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var organizations = await db.Organizations.Where(o => o.DisabledAt == null).Select(o => o.Id).ToListAsync(ct);
         var since = DateTimeOffset.UtcNow.AddDays(-30);
+        foreach (var organizationId in organizations)
+        {
+            using var scope = scopes.CreateScope();
+            scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
+            await ComputeOrganizationAsync(scope.ServiceProvider.GetRequiredService<KellaDbContext>(), organizationId, since, ct);
+        }
+    }
 
+    private async Task ComputeOrganizationAsync(KellaDbContext db, Guid organizationId, DateTimeOffset since, CancellationToken ct)
+    {
         List<SenderBucketRow> buckets;
         if (db.Database.IsRelational())
         {
-            buckets = await db.Database.SqlQueryRaw<SenderBucketRow>(BucketAggregationSql, since).ToListAsync(ct);
+            buckets = await db.Database.SqlQueryRaw<SenderBucketRow>(BucketAggregationSql, since, organizationId).ToListAsync(ct);
         }
         else
         {
             var bucketsMap = new Dictionary<(Guid OrgId, Guid ServerId, string Sender, long BucketId), SenderBucketRow>();
             await foreach (var e in db.Events
-                .IgnoreQueryFilters()
                 .Where(e => e.Module == Modules.Mail && e.Type == EventTypes.MailMessageQueued && e.Ts >= since)
                 .AsAsyncEnumerable()
                 .WithCancellation(ct))
@@ -151,7 +160,6 @@ public sealed class BaselineWriterService(
 
         // Exclude buckets that already triggered an outbound_spike incident
         var spikeFindings = await db.Findings
-            .IgnoreQueryFilters()
             .Where(f => f.RuleCode == "mail.outbound_spike" && f.IncidentId != null)
             .ToListAsync(ct);
 
@@ -203,7 +211,7 @@ public sealed class BaselineWriterService(
                 double p50 = counts[Math.Clamp(p50Idx, 0, counts.Count - 1)];
                 double p95 = counts[Math.Clamp(p95Idx, 0, counts.Count - 1)];
 
-                var existing = await db.Baselines.IgnoreQueryFilters().FirstOrDefaultAsync(
+                var existing = await db.Baselines.FirstOrDefaultAsync(
                     b => b.OrganizationId == group.Key.OrganizationId &&
                          b.EntityKind == "mailbox" &&
                          b.EntityId == entityKey &&

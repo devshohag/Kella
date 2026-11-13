@@ -61,13 +61,24 @@ public class BaselinePostgresTests : IAsyncLifetime
                 ["authenticated"] = "true",
             },
         });
+        db.Events.Add(new KellaEvent
+        {
+            OrganizationId = Guid.NewGuid(),
+            ServerId = server.Id,
+            Ts = ts,
+            Module = Modules.Mail,
+            Type = EventTypes.MailMessageQueued,
+            Attrs = new() { ["sender"] = "sender@example.com", ["authenticated"] = "true" },
+        });
         await db.SaveChangesAsync();
 
         var rows = await db.Database
-            .SqlQueryRaw<SenderBucketRow>(BaselineWriterService.BucketAggregationSql, ts.AddDays(-1))
+            .SqlQueryRaw<SenderBucketRow>(BaselineWriterService.BucketAggregationSql, ts.AddDays(-1), org.Id)
             .ToListAsync();
 
         var row = Assert.Single(rows);
+        Assert.Equal(org.Id, row.OrganizationId);
+        Assert.Equal(1, row.Count);
         Assert.Equal(166, row.HourOfWeek); // Sunday = 6, 6 * 24 + 22
         Assert.Equal(ts.ToUnixTimeSeconds() / 600, row.BucketId);
         Assert.Equal("sender@example.com", row.Sender);

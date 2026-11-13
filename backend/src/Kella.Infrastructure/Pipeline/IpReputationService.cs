@@ -56,11 +56,21 @@ public sealed class IpReputationService(
 
     public async Task CheckReputationAsync(CancellationToken ct = default)
     {
+        using var discovery = scopes.CreateScope();
+        var db = discovery.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var organizations = await db.Organizations.Where(o => o.DisabledAt == null).Select(o => o.Id).ToListAsync(ct);
+        foreach (var organizationId in organizations)
+            await CheckOrganizationAsync(organizationId, ct);
+    }
+
+    private async Task CheckOrganizationAsync(Guid organizationId, CancellationToken ct)
+    {
         using var scope = scopes.CreateScope();
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
         var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
 
         // Check our sending IPs only (SPEC §9, §17): servers.PublicIp
-        var servers = await db.Servers.IgnoreQueryFilters()
+        var servers = await db.Servers
             .Where(s => !string.IsNullOrEmpty(s.PublicIp))
             .Select(s => new { s.OrganizationId, ServerId = s.Id, PublicIp = s.PublicIp! })
             .ToListAsync(ct);
@@ -84,7 +94,7 @@ public sealed class IpReputationService(
                 continue;
             }
 
-            var rep = await db.IpReputations.IgnoreQueryFilters()
+            var rep = await db.IpReputations
                 .FirstOrDefaultAsync(r => r.OrganizationId == target.OrganizationId && r.Ip == target.PublicIp, ct);
 
             if (status == DnsblStatus.Listed)
@@ -151,7 +161,7 @@ public sealed class IpReputationService(
 
                         if (rep.IncidentId is Guid dnsblIncidentId)
                         {
-                            var linkedIncident = await db.Incidents.IgnoreQueryFilters()
+                            var linkedIncident = await db.Incidents
                                 .FirstOrDefaultAsync(i => i.Id == dnsblIncidentId &&
                                                           i.OrganizationId == target.OrganizationId, ct);
 
@@ -182,7 +192,6 @@ public sealed class IpReputationService(
         DateTimeOffset now,
         CancellationToken ct)
     {
-        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
         var alertRouter = scope.ServiceProvider.GetRequiredService<IAlertRouter>();
 
         var inc = new Incident

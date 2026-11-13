@@ -102,6 +102,7 @@ public class AutoActionLifecycleTests : IClassFixture<WebApplicationFactory<Prog
         var service = scope.ServiceProvider.GetRequiredService<RuleEngineService>();
 
         var org = new Organization { Name = "Hold Release Org" };
+        scope.ServiceProvider.GetRequiredService<Kella.Infrastructure.OrgContext>().Set(org.Id);
         db.Organizations.Add(org);
         var server = new Server { OrganizationId = org.Id, Name = "srv-hold-rel" };
         db.Servers.Add(server);
