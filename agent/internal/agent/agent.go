@@ -48,6 +48,9 @@ func New(cfg *config.Config) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	runner.CheckSource = func(name string) (string, error) {
+		return detect.CheckSource(name, "/proc", cfg.Logs.Auth, cfg.Logs.Mail)
+	}
 	q, err := queue.Open(filepath.Join(cfg.StatePath, "queue"))
 	if err != nil {
 		return nil, err

@@ -174,6 +174,10 @@ export const api = {
     request<AuthUser>('/api/auth/totp/enable', { method: 'POST', body: JSON.stringify({ setupToken, code }) }),
   overview: () => request<Overview>('/api/overview'),
   servers: () => request<ServerListItem[]>('/api/servers'),
+  runDiagnostic: (id: string, name: string) => request<{ id: string }>(`/api/servers/${id}/diagnostics`,
+    { method: 'POST', body: JSON.stringify({ name }) }),
+  diagnostic: (id: string, actionId: string) => request<{ status: string; output: string | null }>(
+    `/api/servers/${id}/diagnostics/${actionId}`),
   server: (id: string) => request<ServerListItem>(`/api/servers/${id}`),
   createEnrollmentKey: () => request<EnrollmentKey>('/api/servers/enrollment-keys', { method: 'POST' }),
   enrollmentServer: async (id: string) => (await request<ServerListItem | undefined>(`/api/servers/enrollment-keys/${id}/server`)) ?? null,

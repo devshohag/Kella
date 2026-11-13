@@ -5,6 +5,30 @@ import styles from './Servers.module.css'
 
 type Step = { label: string; status: 'waiting' | 'done' | 'active' }
 
+function ServerDiagnostics({ server }: { server: ServerListItem }) {
+  const [name, setName] = useState('proc')
+  const run = useMutation({ mutationFn: () => api.runDiagnostic(server.id, name) })
+  const result = useQuery({
+    queryKey: ['diagnostic', server.id, run.data?.id],
+    queryFn: () => api.diagnostic(server.id, run.data!.id),
+    enabled: !!run.data,
+    refetchInterval: query => query.state.data && query.state.data.status !== 'Queued' ? false : 2000,
+  })
+  return <details>
+    <summary>Diagnostics</summary>
+    <label>Check <select value={name} onChange={e => setName(e.target.value)}>
+      <option value="proc">Host uptime source</option>
+      <option value="auth-log">Authentication log</option>
+      <option value="mail-log">Mail log</option>
+    </select></label>
+    <button className="btn" disabled={server.status !== 'Online' || run.isPending || (!!run.data && (!result.data || result.data.status === 'Queued') && !result.isError)}
+      onClick={() => run.mutate()}>Run check</button>
+    {run.error && <p role="alert">{run.error.message}</p>}
+    {result.error && <p role="alert">{result.error.message}</p>}
+    {run.data && <p role="status">{result.data?.status ?? 'Queued'}{result.data?.output && ` · ${result.data.output}`}</p>}
+  </details>
+}
+
 function buildSteps(server: ServerListItem | null): Step[] {
   if (!server) {
     return [
@@ -147,6 +171,7 @@ export function Servers() {
                       <ul>{Object.entries(s.capabilities).sort(([a], [b]) => a.localeCompare(b)).map(([name, status]) =>
                         <li key={name}>{name} · {name.startsWith('version.') ? status : status.replaceAll('-', ' ')}</li>)}</ul>
                     </details>}
+                    {(session.data?.role === 'Owner' || session.data?.role === 'Admin') && <ServerDiagnostics server={s} />}
                   </td>
                   <td>{s.guards.map((g) => <span key={g} className="chip guard">{g}</span>)}</td>
                   <td><span className={`pill ${s.status === 'Online' ? 'ok' : s.status === 'Offline' ? 'crit' : ''}`}>{s.status}</span></td>

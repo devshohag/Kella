@@ -36,6 +36,9 @@ public static partial class ActionPreconditions
                 return ValidSender(parameters) && ValidTtl(parameters);
             case ActionKinds.ReleaseSender:
                 return ValidSender(parameters);
+            case ActionKinds.RunCheck:
+                return parameters.Count == 1 && parameters.TryGetValue("name", out var name) &&
+                    name is "proc" or "auth-log" or "mail-log";
             default:
                 return false;
         }

@@ -3,6 +3,7 @@ package detect
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -24,6 +25,25 @@ func Capabilities(ctx context.Context, detected []string, procRoot, authLog, mai
 	}
 	addServiceCapabilities(ctx, facts, detected, probeVersion)
 	return facts
+}
+
+// CheckSource runs one fixed diagnostic against local agent configuration.
+func CheckSource(name, procRoot, authLog, mailLog string) (string, error) {
+	var path string
+	switch name {
+	case "proc":
+		path = filepath.Join(procRoot, "uptime")
+	case "auth-log":
+		path = authLog
+	case "mail-log":
+		path = mailLog
+	default:
+		return "", fmt.Errorf("unknown diagnostic")
+	}
+	if runtime.GOOS != "linux" {
+		return "unsupported", nil
+	}
+	return readable(path), nil
 }
 
 func readable(path string) string {

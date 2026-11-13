@@ -454,6 +454,21 @@ public sealed class OwnershipPostgresTests
         replacementAgent.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
         (await policyClient.PutAsJsonAsync(policyPath, new ActionPauseInput(true))).EnsureSuccessStatusCode();
         Assert.Empty((await replacementAgent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!);
+        var diagnosticPath = $"/api/servers/{credentials.ServerId}/diagnostics";
+        Assert.Equal(HttpStatusCode.BadRequest, (await policyClient.PostAsJsonAsync(diagnosticPath,
+            new DiagnosticRequest("unknown"))).StatusCode);
+        var diagnostic = await policyClient.PostAsJsonAsync(diagnosticPath, new DiagnosticRequest("mail-log"));
+        Assert.Equal(HttpStatusCode.Accepted, diagnostic.StatusCode);
+        using var diagnosticBody = JsonDocument.Parse(await diagnostic.Content.ReadAsStringAsync());
+        var diagnosticId = diagnosticBody.RootElement.GetProperty("id").GetGuid();
+        var check = Assert.Single((await replacementAgent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!);
+        Assert.Equal("run_check", check.Kind);
+        Assert.Equal(diagnosticId, check.ActionId);
+        Assert.Equal("mail-log", check.Params["name"]);
+        (await replacementAgent.PostAsJsonAsync($"/api/agent/commands/{check.Id}/ack",
+            new CommandAck(true, "permission-denied"))).EnsureSuccessStatusCode();
+        using var diagnosticResult = JsonDocument.Parse(await policyClient.GetStringAsync($"{diagnosticPath}/{diagnosticId}"));
+        Assert.Equal("permission-denied", diagnosticResult.RootElement.GetProperty("output").GetString());
         (await policyClient.PutAsJsonAsync(policyPath, new ActionPauseInput(false))).EnsureSuccessStatusCode();
         Assert.Contains((await replacementAgent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!,
             command => command.ActionId == pendingAction.Id);

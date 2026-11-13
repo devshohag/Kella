@@ -200,6 +200,7 @@ app.MapWebhookEndpoints();
 app.MapProcessingEndpoints();
 app.MapAgentCredentialEndpoints();
 app.MapActionPolicyEndpoints();
+app.MapDiagnosticEndpoints();
 
 app.Run();
 

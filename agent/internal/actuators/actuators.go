@@ -43,6 +43,7 @@ type Runner struct {
 	RequireSigned    bool
 	PublicKey        ed25519.PublicKey
 	ServerID         string
+	CheckSource      func(string) (string, error)
 	allow            []*net.IPNet
 	Exec             func(ctx context.Context, name string, args ...string) (string, error)
 	Now              func() time.Time
@@ -126,7 +127,12 @@ func (r *Runner) Execute(ctx context.Context, c model.Command) (string, error) {
 		return r.holdSender(ctx, c.Params["sender"])
 	case "release_sender":
 		return r.releaseSender(ctx, c.Params["sender"])
-	case "cap_site_cpu", "run_check":
+	case "run_check":
+		if r.CheckSource == nil || len(c.Params) != 1 {
+			return "", ErrUnknownKind
+		}
+		return r.CheckSource(c.Params["name"])
+	case "cap_site_cpu":
 		// TODO(Phase 3): implement per SPEC §8.5.
 		return "", fmt.Errorf("%s not implemented yet", c.Kind)
 	default:

@@ -191,7 +191,7 @@ public static class AgentEndpoints
                     (c.Status == "sent" && c.FetchedAt <= retryBefore)));
             if (ActionPause.IsPaused(policy))
                 eligible = eligible.Where(c => db.Actions.Any(a => a.Id == c.ActionId &&
-                    (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp)));
+                    (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp || a.Kind == ActionKinds.RunCheck)));
             var recoveryIds = db.Actions.Where(a => a.ServerId == server.Id &&
                 (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp)).Select(a => a.Id);
             var queued = await eligible.OrderByDescending(c => recoveryIds.Contains(c.ActionId))
@@ -259,7 +259,7 @@ public static class AgentEndpoints
                     command.Payload = AgentCommandPayloadJson.Serialize(payload);
                     command.Signature = signer.Sign(command.Id, command.ServerId, command.ActionId, payload);
                 }
-                if (!ActionPause.IsRecovery(payload.Kind) && command.FetchedAt is null)
+                if (!ActionPause.IsRecovery(payload.Kind) && payload.Kind != ActionKinds.RunCheck && command.FetchedAt is null)
                 {
                     if (organizationBudget <= 0 || serverBudget <= 0) continue;
                     organizationBudget--;
@@ -298,6 +298,9 @@ public static class AgentEndpoints
         var action = await db.Actions.FirstOrDefaultAsync(a => a.Id == cmd.ActionId, ct);
         if (action is not null)
         {
+            if (action.Kind == ActionKinds.RunCheck && ack.Output is not
+                ("enabled" or "available" or "needs-configuration" or "unsupported" or "permission-denied" or "degraded"))
+                ack = ack with { Output = "Diagnostic result unavailable." };
             if (ack.Ok)
             {
                 await Infrastructure.Pipeline.ActionLifecycleHelper.MarkActionSucceededAsync(db, action, ct);
