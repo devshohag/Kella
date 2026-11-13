@@ -295,12 +295,14 @@ public sealed class OwnershipPostgresTests
         stale.PublishedAt = DateTimeOffset.UtcNow.AddMinutes(-11);
         await outcome.SaveChangesAsync();
 
-        using var durableHost = runtimeTemplate.WithWebHostBuilder(builder =>
+        void ConfigureDurable(IWebHostBuilder builder)
         {
             ConfigureRuntime(builder);
             builder.UseSetting("Nats:Url", $"nats://{broker.Hostname}:{broker.GetMappedPublicPort(4222)}");
             builder.UseSetting("Kella:RunPipelineInApi", "true");
-        });
+            builder.UseSetting("Nats:AckWaitSeconds", "5");
+        }
+        using var durableHost = runtimeTemplate.WithWebHostBuilder(ConfigureDurable);
         using var operatorClient = durableHost.CreateClient();
         async Task SetOperatorAsync(Guid organizationId, UserRole role)
         {
@@ -325,5 +327,58 @@ public sealed class OwnershipPostgresTests
         Assert.Equal(HttpStatusCode.Conflict, (await operatorClient.PostAsync(replayPath, null)).StatusCode);
         Assert.Equal(1, await outcome.AuditLog.IgnoreQueryFilters().CountAsync(a =>
             a.OrganizationId == first.Id && a.Verb == "event.replay_requested" && a.Target == $"event:{stale.Id}"));
+
+        const string redeliveryIp = "192.0.2.43";
+        var sentAt = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        var events = Enumerable.Range(0, 10).Select(i => new AgentEventDto($"redelivery-{i}",
+            sentAt.AddMilliseconds(i), Modules.Server, EventTypes.SshAuthFailed, "info", redeliveryIp, [])).ToList();
+        // Seed the first nine as processed before starting a fresh worker, so the database
+        // fault affects only the threshold-crossing event.
+        durableHost.Dispose();
+        foreach (var input in events.Take(9))
+        {
+            var historical = new KellaEvent
+            {
+                OrganizationId = first.Id, ServerId = credentials.ServerId, Ts = input.Ts,
+                Module = input.Module, Type = input.Type, SourceIp = input.SourceIp,
+            };
+            outcome.Events.Add(historical);
+            outcome.EventReceipts.Add(new EventReceipt
+            {
+                Id = historical.Id, OrganizationId = first.Id, EventTs = input.Ts,
+                ReceivedAt = input.Ts, SchemaVersion = 1, PublishedAt = input.Ts, ProcessedAt = input.Ts,
+            });
+        }
+        await outcome.SaveChangesAsync();
+        await outcome.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE event_receipts ADD CONSTRAINT test_restart_failure
+            CHECK ("ProcessedAt" IS NULL) NOT VALID;
+            """);
+        Guid redeliveryId;
+        var trigger = events[^1];
+        using (var interrupted = runtimeTemplate.WithWebHostBuilder(ConfigureDurable))
+        {
+            using var agent = interrupted.CreateClient();
+            agent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
+            (await agent.PostAsJsonAsync("/api/agent/events",
+                new EventBatch("test", credentials.ServerId, sentAt, [trigger]))).EnsureSuccessStatusCode();
+            var queued = Assert.Single((await agent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands?wait=10"))!);
+            Assert.Equal(redeliveryIp, queued.Params["ip"]);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var pending = await outcome.EventReceipts.IgnoreQueryFilters().AsNoTracking().SingleAsync(
+                r => r.EventTs == trigger.Ts, timeout.Token);
+            redeliveryId = pending.Id;
+            Assert.Null(pending.ProcessedAt);
+            while (!await outcome.EventReceipts.IgnoreQueryFilters().AnyAsync(r => r.Id == redeliveryId && r.PublishedAt != null, timeout.Token))
+                await Task.Delay(100, timeout.Token);
+        }
+        await outcome.Database.ExecuteSqlRawAsync("ALTER TABLE event_receipts DROP CONSTRAINT test_restart_failure");
+        using var replacement = runtimeTemplate.WithWebHostBuilder(ConfigureDurable);
+        using var replacementAgent = replacement.CreateClient();
+        using var recoveryTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (!await outcome.EventReceipts.IgnoreQueryFilters().AnyAsync(r => r.Id == redeliveryId && r.ProcessedAt != null, recoveryTimeout.Token))
+            await Task.Delay(100, recoveryTimeout.Token);
+        Assert.Equal(2, await outcome.Findings.IgnoreQueryFilters().CountAsync(f => f.RuleCode == "ssh.bruteforce"));
+        Assert.Equal(2, await outcome.Actions.IgnoreQueryFilters().CountAsync(a => a.ServerId == credentials.ServerId));
     }
 }

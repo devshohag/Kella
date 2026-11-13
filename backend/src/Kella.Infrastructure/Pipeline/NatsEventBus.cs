@@ -9,7 +9,7 @@ using NATS.Client.JetStream.Models;
 namespace Kella.Infrastructure.Pipeline;
 
 /// <summary>File-backed JetStream stream; acknowledge only after rule processing and event storage.</summary>
-public sealed class NatsEventBus(string url) : IEventBus, IAsyncDisposable
+public sealed class NatsEventBus(string url, TimeSpan? ackWait = null) : IEventBus, IAsyncDisposable
 {
     private readonly NatsConnection _connection = new(new NatsOpts { Url = url });
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -59,7 +59,7 @@ public sealed class NatsEventBus(string url) : IEventBus, IAsyncDisposable
         var consumer = await context.CreateOrUpdateConsumerAsync(Stream, new ConsumerConfig("kella-rule-engine")
         {
             AckPolicy = ConsumerConfigAckPolicy.Explicit,
-            AckWait = TimeSpan.FromMinutes(5),
+            AckWait = ackWait ?? TimeSpan.FromMinutes(5),
             MaxAckPending = 1,
         }, cancellationToken: ct);
         await foreach (var message in consumer.ConsumeAsync<byte[]>(cancellationToken: ct))

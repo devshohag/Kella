@@ -36,7 +36,8 @@ public static class DependencyInjection
         if (!string.IsNullOrWhiteSpace(natsUrl) && string.IsNullOrWhiteSpace(cs))
             throw new InvalidOperationException("A shared Postgres connection is required when Nats:Url is configured.");
         if (string.IsNullOrWhiteSpace(natsUrl)) services.AddSingleton<IEventBus, InProcessEventBus>();
-        else services.AddSingleton<IEventBus>(_ => new NatsEventBus(natsUrl));
+        else services.AddSingleton<IEventBus>(_ => new NatsEventBus(natsUrl,
+            TimeSpan.FromSeconds(Math.Clamp(config.GetValue("Nats:AckWaitSeconds", 300), 1, 300))));
         services.AddSingleton<CommandSigner>();
         services.AddSingleton<IDnsResolver, SystemDnsResolver>();
         services.AddSingleton<DbBaselineProvider>();
