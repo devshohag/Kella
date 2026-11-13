@@ -83,7 +83,8 @@ public sealed class OwnershipPostgresTests
         {
             Username = "runtime_api", Password = "test-only", MaxPoolSize = 1,
         }.ConnectionString;
-        using (var runtimeFactory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var runtimeTemplate = new WebApplicationFactory<Program>();
+        void ConfigureRuntime(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Development");
             builder.UseSetting("ConnectionStrings:Postgres", runtimeConnection);
@@ -94,7 +95,8 @@ public sealed class OwnershipPostgresTests
             builder.UseSetting("Kella:Jwt:SecureCookies", "false");
             builder.UseSetting("Kella:Telegram:WebhookSecretToken", webhookSecret);
             builder.UseSetting("Kella:Commands:PrivateKey", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
-        }))
+        }
+        using (var runtimeFactory = runtimeTemplate.WithWebHostBuilder(ConfigureRuntime))
         using (var runtimeClient = runtimeFactory.CreateClient())
         {
             runtimeClient.DefaultRequestHeaders.Add("X-Kella-Request", "1");
@@ -119,10 +121,6 @@ public sealed class OwnershipPostgresTests
                 Assert.Single(await before.Events.IgnoreQueryFilters().Where(e => e.ServerId == credentials.ServerId).ToListAsync());
                 Assert.Null((await before.EventReceipts.IgnoreQueryFilters().SingleAsync()).PublishedAt);
             }
-            var publisher = ActivatorUtilities.CreateInstance<EventReceiptPublisher>(runtimeFactory.Services);
-            await publisher.PublishPendingAsync(CancellationToken.None);
-            await using (var after = new KellaDbContext(options, new OrgContext()))
-                Assert.NotNull((await after.EventReceipts.IgnoreQueryFilters().SingleAsync()).PublishedAt);
 
             var monitor = ActivatorUtilities.CreateInstance<ServerHealthMonitor>(runtimeFactory.Services);
             Assert.Equal(1, await monitor.CheckOnceAsync(CancellationToken.None));
@@ -146,6 +144,14 @@ public sealed class OwnershipPostgresTests
             Assert.Equal(first.Id, acknowledged.OrganizationId);
             Assert.Equal($"telegram:{responder.Email}", acknowledged.AcknowledgedBy);
             Assert.Equal(1, await verification.TelegramUpdates.CountAsync());
+        }
+
+        using (var restarted = runtimeTemplate.WithWebHostBuilder(ConfigureRuntime))
+        {
+            var publisher = ActivatorUtilities.CreateInstance<EventReceiptPublisher>(restarted.Services);
+            await publisher.PublishPendingAsync(CancellationToken.None);
+            await using var after = new KellaDbContext(options, new OrgContext());
+            Assert.NotNull((await after.EventReceipts.IgnoreQueryFilters().SingleAsync()).PublishedAt);
         }
 
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>

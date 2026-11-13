@@ -91,6 +91,26 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task Gzip_upload_rejects_a_body_that_exceeds_the_decompressed_limit()
+    {
+        var (client, enrolled) = await EnrollAsync();
+        using var buffer = new MemoryStream();
+        await using (var gzip = new System.IO.Compression.GZipStream(buffer, System.IO.Compression.CompressionMode.Compress, leaveOpen: true))
+        {
+            var now = DateTimeOffset.UtcNow;
+            var batch = new EventBatch("test", enrolled.ServerId, now,
+                [new AgentEventDto("oversize", now, "server", "server.heartbeat", "info", null,
+                    new() { ["value"] = new string('a', 4 * 1024 * 1024) })]);
+            await System.Text.Json.JsonSerializer.SerializeAsync(gzip, batch, System.Text.Json.JsonSerializerOptions.Web);
+        }
+        Assert.True(buffer.Length < 16 * 1024);
+        using var content = new ByteArrayContent(buffer.ToArray());
+        content.Headers.ContentType = new("application/json");
+        content.Headers.ContentEncoding.Add("gzip");
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await client.PostAsync("/api/agent/events", content)).StatusCode);
+    }
+
+    [Fact]
     public async Task Enroll_rejects_unknown_key()
     {
         var client = _factory.CreateClient();
