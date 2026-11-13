@@ -258,6 +258,11 @@ public sealed class OwnershipPostgresTests
         using var replayAgent = replayHost.CreateClient();
         replayAgent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AgentToken);
         Assert.Empty((await replayAgent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands?wait=1"))!);
+        await using var outcome = new KellaDbContext(options, new OrgContext());
+        await outcome.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE event_receipts ADD CONSTRAINT test_receipt_failure
+            CHECK ("ProcessedAt" IS NULL) NOT VALID;
+            """);
         var newEventAt = DateTimeOffset.UtcNow;
         (await replayAgent.PostAsJsonAsync("/api/agent/events", new EventBatch("test", credentials.ServerId, newEventAt,
             [new AgentEventDto("after-restart", newEventAt, Modules.Server, EventTypes.SshAuthFailed, "info", "192.0.2.42", [])])))
@@ -265,7 +270,18 @@ public sealed class OwnershipPostgresTests
         var command = Assert.Single((await replayAgent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands?wait=10"))!);
         Assert.Equal("block_ip", command.Kind);
         Assert.Equal("192.0.2.42", command.Params["ip"]);
-        await using var outcome = new KellaDbContext(options, new OrgContext());
+        var receipt = await outcome.EventReceipts.IgnoreQueryFilters()
+            .SingleAsync(r => r.EventTs >= newEventAt.AddMilliseconds(-1));
+        Assert.Null(receipt.ProcessedAt);
+        await outcome.Database.ExecuteSqlRawAsync("ALTER TABLE event_receipts DROP CONSTRAINT test_receipt_failure");
+        var recovered = false;
+        for (var attempt = 0; attempt < 40 && !recovered; attempt++)
+        {
+            recovered = await outcome.EventReceipts.IgnoreQueryFilters().AnyAsync(r => r.Id == receipt.Id && r.ProcessedAt != null);
+            if (!recovered) await Task.Delay(250);
+        }
+        Assert.True(recovered);
         Assert.Single(await outcome.Findings.IgnoreQueryFilters().Where(f => f.RuleCode == "ssh.bruteforce").ToListAsync());
+        Assert.Single(await outcome.Actions.IgnoreQueryFilters().Where(a => a.ServerId == credentials.ServerId).ToListAsync());
     }
 }

@@ -61,7 +61,7 @@ public sealed class RuleEngineService(
                 // Retain this match during transient database failures; evaluating again mutates rule windows.
                 while (!ct.IsCancellationRequested)
                 {
-                    try { await PersistAsync(evt, match, ct); break; }
+                    try { await PersistAsync(evt, match, ct, DeliveryFindingId(evt, match.RuleCode)); break; }
                     catch (Exception ex) when (!ct.IsCancellationRequested)
                     {
                         log.LogError(ex, "Persisting finding for {Rule} failed; retrying", rule.Code);
@@ -71,7 +71,15 @@ public sealed class RuleEngineService(
             }
             if (receipt is null) db.Events.Add(evt);
             else receipt.ProcessedAt = DateTimeOffset.UtcNow;
-            await db.SaveChangesAsync(ct);
+            while (true)
+            {
+                try { await db.SaveChangesAsync(ct); break; }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    log.LogError(ex, "Recording processed event {EventId} failed; retrying", evt.Id);
+                    await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                }
+            }
             await delivery.AcknowledgeAsync(ct);
         }
     }
@@ -105,12 +113,20 @@ public sealed class RuleEngineService(
     public Task PersistMatchAsync(KellaEvent evt, RuleMatch match, CancellationToken ct = default) =>
         PersistAsync(evt, match, ct);
 
-    private async Task PersistAsync(KellaEvent evt, RuleMatch match, CancellationToken ct)
+    private static Guid DeliveryFindingId(KellaEvent evt, string ruleCode)
+    {
+        var identity = System.Text.Encoding.UTF8.GetBytes($"{evt.OrganizationId:N}:{evt.Id:N}:{ruleCode}");
+        return new Guid(System.Security.Cryptography.SHA256.HashData(identity).AsSpan(0, 16));
+    }
+
+    private async Task PersistAsync(KellaEvent evt, RuleMatch match, CancellationToken ct, Guid? deliveryFindingId = null)
     {
         using var scope = scopes.CreateScope();
         scope.ServiceProvider.GetRequiredService<OrgContext>().Set(evt.OrganizationId);
         var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
         if (!await db.IsOrganizationActiveAsync(evt.OrganizationId, ct)) return;
+        if (deliveryFindingId is Guid findingId && await db.Findings.AnyAsync(f => f.Id == findingId, ct))
+            return;
         var signer = scope.ServiceProvider.GetRequiredService<CommandSigner>();
         var router = scope.ServiceProvider.GetRequiredService<IAlertRouter>();
 
@@ -169,6 +185,7 @@ public sealed class RuleEngineService(
 
         db.Findings.Add(new Finding
         {
+            Id = deliveryFindingId ?? Guid.CreateVersion7(),
             OrganizationId = evt.OrganizationId,
             RuleCode = match.RuleCode,
             TenantId = evt.TenantId,
