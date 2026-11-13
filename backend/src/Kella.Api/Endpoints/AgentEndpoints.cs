@@ -170,8 +170,9 @@ public static class AgentEndpoints
         while (true)
         {
             if (!await db.IsOrganizationActiveAsync(server.OrganizationId, ct)) return Results.Unauthorized();
-            if (!await db.Servers.AnyAsync(s => s.Id == server.Id && s.KeyHash == server.KeyHash &&
-                s.Status != ServerStatus.Disabled, ct)) return Results.Unauthorized();
+            var target = await db.Servers.Where(s => s.Id == server.Id && s.KeyHash == server.KeyHash &&
+                s.Status != ServerStatus.Disabled).Select(s => new { s.PublicIp }).SingleOrDefaultAsync(ct);
+            if (target is null) return Results.Unauthorized();
             var now = DateTimeOffset.UtcNow;
             var retryBefore = now.AddMinutes(-2);
             var eligible = db.AgentCommands
@@ -194,6 +195,11 @@ public static class AgentEndpoints
                 }
                 if (http.Request.Headers["X-Kella-Command-Version"] != "2")
                     return Results.Problem("Upgrade the agent to command protocol v2.", statusCode: 426);
+                if (!ActionPreconditions.Allows(payload.Kind, payload.Params, target.PublicIp))
+                {
+                    command.Status = "expired";
+                    continue;
+                }
                 if (payload.Version == 1)
                 {
                     if (command.FetchedAt != null)

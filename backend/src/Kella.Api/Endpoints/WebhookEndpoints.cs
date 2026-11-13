@@ -195,6 +195,8 @@ public static class WebhookEndpoints
                     if (pendingAction != null && pendingAction.Status == ActionStatus.PendingApproval &&
                         (pendingAction.ExpiresAt == null || pendingAction.ExpiresAt > DateTimeOffset.UtcNow))
                     {
+                        if (!await ActionPreconditions.CanTargetAsync(db, pendingAction, ct))
+                            return Results.Conflict();
                         if (!ActionPause.IsRecovery(pendingAction.Kind) && await ActionPause.IsPausedAsync(db, user.OrganizationId, ct))
                         {
                             await RecordUpdateIdAsync();

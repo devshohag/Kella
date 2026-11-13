@@ -125,8 +125,9 @@ public sealed class DashboardSafetyTests : IDisposable
         var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
         var org = new Organization { Name = "Permission test" };
         var user = new User { OrganizationId = org.Id, Name = "User", Email = $"{Guid.NewGuid()}@test.local", Role = role };
-        var action = new KellaAction { OrganizationId = org.Id, ServerId = Guid.NewGuid(), Kind = "hold_sender", Mode = ActionMode.Approval, Status = ActionStatus.PendingApproval, ExpiresAt = DateTimeOffset.UtcNow.AddHours(1) };
-        db.AddRange(org, user, action);
+        var server = new Server { OrganizationId = org.Id, Name = "Permission test server" };
+        var action = new KellaAction { OrganizationId = org.Id, ServerId = server.Id, Kind = "hold_sender", Mode = ActionMode.Approval, Status = ActionStatus.PendingApproval, ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), Params = new() { ["sender"] = "test@example.com" } };
+        db.AddRange(org, user, server, action);
         await db.SaveChangesAsync();
         await SignInAsync(client, scope.ServiceProvider, user);
         var result = await client.PostAsync($"/api/actions/{action.Id}/{operation}", null);

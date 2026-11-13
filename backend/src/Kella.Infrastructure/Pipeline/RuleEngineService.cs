@@ -240,8 +240,12 @@ public sealed class RuleEngineService(
             .ToListAsync(ct);
 
         var paused = match.Actions.Count > 0 && await ActionPause.IsPausedAsync(db, evt.OrganizationId, ct);
+        var targetServer = match.Actions.Count == 0 ? null :
+            await db.Servers.AsNoTracking().SingleOrDefaultAsync(s => s.Id == evt.ServerId, ct);
         foreach (var s in match.Actions)
         {
+            if (targetServer is null || targetServer.Status == ServerStatus.Disabled ||
+                !ActionPreconditions.Allows(s.Kind, s.Params, targetServer.PublicIp)) continue;
             if (s.Kind == ActionKinds.BlockIp && s.Params.TryGetValue("ip", out var targetIp) &&
                 await IpActionGate.HasPendingUnblockAsync(db, evt.ServerId, targetIp, ct)) continue;
             if (paused && !ActionPause.IsRecovery(s.Kind)) continue;

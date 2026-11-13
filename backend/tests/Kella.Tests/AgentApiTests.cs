@@ -180,6 +180,24 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task Agent_poll_expires_a_queued_block_for_its_own_ip()
+    {
+        var (client, enrolled) = await EnrollAsync();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var command = new AgentCommand
+        {
+            ServerId = enrolled.ServerId, ActionId = Guid.NewGuid(),
+            Payload = """{"kind":"block_ip","params":{"ip":"203.0.113.10"},"expiresAt":""" +
+                System.Text.Json.JsonSerializer.Serialize(DateTimeOffset.UtcNow.AddMinutes(5)) + "}",
+        };
+        db.AgentCommands.Add(command);
+        await db.SaveChangesAsync();
+        Assert.Empty((await client.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!);
+        Assert.Equal("expired", await db.AgentCommands.Where(c => c.Id == command.Id).Select(c => c.Status).SingleAsync());
+    }
+
+    [Fact]
     public async Task Queued_legacy_command_requires_upgrade_and_is_signed_as_v2()
     {
         var (client, enrolled) = await EnrollAsync();
@@ -188,7 +206,7 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         var command = new AgentCommand
         {
             ServerId = enrolled.ServerId, ActionId = Guid.NewGuid(), Signature = "legacy",
-            Payload = """{"kind":"run_check","params":{"check":"test"},"expiresAt":""" +
+            Payload = """{"kind":"hold_sender","params":{"sender":"test@example.com"},"expiresAt":""" +
                 System.Text.Json.JsonSerializer.Serialize(DateTimeOffset.UtcNow.AddMinutes(5)) + "}",
         };
         db.AgentCommands.Add(command);
