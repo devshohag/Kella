@@ -1,5 +1,6 @@
 using Kella.Infrastructure;
 using Kella.Core;
+using Kella.Core.Actions;
 using Kella.Infrastructure.Data;
 using Kella.Infrastructure.Pipeline;
 using Microsoft.EntityFrameworkCore;
@@ -8,9 +9,17 @@ namespace Kella.Api.Endpoints;
 
 public sealed record ActionPauseInput(bool? Paused);
 public sealed record RulePolicyInput(string? Mode);
+public sealed record PlaybookInput(string[]? Actions);
 
 public static class ActionPolicyEndpoints
 {
+    private static string[] AvailableActions(string code) => code switch
+    {
+        "ssh.bruteforce" or "mail.bruteforce_ip" => [ActionKinds.BlockIp],
+        "mail.outbound_spike" or "mail.account_takeover" => [ActionKinds.HoldSender],
+        _ => [],
+    };
+
     public static void MapActionPolicyEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/api/settings/actions").RequireAuthorization()
@@ -41,7 +50,33 @@ public static class ActionPolicyEndpoints
                 r.Code,
                 Mode = organization.Settings.GetValueOrDefault(RulePolicy.Key(r.Code, workspaceId, tenantId)),
                 EffectiveMode = RulePolicy.Resolve(organization.Settings, r.Code, workspaceId, tenantId),
+                AvailableActions = AvailableActions(r.Code),
+                PlaybookActions = organization.Settings.TryGetValue(RulePolicy.PlaybookKey(r.Code, workspaceId, tenantId), out var actions)
+                    ? actions.Split(',', StringSplitOptions.RemoveEmptyEntries) : null,
             }));
+        });
+
+        group.MapPut("/rules/{code}/playbook", async (string code, Guid? workspaceId, Guid? tenantId, PlaybookInput input,
+            IEnumerable<IRule> rules, OrgContext org, KellaDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            if (await ValidateScopeAsync(db, workspaceId, tenantId, ct) is { } error) return error;
+            if (!rules.Any(r => r.Code == code)) return Results.NotFound();
+            var available = AvailableActions(code);
+            if (input.Actions is { } requested && (requested.Length > available.Length ||
+                requested.Any(action => !available.Contains(action, StringComparer.Ordinal))))
+                return Results.BadRequest();
+
+            var organization = await db.Organizations.SingleAsync(o => o.Id == org.OrganizationId, ct);
+            var key = RulePolicy.PlaybookKey(code, workspaceId, tenantId);
+            var value = input.Actions is null ? null : string.Join(',', input.Actions.Order(StringComparer.Ordinal));
+            if (organization.Settings.GetValueOrDefault(key) == value) return Results.NoContent();
+            if (value is null) organization.Settings.Remove(key);
+            else organization.Settings[key] = value;
+            TenantEndpoints.Audit(db, organization.Id, http, "rule.playbook_updated", key,
+                System.Text.Json.JsonSerializer.Serialize(input));
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+            return Results.NoContent();
         });
 
         group.MapPut("/rules/{code}", async (string code, Guid? workspaceId, Guid? tenantId, RulePolicyInput input, IEnumerable<IRule> rules,

@@ -12,6 +12,18 @@ public static class RulePolicy
             ? $"rules:customer:{customer:D}:{code}"
             : $"rules:{workspaceId?.ToString("D") ?? "organization"}:{code}";
 
+    public static string PlaybookKey(string code, Guid? workspaceId, Guid? tenantId = null) =>
+        "playbook:" + Key(code, workspaceId, tenantId);
+
+    public static bool AllowsAction(IReadOnlyDictionary<string, string> settings, string code, Guid? workspaceId, Guid? tenantId, string kind)
+    {
+        bool Allows(Guid? workspace, Guid? customer) =>
+            !settings.TryGetValue(PlaybookKey(code, workspace, customer), out var configured) ||
+            configured.Split(',').Contains(kind, StringComparer.Ordinal);
+        return Allows(null, null) && (!workspaceId.HasValue || Allows(workspaceId, null)) &&
+            (!tenantId.HasValue || Allows(null, tenantId));
+    }
+
     public static string Resolve(IReadOnlyDictionary<string, string> settings, string code, Guid? workspaceId, Guid? tenantId)
     {
         var organization = settings.GetValueOrDefault(Key(code, null));

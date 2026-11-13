@@ -12,6 +12,10 @@ function RuleSettings() {
     mutationFn: api.setRulePolicy,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['rulePolicies'] }),
   })
+  const playbook = useMutation({
+    mutationFn: api.setPlaybook,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['rulePolicies'] }),
+  })
   return <section className="panel">
     <h2>Detection rule policies</h2>
     <label>Scope <select value={scope} onChange={event => setScope(event.target.value)}>
@@ -28,7 +32,7 @@ function RuleSettings() {
     {policies.isPending && <p role="status">Loading rules…</p>}
     {policies.error && <p role="alert">{policies.error.message}</p>}
     {policies.data && <table>
-      <thead><tr><th>Rule</th><th>Policy</th><th>Effective mode</th></tr></thead>
+      <thead><tr><th>Rule</th><th>Policy</th><th>Effective mode</th><th>Playbook actions</th></tr></thead>
       <tbody>{policies.data.map(rule => <tr key={rule.code}>
         <td>{rule.code}</td>
         <td><select aria-label={`Policy for ${rule.code}`} value={rule.mode ?? 'inherit'} disabled={save.isPending}
@@ -40,9 +44,19 @@ function RuleSettings() {
           <option value="disabled">Disabled</option>
         </select></td>
         <td>{rule.effectiveMode}</td>
+        <td>{rule.availableActions.length > 0 && <select aria-label={`Playbook actions for ${rule.code}`}
+          value={rule.playbookActions === null ? 'default' : rule.playbookActions.length ? 'allow' : 'none'}
+          disabled={playbook.isPending}
+          onChange={event => playbook.mutate({ code: rule.code, scope,
+            actions: event.target.value === 'default' ? null : event.target.value === 'allow' ? rule.availableActions : [] })}>
+          <option value="default">Default</option>
+          <option value="allow">{rule.availableActions.map(action => action === 'block_ip' ? 'Block IP' : 'Hold sender').join(', ')}</option>
+          <option value="none">No actions</option>
+        </select>}</td>
       </tr>)}</tbody>
     </table>}
     {save.error && <p role="alert">{save.error.message}</p>}
+    {playbook.error && <p role="alert">{playbook.error.message}</p>}
   </section>
 }
 

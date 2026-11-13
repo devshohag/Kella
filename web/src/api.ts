@@ -150,11 +150,14 @@ export const api = {
   guard: (module: string) => request<GuardData>(`/api/guards/${module}`),
   alertSettings: () => request<AlertSettings>('/api/settings/alerts'),
   actionPolicy: () => request<{ paused: boolean }>('/api/settings/actions'),
-  rulePolicies: (scope: string) => request<{ code: string; mode: string | null; effectiveMode: string }[]>(
+  rulePolicies: (scope: string) => request<{ code: string; mode: string | null; effectiveMode: string; availableActions: string[]; playbookActions: string[] | null }[]>(
     `/api/settings/actions/rules${scope}`),
   setRulePolicy: ({ code, mode, scope }: { code: string; mode: string; scope: string }) => request<void>(
     `/api/settings/actions/rules/${encodeURIComponent(code)}${scope}`,
     { method: 'PUT', body: JSON.stringify({ mode }) }),
+  setPlaybook: ({ code, scope, actions }: { code: string; scope: string; actions: string[] | null }) => request<void>(
+    `/api/settings/actions/rules/${encodeURIComponent(code)}/playbook${scope}`,
+    { method: 'PUT', body: JSON.stringify({ actions }) }),
   setActionPause: (paused: boolean) => request<void>('/api/settings/actions', { method: 'PUT', body: JSON.stringify({ paused }) }),
   saveAlertSettings: (routes: AlertRoute[]) => request<void>('/api/settings/alerts', { method: 'PUT', body: JSON.stringify({ routes }) }),
   testAlert: () => request<void>('/api/settings/alerts/test', { method: 'POST' }),

@@ -39,6 +39,28 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task Empty_playbook_keeps_detection_and_suppresses_actions()
+    {
+        var (client, enrolled) = await EnrollAsync();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var server = await db.Servers.IgnoreQueryFilters().SingleAsync(s => s.Id == enrolled.ServerId);
+        var organization = await db.Organizations.SingleAsync(o => o.Id == server.OrganizationId);
+        organization.Settings[Kella.Infrastructure.Pipeline.RulePolicy.PlaybookKey("ssh.bruteforce", null)] = "";
+        await db.SaveChangesAsync();
+
+        var now = DateTimeOffset.UtcNow;
+        var events = Enumerable.Range(0, 10).Select(i => new AgentEventDto(
+            $"playbook-{i}", now.AddSeconds(i), "server", "server.ssh_auth_failed", "info", "192.0.2.41", [])).ToList();
+        (await client.PostAsJsonAsync("/api/agent/events", new EventBatch("test", enrolled.ServerId, now, events))).EnsureSuccessStatusCode();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while (!await db.Findings.IgnoreQueryFilters().AnyAsync(f => f.ServerId == enrolled.ServerId, timeout.Token))
+            await Task.Delay(50, timeout.Token);
+        Assert.False(await db.Actions.IgnoreQueryFilters().AnyAsync(a => a.ServerId == enrolled.ServerId, timeout.Token));
+        Assert.Empty((await client.GetFromJsonAsync<CommandDto[]>("/api/agent/commands", timeout.Token))!);
+    }
+
+    [Fact]
     public async Task Approval_policy_waits_for_dashboard_decision_before_delivering_a_command()
     {
         var (client, enrolled) = await EnrollAsync();
