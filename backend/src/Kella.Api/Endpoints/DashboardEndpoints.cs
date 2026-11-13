@@ -166,6 +166,11 @@ public static class DashboardEndpoints
             if (action.ExpiresAt <= DateTimeOffset.UtcNow) return await RejectOrExpireAsync(action, db, http, ct);
             if (!ActionPause.IsRecovery(action.Kind) && await ActionPause.IsPausedAsync(db, action.OrganizationId, ct))
                 return Results.Problem("Actions are paused for this organization.", statusCode: 409);
+            await using var ipTransaction = action.Kind == ActionKinds.BlockIp
+                ? await IpActionGate.LockServerAsync(db, action.ServerId, ct) : null;
+            if (action.Kind == ActionKinds.BlockIp && action.Params.TryGetValue("ip", out var targetIp) &&
+                await IpActionGate.HasPendingUnblockAsync(db, action.ServerId, targetIp, ct))
+                return Results.Conflict();
 
             action.Status = ActionStatus.Queued;
             action.ApprovedBy = http.User.FindFirst("sub")?.Value ?? "system";
@@ -183,6 +188,7 @@ public static class DashboardEndpoints
             });
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+            if (ipTransaction is not null) await ipTransaction.CommitAsync(ct);
             return Results.NoContent();
         });
 
@@ -210,6 +216,8 @@ public static class DashboardEndpoints
             if (action.Kind != ActionKinds.BlockIp || !action.Params.TryGetValue("ip", out var ip) ||
                 !System.Net.IPAddress.TryParse(ip, out var blockedIp))
                 return Results.Conflict();
+            await using var ipTransaction = await IpActionGate.LockServerAsync(db, action.ServerId, ct);
+            if (await IpActionGate.HasPendingUnblockAsync(db, action.ServerId, ip, ct)) return Results.Conflict();
 
             var revertId = new Guid(System.Security.Cryptography.SHA256.HashData(
                 System.Text.Encoding.UTF8.GetBytes($"revert:{id:D}")).AsSpan(0, 16));
@@ -219,8 +227,9 @@ public static class DashboardEndpoints
                     c.Status == "failed" && c.AckedAt != null, ct)))
                 return Results.Conflict();
             var laterBlocks = await db.Actions.AsNoTracking().Where(a => a.ServerId == action.ServerId &&
-                a.Kind == ActionKinds.BlockIp && a.Id != id && a.CreatedAt >= action.CreatedAt &&
-                (a.Status == ActionStatus.Queued || a.Status == ActionStatus.Sent || a.Status == ActionStatus.Succeeded))
+                a.Kind == ActionKinds.BlockIp && a.Id != id &&
+                (a.Status == ActionStatus.Queued || a.Status == ActionStatus.Sent ||
+                    (a.Status == ActionStatus.Succeeded && (a.ExecutedAt ?? a.CreatedAt) >= (action.ExecutedAt ?? action.CreatedAt))))
                 .ToListAsync(ct);
             if (laterBlocks.Any(a => a.Params.TryGetValue("ip", out var laterIp) &&
                 System.Net.IPAddress.TryParse(laterIp, out var parsed) && parsed.Equals(blockedIp)))
@@ -255,6 +264,7 @@ public static class DashboardEndpoints
             {
                 return Results.Conflict();
             }
+            if (ipTransaction is not null) await ipTransaction.CommitAsync(ct);
             return Results.NoContent();
         });
 

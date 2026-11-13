@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Kella.Core.Actions;
 using Kella.Core.Domain;
 using Kella.Infrastructure;
 using Kella.Infrastructure.Alerting;
@@ -200,6 +201,11 @@ public static class WebhookEndpoints
                             await telegram.SendMessageAsync(chatId, "Actions are paused for this organization.", ct);
                             return Results.Ok();
                         }
+                        await using var ipTransaction = pendingAction.Kind == ActionKinds.BlockIp
+                            ? await IpActionGate.LockServerAsync(db, pendingAction.ServerId, ct) : null;
+                        if (pendingAction.Kind == ActionKinds.BlockIp && pendingAction.Params.TryGetValue("ip", out var targetIp) &&
+                            await IpActionGate.HasPendingUnblockAsync(db, pendingAction.ServerId, targetIp, ct))
+                            return Results.Conflict();
                         pendingAction.Status = ActionStatus.Queued;
                         pendingAction.ApprovedBy = $"telegram:{user.Email}";
 
@@ -235,6 +241,7 @@ public static class WebhookEndpoints
 
                         try { await db.SaveChangesAsync(ct); }
                         catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+                        if (ipTransaction is not null) await ipTransaction.CommitAsync(ct);
                         await telegram.SendMessageAsync(chatId, $"Approved action {optionNumber} for INC-{targetIncident.Number}.", ct);
                         return Results.Ok();
                     }

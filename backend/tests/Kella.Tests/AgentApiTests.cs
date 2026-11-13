@@ -195,6 +195,17 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         var unblock = Assert.Single((await client.GetFromJsonAsync<CommandDto[]>("/api/agent/commands"))!);
         Assert.Equal("unblock_ip", unblock.Kind);
         Assert.Equal(cmd.Params["ip"], unblock.Params["ip"]);
+        var original = await db.Actions.IgnoreQueryFilters().AsNoTracking().SingleAsync(a => a.Id == cmd.ActionId);
+        var overlapping = new KellaAction
+        {
+            OrganizationId = original.OrganizationId, ServerId = original.ServerId,
+            Kind = "block_ip", Mode = ActionMode.Approval, Status = ActionStatus.PendingApproval,
+            Params = new() { ["ip"] = cmd.Params["ip"] },
+        };
+        db.Actions.Add(overlapping);
+        await db.SaveChangesAsync();
+        var approvePath = $"/api/actions/{overlapping.Id}/approve";
+        Assert.Equal(HttpStatusCode.Conflict, (await dashboard.PostAsync(approvePath, null)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync($"/api/agent/commands/{unblock.Id}/ack",
             new CommandAck(false, "temporary failure"))).StatusCode);
         Assert.Equal(ActionStatus.Succeeded, await db.Actions.IgnoreQueryFilters()
@@ -218,5 +229,6 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
             .CountAsync(a => a.Target == $"action:{cmd.ActionId}" && a.Verb == "action.revert_requested"));
         Assert.Equal(1, await db.AuditLog.IgnoreQueryFilters()
             .CountAsync(a => a.Target == $"action:{cmd.ActionId}" && a.Verb == "action.revert_retried"));
+        Assert.Equal(HttpStatusCode.NoContent, (await dashboard.PostAsync(approvePath, null)).StatusCode);
     }
 }

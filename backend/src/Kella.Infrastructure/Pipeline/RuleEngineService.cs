@@ -136,6 +136,10 @@ public sealed class RuleEngineService(
             return;
         var signer = scope.ServiceProvider.GetRequiredService<CommandSigner>();
         var router = scope.ServiceProvider.GetRequiredService<IAlertRouter>();
+        await using var ipTransaction = match.Actions.Any(a => a.Kind == ActionKinds.BlockIp)
+            ? await IpActionGate.LockServerAsync(db, evt.ServerId, ct) : null;
+        if (deliveryFindingId is Guid lockedFindingId && ipTransaction is not null &&
+            await db.Findings.AnyAsync(f => f.Id == lockedFindingId, ct)) return;
 
         var twoHoursAgo = evt.Ts.AddHours(-2);
         var family = match.RuleCode.Contains('.') ? match.RuleCode.Split('.')[0] : match.RuleCode;
@@ -233,6 +237,8 @@ public sealed class RuleEngineService(
         var paused = match.Actions.Count > 0 && await ActionPause.IsPausedAsync(db, evt.OrganizationId, ct);
         foreach (var s in match.Actions)
         {
+            if (s.Kind == ActionKinds.BlockIp && s.Params.TryGetValue("ip", out var targetIp) &&
+                await IpActionGate.HasPendingUnblockAsync(db, evt.ServerId, targetIp, ct)) continue;
             if (paused && !ActionPause.IsRecovery(s.Kind)) continue;
             if (s.Mode == ActionMode.Auto)
             {
@@ -311,6 +317,7 @@ public sealed class RuleEngineService(
         }
 
         await db.SaveChangesAsync(ct);
+        if (ipTransaction is not null) await ipTransaction.CommitAsync(ct);
         log.LogInformation("INC-{Number} processed for rule {Rule}: {Title}", incident.Number, match.RuleCode, match.Title);
 
         if (isNewIncident || severityIncreased || newApprovalActionAdded)
