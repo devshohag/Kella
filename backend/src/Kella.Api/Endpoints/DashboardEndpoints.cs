@@ -127,7 +127,7 @@ public static class DashboardEndpoints
             var since = inc.OpenedAt.AddMinutes(-30);
             var until = (inc.ResolvedAt ?? DateTimeOffset.UtcNow).AddMinutes(15);
             var events = await db.Events
-                .Where(e => e.ServerId == inc.ServerId && e.TenantId == inc.TenantId && e.Ts >= since && e.Ts <= until)
+                .Where(e => e.ServerId == inc.ServerId && e.TenantId == inc.TenantId && e.WorkspaceId == inc.WorkspaceId && e.Ts >= since && e.Ts <= until)
                 .OrderByDescending(e => e.Ts)
                 .Take(50)
                 .Select(e => new { e.Id, e.Ts, e.Module, e.Type, e.Severity, e.SourceIp, e.Attrs })

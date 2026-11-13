@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { api } from '../api'
+import { AssetOwnership } from './AssetOwnership'
 import styles from './Management.module.css'
 
 export function Tenants() {
@@ -12,7 +13,9 @@ export function Tenants() {
   const [selected, setSelected] = useState('')
   const detail = useQuery({ queryKey: ['tenant', selected], queryFn: () => api.tenant(selected), enabled: !!selected })
   const create = useMutation({ mutationFn: api.createTenant, onSuccess: (tenant) => { setSelected(tenant.id); void qc.invalidateQueries({ queryKey: ['tenants'] }) } })
-  const add = useMutation({ mutationFn: api.addAsset, onSuccess: () => qc.invalidateQueries({ queryKey: ['tenant', selected] }) })
+  const add = useMutation({ mutationFn: api.addAsset, onSuccess: async () => {
+    await Promise.all([qc.invalidateQueries({ queryKey: ['tenant', selected] }), qc.invalidateQueries({ queryKey: ['assets'] })])
+  } })
   function createTenant(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
@@ -46,5 +49,6 @@ export function Tenants() {
         <button className="btn" disabled={add.isPending}>Map asset</button>
       </form>}{add.error && <p className="error">{add.error.message}</p>}
     </section>}
+    <AssetOwnership canEdit={canEdit} />
   </div>
 }

@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Kella.Api.Endpoints;
 
 public sealed record TenantInput(string Name, string? ExternalRef, string? ContactEmail, string? ContactPhone, string? Plan);
-public sealed record AssetInput(Guid ServerId, string Kind, string Identifier);
+public sealed record AssetInput(Guid ServerId, string Kind, string Identifier, Guid? TenantId = null, Guid? WorkspaceId = null);
 
 public static class TenantEndpoints
 {
@@ -49,25 +49,9 @@ public static class TenantEndpoints
             await db.SaveChangesAsync(ct);
             return Results.Ok(tenant);
         });
-        writes.MapPost("/{id:guid}/assets", async (Guid id, AssetInput input, KellaDbContext db, HttpContext http, CancellationToken ct) =>
-        {
-            var tenant = await db.Tenants.FirstOrDefaultAsync(t => t.Id == id, ct);
-            if (tenant is null) return Results.NotFound();
-            if (!await db.Servers.AnyAsync(s => s.Id == input.ServerId, ct)) return Results.Problem("Server does not belong to this organization.", statusCode: 400);
-            var kindText = input.Kind.Replace("_", "");
-            if (!Enum.TryParse<AssetKind>(kindText, true, out var kind) || !Enum.IsDefined(kind) || string.IsNullOrWhiteSpace(input.Identifier))
-                return Results.Problem("A valid asset kind and identifier are required.", statusCode: 400);
-            var identifier = EventAttribution.Normalize(input.Identifier);
-            if (await db.Assets.AnyAsync(a => a.Kind == kind && a.Identifier.ToLower() == identifier, ct))
-                return Results.Problem("This asset already belongs to a tenant.", statusCode: 409);
-            var asset = new Asset { OrganizationId = tenant.OrganizationId, TenantId = id, ServerId = input.ServerId, Kind = kind, Identifier = identifier };
-            db.Assets.Add(asset);
-            Audit(db, tenant.OrganizationId, http, "asset.created", $"asset:{asset.Id}");
-            await db.SaveChangesAsync(ct);
-            return Results.Created($"/api/tenants/{id}", asset);
-        });
+        writes.MapPost("/{id:guid}/assets", (Guid id, AssetInput input, KellaDbContext db, OrgContext org, HttpContext http, CancellationToken ct) =>
+            OwnershipEndpoints.SaveAssetAsync(db, org, http, input with { TenantId = id }, null, ct));
     }
-
     internal static void Audit(KellaDbContext db, Guid org, HttpContext http, string verb, string target) =>
         db.AuditLog.Add(new AuditEntry { OrganizationId = org, ActorType = "user", ActorId = http.User.FindFirst("sub")?.Value ?? "dev", Verb = verb, Target = target });
 }

@@ -43,6 +43,7 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         var (client, enrolled) = await EnrollAsync();
         Guid organizationId;
         var tenantId = Guid.NewGuid();
+        var workspaceId = Guid.NewGuid();
         var assetId = Guid.NewGuid();
         using (var scope = _factory.Services.CreateScope())
         {
@@ -50,7 +51,8 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
             organizationId = (await db.Servers.IgnoreQueryFilters().SingleAsync(s => s.Id == enrolled.ServerId)).OrganizationId;
             scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
             db.Tenants.Add(new Tenant { Id = tenantId, OrganizationId = organizationId, Name = "Mapped customer" });
-            db.Assets.Add(new Asset { Id = assetId, OrganizationId = organizationId, ServerId = enrolled.ServerId, TenantId = tenantId, Kind = AssetKind.Mailbox, Identifier = "bill@example.com" });
+            db.Workspaces.Add(new Workspace { Id = workspaceId, OrganizationId = organizationId, Name = "Mail" });
+            db.Assets.Add(new Asset { Id = assetId, OrganizationId = organizationId, ServerId = enrolled.ServerId, TenantId = tenantId, WorkspaceId = workspaceId, Kind = AssetKind.Mailbox, Identifier = "bill@example.com" });
             await db.SaveChangesAsync();
         }
         var now = DateTimeOffset.UtcNow;
@@ -74,6 +76,7 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         var attributed = Assert.Single(events, e => e.Module == "mail");
         Assert.Equal(tenantId, attributed.TenantId);
         Assert.Equal(assetId, attributed.AssetId);
+        Assert.Equal(workspaceId, attributed.WorkspaceId);
         Assert.Null(Assert.Single(events, e => e.Module == "server").TenantId);
     }
 

@@ -373,6 +373,8 @@ POST /api/servers/enrollment-keys
 GET  /api/tenants | /api/tenants/{id}
 POST /api/tenants | PUT /api/tenants/{id}
 POST /api/tenants/{id}/assets
+GET  /api/workspaces | POST /api/workspaces
+GET  /api/assets | POST /api/assets | PUT /api/assets/{id}
 GET  /api/incidents?status=open | /api/incidents/{id}
 POST /api/incidents/{id}/resolve
 POST /api/actions/{id}/approve | /api/actions/{id}/reject
@@ -473,6 +475,9 @@ Windows, Docker and Kubernetes are explicitly **included** in current Phases 6â€
 - Add audited manual organization/owner provisioning and optional workspace grouping. Directly owned assets must not require a fake customer record.
 - The local `org-admin` command provisions, lists, configures and disables organizations using operator database access. `organizations.DisabledAt` is nullable so existing accounts remain active after migration. Disabled organizations retain their records. Dashboard, agent and webhook access check current status, including access with previously issued credentials. Creation, configuration and disable operations record the supplied operator identifier in the audit log.
 - Introduce nullable tenant/workspace ownership, scoped permission associations and cross-reference constraints with explicit migrations. Preserve existing data/IDs and API compatibility.
+- Step 1.2 adds organization-scoped workspaces and nullable tenant/workspace links on assets. The mapping API requires a server and checks all three references against the active organization. PostgreSQL enforces these references with composite foreign keys. Existing mappings retain their IDs and start without a workspace. Organization-wide roles govern these endpoints. Workspace-specific authorization follows in Step 1.3.
+- Ingest takes the workspace from the matched asset. Events, findings and incidents retain the workspace recorded at detection time, and incident correlation and timeline queries include it. Mapping edits apply to future events.
+- The ownership migration rejects existing orphaned or cross-organization asset references. Repair those mappings before retrying the migration. A downgrade requires assigning directly owned assets to a tenant first and removes workspace grouping.
 - Add revocable session state and a tested RLS/app-role strategy; only authorized users/workers can operate within their scope. Document privileged migration/maintenance behavior separately.
 - Generalize platform/node metadata through compatible extensions; do not rename existing servers/tenants tables/routes solely for branding or terminology. Publish any necessary versioned aliases and migration behavior before use.
 

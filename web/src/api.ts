@@ -89,7 +89,9 @@ export interface TotpSetup {
 }
 
 export interface Tenant { id: string; name: string; contactEmail: string | null; plan: string; status: string }
-export interface Asset { id: string; tenantId: string; serverId: string; kind: string; identifier: string }
+export interface Workspace { id: string; name: string }
+export interface Asset { id: string; tenantId: string | null; workspaceId: string | null; serverId: string | null; kind: string; identifier: string }
+export interface AssetMapping { tenantId: string | null; workspaceId: string | null; serverId: string; kind: string; identifier: string }
 export interface GuardData {
   events: IncidentEvent[]
   incidents: { id: string; number: number; title: string; severity: Severity; status: IncidentStatus }[]
@@ -116,6 +118,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   tenants: () => request<Tenant[]>('/api/tenants'),
+  workspaces: () => request<Workspace[]>('/api/workspaces'),
+  assets: () => request<Asset[]>('/api/assets'),
+  createWorkspace: (name: string) => request<Workspace>('/api/workspaces', { method: 'POST', body: JSON.stringify({ name }) }),
+  saveAsset: ({ id, input }: { id?: string; input: AssetMapping }) =>
+    request<Asset>(id ? `/api/assets/${id}` : '/api/assets', { method: id ? 'PUT' : 'POST', body: JSON.stringify(input) }),
   tenant: (id: string) => request<{ tenant: Tenant; assets: Asset[] }>(`/api/tenants/${id}`),
   createTenant: (input: { name: string; contactEmail: string }) => request<Tenant>('/api/tenants', { method: 'POST', body: JSON.stringify(input) }),
   addAsset: (input: { tenantId: string; serverId: string; kind: string; identifier: string }) => request<Asset>(`/api/tenants/${input.tenantId}/assets`, { method: 'POST', body: JSON.stringify(input) }),

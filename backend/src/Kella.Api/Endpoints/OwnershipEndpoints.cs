@@ -1,0 +1,92 @@
+using Kella.Core.Domain;
+using Kella.Infrastructure;
+using Kella.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace Kella.Api.Endpoints;
+
+public sealed record WorkspaceInput(string Name);
+
+public static class OwnershipEndpoints
+{
+    public static void MapOwnershipEndpoints(this WebApplication app, bool requireAuth)
+    {
+        var group = app.MapGroup("/api").AddEndpointFilter<RequireOrgFilter>();
+        if (requireAuth) group.RequireAuthorization();
+
+        group.MapGet("/workspaces", async (KellaDbContext db, Guid? cursor, int? limit, CancellationToken ct) =>
+        {
+            var query = db.Workspaces.AsNoTracking();
+            if (cursor.HasValue) query = query.Where(w => w.Id.CompareTo(cursor.Value) > 0);
+            return await query.OrderBy(w => w.Id).Take(Math.Clamp(limit ?? 200, 1, 200)).ToListAsync(ct);
+        });
+        group.MapGet("/assets", async (KellaDbContext db, Guid? cursor, int? limit, CancellationToken ct) =>
+        {
+            var query = db.Assets.AsNoTracking();
+            if (cursor.HasValue) query = query.Where(a => a.Id.CompareTo(cursor.Value) > 0);
+            return await query.OrderBy(a => a.Id).Take(Math.Clamp(limit ?? 200, 1, 200)).ToListAsync(ct);
+        });
+
+        var writes = group.MapGroup("").AddEndpointFilter<AdminFilter>();
+        writes.MapPost("/workspaces", async (WorkspaceInput input, KellaDbContext db, OrgContext org, HttpContext http, CancellationToken ct) =>
+        {
+            var name = input.Name?.Trim();
+            if (string.IsNullOrEmpty(name) || name.Length > 200)
+                return Results.Problem("Workspace name must be 1–200 characters.", statusCode: 400);
+            if (await db.Workspaces.AnyAsync(w => w.Name == name, ct))
+                return Results.Problem("Workspace name already exists.", statusCode: 409);
+            var workspace = new Workspace { OrganizationId = org.OrganizationId!.Value, Name = name };
+            db.Workspaces.Add(workspace);
+            TenantEndpoints.Audit(db, workspace.OrganizationId, http, "workspace.created", $"workspace:{workspace.Id}");
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                return Results.Problem("Workspace name already exists.", statusCode: 409);
+            }
+            return Results.Created("/api/workspaces", workspace);
+        });
+        writes.MapPost("/assets", (AssetInput input, KellaDbContext db, OrgContext org, HttpContext http, CancellationToken ct) =>
+            SaveAssetAsync(db, org, http, input, null, ct));
+        writes.MapPut("/assets/{id:guid}", (Guid id, AssetInput input, KellaDbContext db, OrgContext org, HttpContext http, CancellationToken ct) =>
+            SaveAssetAsync(db, org, http, input, id, ct));
+    }
+
+    internal static async Task<IResult> SaveAssetAsync(KellaDbContext db, OrgContext org, HttpContext http, AssetInput input, Guid? id, CancellationToken ct)
+    {
+        var asset = id.HasValue ? await db.Assets.FirstOrDefaultAsync(a => a.Id == id, ct) : null;
+        if (id.HasValue && asset is null) return Results.NotFound();
+        if (input.TenantId is Guid tenantId && !await db.Tenants.AnyAsync(t => t.Id == tenantId, ct))
+            return Results.NotFound();
+        if (input.WorkspaceId is Guid workspaceId && !await db.Workspaces.AnyAsync(w => w.Id == workspaceId, ct))
+            return Results.Problem("Workspace does not belong to this organization.", statusCode: 400);
+        if (!await db.Servers.AnyAsync(s => s.Id == input.ServerId, ct))
+            return Results.Problem("Server does not belong to this organization.", statusCode: 400);
+        var identifier = EventAttribution.Normalize(input.Identifier ?? "");
+        if (!Enum.TryParse<AssetKind>(input.Kind?.Replace("_", ""), true, out var kind) ||
+            !Enum.IsDefined(kind) || identifier.Length is 0 or > 1024)
+            return Results.Problem("A valid asset kind and identifier are required.", statusCode: 400);
+        if (await db.Assets.AnyAsync(a => a.Id != id && a.Kind == kind && a.Identifier.ToLower() == identifier, ct))
+            return Results.Problem("This asset is already mapped.", statusCode: 409);
+
+        if (asset is null)
+        {
+            asset = new Asset { OrganizationId = org.OrganizationId!.Value, Identifier = identifier };
+            db.Assets.Add(asset);
+        }
+        asset.TenantId = input.TenantId;
+        asset.WorkspaceId = input.WorkspaceId;
+        asset.ServerId = input.ServerId;
+        asset.Kind = kind;
+        asset.Identifier = identifier;
+        asset.UpdatedAt = DateTimeOffset.UtcNow;
+        TenantEndpoints.Audit(db, asset.OrganizationId, http, id.HasValue ? "asset.updated" : "asset.created", $"asset:{asset.Id}");
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            return Results.Problem("This asset is already mapped.", statusCode: 409);
+        }
+        return id.HasValue ? Results.Ok(asset) : Results.Created(
+            input.TenantId is Guid owner ? $"/api/tenants/{owner}" : "/api/assets", asset);
+    }
+}

@@ -78,12 +78,19 @@ public sealed class Tenant : Entity, IOrgScoped
     public string Status { get; set; } = "active";
 }
 
+public sealed class Workspace : Entity, IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public required string Name { get; set; }
+}
+
 public enum AssetKind { Domain, Mailbox, Site, SipTrunk, Database, Container }
 
 public sealed class Asset : Entity, IOrgScoped
 {
     public Guid OrganizationId { get; set; }
-    public Guid TenantId { get; set; }
+    public Guid? TenantId { get; set; }
+    public Guid? WorkspaceId { get; set; }
     public Guid? ServerId { get; set; }
     public AssetKind Kind { get; set; }
     /// <summary>e.g. "rahmantraders.com", "billing@rahmantraders.com", "shop.example.com".</summary>
@@ -95,6 +102,7 @@ public enum Severity { Info, Warning, Critical, Down }
 
 public sealed class KellaEvent : IOrgScoped
 {
+    public Guid? WorkspaceId { get; set; }
     public Guid Id { get; set; } = Guid.CreateVersion7();
     public Guid OrganizationId { get; set; }
     public Guid ServerId { get; set; }
@@ -112,6 +120,7 @@ public enum IncidentStatus { Open, Contained, Resolved }
 
 public sealed class Incident : Entity, IOrgScoped
 {
+    public Guid? WorkspaceId { get; set; }
     public Guid OrganizationId { get; set; }
     public int Number { get; set; }
     public Guid? TenantId { get; set; }
@@ -133,6 +142,7 @@ public sealed class Incident : Entity, IOrgScoped
 
 public sealed class Finding : Entity, IOrgScoped
 {
+    public Guid? WorkspaceId { get; set; }
     public Guid OrganizationId { get; set; }
     public required string RuleCode { get; set; }
     public Guid? TenantId { get; set; }

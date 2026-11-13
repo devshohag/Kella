@@ -75,6 +75,7 @@ public sealed class RuleEngineService(
         var openIncidents = await db.Incidents
             .Where(i => i.ServerId == evt.ServerId &&
                         i.TenantId == evt.TenantId &&
+                        i.WorkspaceId == evt.WorkspaceId &&
                         i.Status != IncidentStatus.Resolved &&
                         i.OpenedAt >= twoHoursAgo)
             .OrderByDescending(i => i.OpenedAt)
@@ -97,6 +98,7 @@ public sealed class RuleEngineService(
                 OrganizationId = evt.OrganizationId,
                 Number = await IncidentNumberAllocator.AllocateNextNumberAsync(db, evt.OrganizationId, ct),
                 TenantId = evt.TenantId,
+                WorkspaceId = evt.WorkspaceId,
                 ServerId = evt.ServerId,
                 Type = family,
                 Subtype = match.RuleCode,
@@ -124,6 +126,7 @@ public sealed class RuleEngineService(
             OrganizationId = evt.OrganizationId,
             RuleCode = match.RuleCode,
             TenantId = evt.TenantId,
+            WorkspaceId = evt.WorkspaceId,
             ServerId = evt.ServerId,
             Severity = match.Severity,
             Title = match.Title,

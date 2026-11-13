@@ -37,6 +37,7 @@ public static class EventAttribution
         asset ??= Match(AssetKind.Domain, Value("domain"));
         if (asset is null) return;
         evt.TenantId = asset.TenantId;
+        evt.WorkspaceId = asset.WorkspaceId;
         evt.AssetId = asset.Id;
     }
 }

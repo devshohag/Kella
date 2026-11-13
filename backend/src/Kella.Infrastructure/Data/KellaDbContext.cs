@@ -19,6 +19,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     public DbSet<EnrollmentKey> EnrollmentKeys => Set<EnrollmentKey>();
     public DbSet<Tenant> Tenants => Set<Tenant>();
     public DbSet<Asset> Assets => Set<Asset>();
+    public DbSet<Workspace> Workspaces => Set<Workspace>();
     public DbSet<KellaEvent> Events => Set<KellaEvent>();
     public DbSet<Finding> Findings => Set<Finding>();
     public DbSet<Incident> Incidents => Set<Incident>();
@@ -53,6 +54,17 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
 
         b.Entity<Asset>().ToTable("assets").HasIndex(x => new { x.OrganizationId, x.Kind, x.Identifier }).IsUnique();
         b.Entity<Asset>().Property(x => x.Meta).HasJsonConversion().HasColumnType("jsonb");
+        b.Entity<Workspace>().ToTable("workspaces");
+        b.Entity<Workspace>().HasIndex(x => new { x.OrganizationId, x.Name }).IsUnique();
+        b.Entity<Asset>().HasOne<Workspace>().WithMany()
+            .HasForeignKey(x => new { x.OrganizationId, x.WorkspaceId })
+            .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<Asset>().HasOne<Tenant>().WithMany()
+            .HasForeignKey(x => new { x.OrganizationId, x.TenantId })
+            .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<Asset>().HasOne<Server>().WithMany()
+            .HasForeignKey(x => new { x.OrganizationId, x.ServerId })
+            .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict);
 
         // events is range-partitioned by ts in the migration; a partitioned table's primary key must contain it.
         b.Entity<KellaEvent>().ToTable("events").HasKey(x => new { x.Id, x.Ts });
