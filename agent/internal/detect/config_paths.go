@@ -1,0 +1,134 @@
+package detect
+
+import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// activeConfigStatus checks explicitly selected files in the agent's filesystem.
+// Process arguments are hints and are never passed to a service executable.
+func activeConfigStatus(procRoot string, facts map[string]string, detected []string) {
+	services := make(map[string]string)
+	for _, name := range detected {
+		if name == "nginx" || name == "dovecot" {
+			services[name] = "unsupported"
+		}
+	}
+	if len(services) == 0 {
+		return
+	}
+	processes, err := os.ReadDir(procRoot)
+	if err != nil {
+		for name := range services {
+			facts["service."+name+".active_config_file"] = fileStatus(err)
+		}
+		return
+	}
+	paths := make(map[string]string)
+	for _, process := range processes {
+		if !process.IsDir() || !isDigits(process.Name()) {
+			continue
+		}
+		dir := filepath.Join(procRoot, process.Name())
+		name, err := os.ReadFile(filepath.Join(dir, "comm"))
+		service := strings.TrimSpace(string(name))
+		if _, tracked := services[service]; err != nil || !tracked {
+			continue
+		}
+		if services[service] == "degraded" {
+			continue
+		}
+		args, err := readProcessArgs(filepath.Join(dir, "cmdline"))
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue // The process exited while being inspected.
+			}
+			services[service] = fileStatus(err)
+			continue
+		}
+		path := explicitConfigPath(service, args)
+		if path == "" {
+			continue
+		}
+		// Do not interpret paths from a different mount namespace or root.
+		for _, name := range []string{"ns/mnt", "root"} {
+			if status := sameFileStatus(filepath.Join(dir, name), filepath.Join(procRoot, "self", name)); status != "available" {
+				services[service] = status
+				break
+			}
+		}
+		if services[service] != "unsupported" {
+			continue
+		}
+		if previous, found := paths[service]; found && previous != path {
+			services[service] = "degraded"
+			continue
+		}
+		paths[service] = path
+	}
+	for service, status := range services {
+		if path, found := paths[service]; found && status == "unsupported" {
+			status = readableConfig(path)
+		}
+		facts["service."+service+".active_config_file"] = status
+	}
+}
+
+func sameFileStatus(first, second string) string {
+	a, err := os.Stat(first)
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return "permission-denied"
+		}
+		return "degraded"
+	}
+	b, err := os.Stat(second)
+	if err != nil || !os.SameFile(a, b) {
+		return "degraded"
+	}
+	return "available"
+}
+
+func readProcessArgs(path string) ([]string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	const limit = 16 * 1024
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || len(data) > limit || data[len(data)-1] != 0 {
+		return nil, errors.New("unavailable process arguments")
+	}
+	return strings.Split(strings.TrimRight(string(data), "\x00"), "\x00"), nil
+}
+
+func explicitConfigPath(service string, args []string) string {
+	if len(args) == 0 || filepath.Base(args[0]) != service {
+		return ""
+	}
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		switch arg {
+		case "-p", "-g", "-e", "-l":
+			i++ // The next argument belongs to this option.
+		case "-c":
+			i++
+			if i < len(args) && filepath.IsAbs(args[i]) {
+				return filepath.Clean(args[i])
+			}
+			return ""
+		default:
+			if path, found := strings.CutPrefix(arg, "-c"); found && filepath.IsAbs(path) {
+				return filepath.Clean(path)
+			}
+		}
+	}
+	return ""
+}
