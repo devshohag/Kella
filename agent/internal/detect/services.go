@@ -43,8 +43,19 @@ func addServiceCapabilities(ctx context.Context, facts map[string]string, detect
 }
 
 func probeVersion(ctx context.Context, spec serviceProbe) (string, string) {
+	output, status := runProbe(ctx, spec.binary, spec.args...)
+	if status != "available" {
+		return "", status
+	}
+	if match := versionPattern.FindStringSubmatch(output); len(match) == 2 && len(match[1]) <= 64 {
+		return match[1], "available"
+	}
+	return "", "degraded"
+}
+
+func runProbe(ctx context.Context, binary string, args ...string) (string, string) {
 	for _, dir := range []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/sbin", "/usr/local/bin"} {
-		path := filepath.Join(dir, spec.binary)
+		path := filepath.Join(dir, binary)
 		info, err := os.Stat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -57,7 +68,7 @@ func probeVersion(ctx context.Context, spec serviceProbe) (string, string) {
 		}
 		timeout, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		command := exec.CommandContext(timeout, path, spec.args...)
+		command := exec.CommandContext(timeout, path, args...)
 		command.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
 		command.WaitDelay = 250 * time.Millisecond
 		var output probeOutput
@@ -66,12 +77,9 @@ func probeVersion(ctx context.Context, spec serviceProbe) (string, string) {
 			if errors.Is(err, os.ErrPermission) {
 				return "", "permission-denied"
 			}
-			return "", "degraded"
+			return string(output), "degraded"
 		}
-		if match := versionPattern.FindStringSubmatch(string(output)); len(match) == 2 && len(match[1]) <= 64 {
-			return match[1], "available"
-		}
-		return "", "degraded"
+		return string(output), "available"
 	}
 	return "", "needs-configuration"
 }

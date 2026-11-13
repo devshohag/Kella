@@ -12,7 +12,7 @@ import (
 )
 
 // Capabilities reports only what the agent can verify without changing host state.
-func Capabilities(ctx context.Context, detected []string, procRoot, authLog, mailLog string, dryRun, signingKeyReady bool) map[string]string {
+func Capabilities(ctx context.Context, detected []string, procRoot, authLog, mailLog, senderAccessPath string, dryRun, signingKeyReady bool) map[string]string {
 	if runtime.GOOS != "linux" {
 		return map[string]string{"host.proc": "unsupported"}
 	}
@@ -20,8 +20,8 @@ func Capabilities(ctx context.Context, detected []string, procRoot, authLog, mai
 		"host.proc":       readable(filepath.Join(procRoot, "uptime")),
 		"source.auth_log": readable(authLog),
 		"source.mail_log": readable(mailLog),
-		"executor.nft":    executor(dryRun, signingKeyReady, "nft"),
-		"executor.sender": executor(dryRun, signingKeyReady, "postmap", "postsuper"),
+		"executor.nft":    nftCapability(ctx, dryRun, signingKeyReady, runProbe),
+		"executor.sender": senderCapability(senderAccessPath, dryRun, signingKeyReady),
 	}
 	addServiceCapabilities(ctx, facts, detected, probeVersion)
 	return facts

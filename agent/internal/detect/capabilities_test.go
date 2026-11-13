@@ -7,6 +7,34 @@ import (
 	"testing"
 )
 
+func TestNftCapabilityChecksBothSetsAndClassifiesFailures(t *testing.T) {
+	for _, tc := range []struct{ output, status, want string }{
+		{"", "available", "available"},
+		{"Operation not permitted", "degraded", "permission-denied"},
+		{"No such file or directory", "degraded", "needs-configuration"},
+		{"", "degraded", "degraded"},
+	} {
+		calls := 0
+		status := nftCapability(context.Background(), false, true, func(_ context.Context, binary string, args ...string) (string, string) {
+			calls++
+			wantSet := "kella_block"
+			if calls == 2 {
+				wantSet = "kella_block6"
+			}
+			if binary != "nft" || len(args) != 6 || args[1] != "list" || args[5] != wantSet {
+				t.Fatalf("unexpected probe: %s %v", binary, args)
+			}
+			if calls == 1 {
+				return "", "available"
+			}
+			return tc.output, tc.status
+		})
+		if calls != 2 || status != tc.want {
+			t.Errorf("status %q after %d calls, want %q", status, calls, tc.want)
+		}
+	}
+}
+
 func TestServiceCapabilitiesReportsVersionAndUnsupportedProbes(t *testing.T) {
 	facts := map[string]string{}
 	calls := 0
