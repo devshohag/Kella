@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DotNet.Testcontainers.Builders;
 using Kella.Api.Auth;
 using Kella.Api.Endpoints;
 using Kella.Core.Domain;
@@ -283,5 +284,46 @@ public sealed class OwnershipPostgresTests
         Assert.True(recovered);
         Assert.Single(await outcome.Findings.IgnoreQueryFilters().Where(f => f.RuleCode == "ssh.bruteforce").ToListAsync());
         Assert.Single(await outcome.Actions.IgnoreQueryFilters().Where(a => a.ServerId == credentials.ServerId).ToListAsync());
+
+        await using var broker = new ContainerBuilder("nats:2.10-alpine")
+            .WithCommand("-js", "-sd", "/data")
+            .WithPortBinding(4222, true)
+            .WithWaitStrategy(Wait.ForUnixContainer().UntilMessageIsLogged("Server is ready"))
+            .Build();
+        await broker.StartAsync();
+        var stale = await outcome.EventReceipts.IgnoreQueryFilters().SingleAsync(r => r.ProcessedAt == null);
+        stale.PublishedAt = DateTimeOffset.UtcNow.AddMinutes(-11);
+        await outcome.SaveChangesAsync();
+
+        using var durableHost = runtimeTemplate.WithWebHostBuilder(builder =>
+        {
+            ConfigureRuntime(builder);
+            builder.UseSetting("Nats:Url", $"nats://{broker.Hostname}:{broker.GetMappedPublicPort(4222)}");
+            builder.UseSetting("Kella:RunPipelineInApi", "true");
+        });
+        using var operatorClient = durableHost.CreateClient();
+        async Task SetOperatorAsync(Guid organizationId, UserRole role)
+        {
+            var user = new User { OrganizationId = organizationId, Name = "Replay operator", Email = $"{Guid.NewGuid():N}@test.local", Role = role };
+            var auth = durableHost.Services.GetRequiredService<AuthTokens>();
+            var session = auth.CreateSession(user);
+            outcome.AddRange(user, session);
+            await outcome.SaveChangesAsync();
+            operatorClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.CreateAccessToken(user, session));
+        }
+
+        var replayPath = $"/api/processing/{stale.Id}/replay";
+        await SetOperatorAsync(first.Id, UserRole.Viewer);
+        Assert.Equal(HttpStatusCode.Forbidden, (await operatorClient.PostAsync(replayPath, null)).StatusCode);
+        await SetOperatorAsync(second.Id, UserRole.Owner);
+        Assert.Equal(HttpStatusCode.NotFound, (await operatorClient.PostAsync(replayPath, null)).StatusCode);
+        await SetOperatorAsync(first.Id, UserRole.Owner);
+        Assert.Equal(HttpStatusCode.Accepted, (await operatorClient.PostAsync(replayPath, null)).StatusCode);
+        using var replayTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (!await outcome.EventReceipts.IgnoreQueryFilters().AnyAsync(r => r.Id == stale.Id && r.ProcessedAt != null, replayTimeout.Token))
+            await Task.Delay(100, replayTimeout.Token);
+        Assert.Equal(HttpStatusCode.Conflict, (await operatorClient.PostAsync(replayPath, null)).StatusCode);
+        Assert.Equal(1, await outcome.AuditLog.IgnoreQueryFilters().CountAsync(a =>
+            a.OrganizationId == first.Id && a.Verb == "event.replay_requested" && a.Target == $"event:{stale.Id}"));
     }
 }
