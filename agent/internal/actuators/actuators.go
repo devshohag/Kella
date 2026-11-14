@@ -46,6 +46,7 @@ type Runner struct {
 	ServerID         string
 	CheckSource      func(string) (string, error)
 	AllowlistPath    string
+	MaxBlockedIPs    int
 	allow            []*net.IPNet
 	Exec             func(ctx context.Context, name string, args ...string) (string, error)
 	Now              func() time.Time
@@ -60,6 +61,7 @@ func NewRunner(dryRun, requireSigned bool, pubKeyB64 string, allowlist []string,
 		Exec:             runCmd,
 		Now:              time.Now,
 		SenderAccessPath: "/etc/postfix/sender_access",
+		MaxBlockedIPs:    5000,
 	}
 	if pubKeyB64 != "" {
 		k, err := base64.StdEncoding.DecodeString(pubKeyB64)
@@ -212,6 +214,17 @@ func (r *Runner) blockIP(ctx context.Context, raw, ttl string) (string, error) {
 		set = "kella_block6"
 	}
 	args := []string{"add", "element", "inet", "kella", set, fmt.Sprintf("{ %s timeout %ds }", ip.String(), seconds)}
+	if !r.DryRun {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		count, err := r.firewallBlockCount(ctx)
+		if err != nil {
+			return "", err
+		}
+		if count >= r.MaxBlockedIPs {
+			return "", fmt.Errorf("firewall block limit reached (%d)", r.MaxBlockedIPs)
+		}
+	}
 	return r.run(ctx, "nft", args...)
 }
 
@@ -224,6 +237,8 @@ func (r *Runner) unblockIP(ctx context.Context, raw string) (string, error) {
 	if ip.To4() == nil {
 		set = "kella_block6"
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.run(ctx, "nft", "delete", "element", "inet", "kella", set, fmt.Sprintf("{ %s }", ip.String()))
 }
 

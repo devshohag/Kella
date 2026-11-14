@@ -54,6 +54,9 @@ func Load(path string) (*Config, error) {
 	if c.HeartbeatInterval <= 0 {
 		return nil, fmt.Errorf("heartbeatInterval must be positive")
 	}
+	if c.Actions.MaxBlockedIPs < 1 || c.Actions.MaxBlockedIPs > 5000 {
+		return nil, fmt.Errorf("maxBlockedIps must be between 1 and 5000")
+	}
 	if len(c.MonitoredServices) > 32 {
 		return nil, fmt.Errorf("monitoredServices accepts up to 32 systemd units")
 	}

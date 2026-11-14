@@ -24,10 +24,50 @@ func newTestRunner(t *testing.T, requireSigned bool, pub string) (*Runner, *[]st
 	}
 	var calls []string
 	r.Exec = func(_ context.Context, name string, args ...string) (string, error) {
+		if name == "nft" && args[0] == "-j" {
+			return fmt.Sprintf(`{"nftables":[{"set":{"family":"inet","table":"kella","name":%q}}]}`, args[len(args)-1]), nil
+		}
 		calls = append(calls, name+" "+strings.Join(args, " "))
 		return "", nil
 	}
 	return r, &calls
+}
+
+func TestBlockCapacityUsesBothLiveSets(t *testing.T) {
+	r, _ := newTestRunner(t, false, "")
+	r.MaxBlockedIPs = 2
+	var actions []string
+	ipv6 := `{"elem":{"val":"2001:db8::3","timeout":3600,"expires":1800}}`
+	r.Exec = func(_ context.Context, name string, args ...string) (string, error) {
+		if args[0] != "-j" {
+			actions = append(actions, args[0])
+			return "", nil
+		}
+		set := args[len(args)-1]
+		elements := `["192.0.2.3"]`
+		if set == "kella_block6" {
+			elements = ipv6
+		}
+		return fmt.Sprintf(`{"nftables":[{"metainfo":{}},{"set":{"family":"inet","table":"kella","name":%q,"elem":%s}}]}`, set, elements), nil
+	}
+	ctx := context.Background()
+	if _, err := r.Execute(ctx, cmd("192.0.2.5")); err == nil {
+		t.Fatal("block allowed at combined capacity")
+	}
+	ipv6 = `{}`
+	if _, err := r.Execute(ctx, cmd("192.0.2.5")); err == nil {
+		t.Fatal("block allowed with malformed set listing")
+	}
+	if len(actions) != 0 {
+		t.Fatalf("unexpected mutations: %v", actions)
+	}
+	ipv6 = `[]`
+	if _, err := r.Execute(ctx, cmd("192.0.2.5")); err != nil {
+		t.Fatal(err)
+	}
+	if len(actions) != 1 || actions[0] != "add" {
+		t.Fatalf("unexpected mutations: %v", actions)
+	}
 }
 
 func cmd(ip string) model.Command {

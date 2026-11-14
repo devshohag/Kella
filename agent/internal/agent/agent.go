@@ -50,6 +50,7 @@ func New(cfg *config.Config) (*Agent, error) {
 		return nil, err
 	}
 	runner.AllowlistPath = "/etc/kella/allowlist"
+	runner.MaxBlockedIPs = cfg.Actions.MaxBlockedIPs
 	authLog := detect.AuthLogPath(cfg.Logs.Auth, "/var/log/auth.log", "/var/log/secure")
 	runner.CheckSource = func(name string) (string, error) {
 		return detect.CheckSource(name, "/proc", authLog, cfg.Logs.Mail)
