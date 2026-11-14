@@ -120,3 +120,14 @@
   background: var(--canvas);
   fill: var(--info);
 }
+
+.fileChanges {
+  padding-left: 16px;
+  max-height: 16rem;
+  overflow: auto;
+}
+
+.fileChanges li {
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}

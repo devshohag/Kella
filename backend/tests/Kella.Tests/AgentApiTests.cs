@@ -40,6 +40,25 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task File_change_ingest_accepts_only_the_evidence_contract()
+    {
+        var (client, enrolled) = await EnrollAsync();
+        var now = DateTimeOffset.UtcNow;
+        var attrs = new Dictionary<string, string>
+        {
+            ["path"] = "/etc/app.conf", ["change"] = "modified", ["previousMode"] = "-rw-------", ["mode"] = "-rw-------",
+        };
+        var evt = new AgentEventDto("file-change-test", now, "server", "server.file_changed", "info", null, attrs);
+        var batch = new EventBatch("test", enrolled.ServerId, now, [evt]);
+        attrs["content"] = "local fixture";
+        using var invalid = await client.PostAsJsonAsync("/api/agent/events", batch);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        attrs.Remove("content");
+        using var valid = await client.PostAsJsonAsync("/api/agent/events", batch);
+        Assert.Equal(HttpStatusCode.OK, valid.StatusCode);
+    }
+
+    [Fact]
     public async Task Health_requires_fresh_heartbeats_and_records_one_recovery()
     {
         var (client, enrolled) = await EnrollAsync();

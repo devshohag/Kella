@@ -127,6 +127,7 @@ public static class AgentEndpoints
             string.IsNullOrEmpty(e.Module) || !e.Type.StartsWith(e.Module + ".", StringComparison.Ordinal) ||
             !Enum.TryParse<Severity>(e.Severity, true, out var severity) || !Enum.IsDefined(severity) ||
             (e.SourceIp is not null && !System.Net.IPAddress.TryParse(e.SourceIp, out _)) ||
+            (e.Type == EventTypes.FileChanged && !ValidFileChange(e.Attrs)) ||
             (e.Attrs is not null && (e.Attrs.Count > 64 || e.Attrs.Any(a => a.Key.Length > 128 || a.Value is null || a.Value.Length > 4096)))))
             return Results.Problem("The batch contains an invalid event.", statusCode: 400);
 
@@ -182,6 +183,13 @@ public static class AgentEndpoints
 
         return Results.Ok(new { accepted });
     }
+
+    private static bool ValidFileChange(Dictionary<string, string>? attrs) =>
+        attrs is { Count: 4 } &&
+        attrs.GetValueOrDefault("path") is { Length: > 1 and <= 4096 } path && path[0] == '/' &&
+        attrs.GetValueOrDefault("change") is "created" or "modified" or "deleted" or "permissions" &&
+        attrs.GetValueOrDefault("previousMode") is { Length: > 0 and <= 32 } &&
+        attrs.GetValueOrDefault("mode") is { Length: > 0 and <= 32 };
 
     // Wire IDs can be ULIDs or agent-generated hex. Preserve their identity across retried batches.
     private static Guid EventIdentity(Guid serverId, string id)

@@ -44,6 +44,15 @@ export interface HostMetrics {
   uptimeSec: number | null
 }
 
+export interface FileChangeItem {
+  id: string
+  ts: string
+  path: string
+  change: 'created' | 'modified' | 'deleted' | 'permissions'
+  previousMode: string | null
+  mode: string | null
+}
+
 export interface EnrollmentKey {
   id: string
   key: string
@@ -195,6 +204,7 @@ export const api = {
     `/api/servers/${id}/diagnostics/${actionId}`),
   server: (id: string) => request<ServerListItem>(`/api/servers/${id}`),
   serverMetrics: (id: string) => request<HostMetrics[]>(`/api/servers/${id}/metrics`),
+  serverFileChanges: (id: string) => request<FileChangeItem[]>(`/api/servers/${id}/file-changes`),
   serverPackageUpdates: async (id: string) => (await request<{ ts: string; total: number; security: number } | undefined>(
     `/api/servers/${id}/package-updates`)) ?? null,
   createEnrollmentKey: () => request<EnrollmentKey>('/api/servers/enrollment-keys', { method: 'POST' }),

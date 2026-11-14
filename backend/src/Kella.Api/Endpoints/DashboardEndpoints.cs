@@ -14,6 +14,7 @@ public sealed record ServerListItem(Guid Id, string Name, string? PublicIp, stri
     IReadOnlyDictionary<string, string>? Capabilities = null, DateTimeOffset? LastHeartbeatAt = null);
 public sealed record EnrollmentKeyResponse(string Key, DateTimeOffset ExpiresAt, string InstallCommand, Guid Id);
 public sealed record PackageUpdateSummary(DateTimeOffset Ts, uint Total, uint Security);
+public sealed record FileChangeItem(Guid Id, DateTimeOffset Ts, string Path, string Change, string? PreviousMode, string? Mode);
 
 /// <summary>Dashboard API (SPEC §14). Requires an authenticated organization on the request.</summary>
 public static class DashboardEndpoints
@@ -81,6 +82,27 @@ public static class DashboardEndpoints
                 !uint.TryParse(rawTotal, out var total) || !uint.TryParse(rawSecurity, out var security) || security > total)
                 return Results.NoContent();
             return Results.Ok(new PackageUpdateSummary(report.Ts, total, security));
+        });
+
+        g.MapGet("/servers/{id:guid}/file-changes", async (Guid id, KellaDbContext db, CancellationToken ct) =>
+        {
+            if (!await db.Servers.AsNoTracking().AnyAsync(s => s.Id == id, ct)) return Results.NotFound();
+            var now = DateTimeOffset.UtcNow;
+            var cutoff = now.AddDays(-7);
+            var entries = await db.Events.AsNoTracking()
+                .Where(e => e.ServerId == id && e.Type == EventTypes.FileChanged && e.Ts >= cutoff && e.Ts <= now)
+                .OrderByDescending(e => e.Ts).ThenByDescending(e => e.Id)
+                .Take(100).ToListAsync(ct);
+            var changes = new List<FileChangeItem>(entries.Count);
+            foreach (var entry in entries)
+            {
+                var change = entry.Attrs.GetValueOrDefault("change");
+                if (entry.Attrs.GetValueOrDefault("path") is not { Length: > 0 } path ||
+                    change is not ("created" or "modified" or "deleted" or "permissions")) continue;
+                changes.Add(new FileChangeItem(entry.Id, entry.Ts, path, change,
+                    entry.Attrs.GetValueOrDefault("previousMode"), entry.Attrs.GetValueOrDefault("mode")));
+            }
+            return Results.Ok(changes);
         });
 
         g.MapGet("/servers/{id:guid}/status-stream", async (Guid id, KellaDbContext db, Infrastructure.OrgContext org, HttpContext http, CancellationToken ct) =>

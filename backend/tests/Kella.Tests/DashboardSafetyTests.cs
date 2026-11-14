@@ -151,6 +151,38 @@ public sealed class DashboardSafetyTests : IDisposable
     }
 
     [Fact]
+    public async Task File_change_history_exposes_only_scoped_evidence()
+    {
+        using var client = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var organization = new Organization { Name = "File integrity owner" };
+        var other = new Organization { Name = "Other file integrity owner" };
+        var server = new Server { OrganizationId = organization.Id, Name = "Owned" };
+        var foreign = new Server { OrganizationId = other.Id, Name = "Foreign" };
+        KellaEvent Changed(Server source, string path, string change) => new()
+        {
+            OrganizationId = source.OrganizationId, ServerId = source.Id, Ts = DateTimeOffset.UtcNow.AddMinutes(-1),
+            Module = "server", Type = EventTypes.FileChanged,
+            Attrs = new() { ["path"] = path, ["change"] = change, ["mode"] = "-rw-r--r--", ["content"] = "fixture-secret" },
+        };
+        db.AddRange(organization, other, server, foreign, Changed(server, "/etc/app.conf", "modified"),
+            Changed(server, "/etc/invalid", "unknown"), Changed(foreign, "/etc/foreign", "deleted"));
+        await db.SaveChangesAsync();
+        await SignInAsync(client, scope.ServiceProvider, new User
+        {
+            OrganizationId = organization.Id, Name = "Viewer", Email = $"{Guid.NewGuid():N}@test.local", Role = UserRole.Viewer,
+        });
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/servers/{foreign.Id}/file-changes")).StatusCode);
+        using var response = await client.GetAsync($"/api/servers/{server.Id}/file-changes");
+        response.EnsureSuccessStatusCode();
+        Assert.DoesNotContain("fixture-secret", await response.Content.ReadAsStringAsync());
+        var item = Assert.Single((await response.Content.ReadFromJsonAsync<FileChangeItem[]>())!);
+        Assert.Equal("/etc/app.conf", item.Path);
+        Assert.Equal("modified", item.Change);
+    }
+
+    [Fact]
     public async Task Metrics_history_is_scoped_to_the_viewers_server_and_normalizes_values()
     {
         using var client = _factory.CreateClient();
