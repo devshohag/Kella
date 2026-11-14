@@ -41,7 +41,7 @@ public sealed class User : Entity, IOrgScoped
     public string? TelegramChatId { get; set; }
 }
 
-public enum ServerStatus { Pending, Online, Offline, Disabled }
+public enum ServerStatus { Pending, Online, Offline, Disabled, Degraded }
 
 public sealed class Server : Entity, IOrgScoped
 {
@@ -57,6 +57,7 @@ public sealed class Server : Entity, IOrgScoped
     public string KeyHash { get; set; } = "";
     public ServerStatus Status { get; set; } = ServerStatus.Pending;
     public DateTimeOffset? LastSeenAt { get; set; }
+    public DateTimeOffset? LastHeartbeatAt { get; set; }
     public List<string> Detected { get; set; } = [];
     public List<string> Guards { get; set; } = [];
     public Dictionary<string, string> Capabilities { get; set; } = [];

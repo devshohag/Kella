@@ -31,7 +31,8 @@ public static class IncidentNumberAllocator
                 await db.SaveChangesAsync(ct);
                 return;
             }
-            catch (DbUpdateException) when (attempt < 4)
+            catch (DbUpdateException ex) when (attempt < 4 &&
+                ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
             {
                 // Unique constraint violation on (organization_id, number) under concurrency; retry with new number
                 db.Entry(incident).State = EntityState.Added;

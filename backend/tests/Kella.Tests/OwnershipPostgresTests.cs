@@ -69,6 +69,7 @@ public sealed class OwnershipPostgresTests
             var oldServer = await ownerDb.Servers.IgnoreQueryFilters().SingleAsync(s => s.Id == server.Id);
             oldServer.Status = ServerStatus.Online;
             oldServer.LastSeenAt = DateTimeOffset.UtcNow.AddHours(-1);
+            oldServer.LastHeartbeatAt = oldServer.LastSeenAt;
             ownerDb.EnrollmentKeys.Add(new EnrollmentKey
             {
                 OrganizationId = first.Id, KeyHash = Kella.Infrastructure.Security.Tokens.Hash(enrollment),

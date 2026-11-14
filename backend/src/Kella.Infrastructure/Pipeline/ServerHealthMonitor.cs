@@ -11,19 +11,22 @@ using Microsoft.Extensions.Logging;
 namespace Kella.Infrastructure.Pipeline;
 
 /// <summary>
-/// Marks servers offline when no event has arrived within the configured window and opens one
-/// <c>server.down</c> incident per outage (SPEC §9, §12). Recovery is handled at ingest.
+/// Tracks heartbeat freshness and opens one <c>server.down</c> incident per outage.
 /// </summary>
 public sealed class ServerHealthMonitor(
     IServiceScopeFactory scopes,
     IConfiguration config,
-    ILogger<ServerHealthMonitor> log) : BackgroundService
+    ILogger<ServerHealthMonitor> log,
+    TimeProvider? clock = null) : BackgroundService
 {
     public TimeSpan CheckInterval => TimeSpan.FromSeconds(
         Math.Max(1, config.GetValue("Kella:Monitoring:CheckIntervalSeconds", 30)));
 
     public TimeSpan DownAfter => TimeSpan.FromSeconds(
         Math.Max(1, config.GetValue("Kella:Monitoring:DownAfterSeconds", 180)));
+
+    public TimeSpan DegradedAfter => TimeSpan.FromSeconds(Math.Clamp(
+        config.GetValue("Kella:Monitoring:DegradedAfterSeconds", 120), 0, Math.Max(0, DownAfter.TotalSeconds - 1)));
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -56,7 +59,9 @@ public sealed class ServerHealthMonitor(
             organizations = await db.Organizations.Where(o => o.DisabledAt == null).Select(o => o.Id).ToListAsync(ct);
         }
 
-        var cutoff = DateTimeOffset.UtcNow - DownAfter;
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
+        var cutoff = now - DownAfter;
+        var warningCutoff = now - DegradedAfter;
         var opened = 0;
 
         foreach (var organizationId in organizations)
@@ -66,15 +71,48 @@ public sealed class ServerHealthMonitor(
             var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
             var router = scope.ServiceProvider.GetRequiredService<IAlertRouter>();
 
-            var stale = await db.Servers
-                .Where(s => s.Status == ServerStatus.Online && s.LastSeenAt != null && s.LastSeenAt < cutoff)
+            var candidates = await db.Servers.Where(s =>
+                (s.Status == ServerStatus.Online && (s.LastHeartbeatAt ?? s.CreatedAt) <= warningCutoff) ||
+                (s.Status == ServerStatus.Pending && ((s.LastHeartbeatAt ?? s.CreatedAt) <= warningCutoff || s.LastHeartbeatAt != null)) ||
+                (s.Status == ServerStatus.Degraded && ((s.LastHeartbeatAt ?? s.CreatedAt) <= cutoff || s.LastHeartbeatAt > warningCutoff)) ||
+                (s.Status == ServerStatus.Offline && s.LastHeartbeatAt > warningCutoff))
                 .ToListAsync(ct);
 
-            foreach (var server in stale)
+            foreach (var server in candidates)
             {
-                var now = DateTimeOffset.UtcNow;
-                server.Status = ServerStatus.Offline;
+                var heartbeat = server.LastHeartbeatAt;
+                var reference = heartbeat ?? server.CreatedAt;
+                var status = reference <= cutoff ? ServerStatus.Offline :
+                    reference <= warningCutoff ? ServerStatus.Degraded : ServerStatus.Online;
+                if (status == server.Status) continue;
+                server.Status = status;
                 server.UpdatedAt = now;
+                if (status != ServerStatus.Offline)
+                {
+                    var recovered = new List<Incident>();
+                    if (status == ServerStatus.Online && heartbeat is { } fresh)
+                    {
+                        recovered = await db.Incidents.Where(i => i.ServerId == server.Id && i.Subtype == "server.down" &&
+                            i.Status != IncidentStatus.Resolved).ToListAsync(ct);
+                        foreach (var recovery in recovered)
+                        {
+                            recovery.Status = IncidentStatus.Resolved;
+                            recovery.ResolvedAt = now;
+                            recovery.UpdatedAt = now;
+                            recovery.Summary += $"\nHeartbeat received for {fresh:u}.";
+                            db.AuditLog.Add(new AuditEntry
+                            {
+                                OrganizationId = organizationId, ActorType = "system", ActorId = "server.down",
+                                Verb = "incident.resolved", Target = $"incident:{recovery.Id}",
+                                DataJson = System.Text.Json.JsonSerializer.Serialize(new { heartbeatAt = fresh }),
+                            });
+                        }
+                    }
+                    try { await db.SaveChangesAsync(ct); }
+                    catch (DbUpdateConcurrencyException) { db.ChangeTracker.Clear(); continue; }
+                    foreach (var recovery in recovered) await router.RouteAsync(recovery, ct);
+                    continue;
+                }
 
                 var alreadyOpen = await db.Incidents.AnyAsync(i =>
                     i.ServerId == server.Id &&
@@ -82,7 +120,8 @@ public sealed class ServerHealthMonitor(
                     i.Status != IncidentStatus.Resolved, ct);
                 if (alreadyOpen)
                 {
-                    await db.SaveChangesAsync(ct);
+                    try { await db.SaveChangesAsync(ct); }
+                    catch (DbUpdateConcurrencyException) { db.ChangeTracker.Clear(); }
                     continue;
                 }
 
@@ -94,7 +133,9 @@ public sealed class ServerHealthMonitor(
                     Subtype = "server.down",
                     Severity = Severity.Down,
                     Title = $"Server {server.Name} stopped reporting",
-                    Summary = $"No heartbeat from {server.Name} since {server.LastSeenAt:u}.",
+                    Summary = heartbeat is { } last
+                        ? $"No heartbeat from {server.Name} since {last:u}."
+                        : $"No heartbeat received from {server.Name}.",
                     OpenedAt = now,
                 };
                 db.Findings.Add(new Finding
@@ -109,6 +150,7 @@ public sealed class ServerHealthMonitor(
                     {
                         ["server"] = server.Name,
                         ["lastSeenAt"] = server.LastSeenAt?.ToString("O") ?? "",
+                        ["lastHeartbeatAt"] = heartbeat?.ToString("O") ?? "",
                     },
                     FirstSeen = now,
                     LastSeen = now,
@@ -122,7 +164,8 @@ public sealed class ServerHealthMonitor(
                     Verb = "incident.opened",
                     Target = $"incident:{incident.Id}",
                 });
-                await IncidentNumberAllocator.SaveIncidentWithRetryAsync(db, incident, ct);
+                try { await IncidentNumberAllocator.SaveIncidentWithRetryAsync(db, incident, ct); }
+                catch (DbUpdateConcurrencyException) { db.ChangeTracker.Clear(); continue; }
 
                 log.LogWarning("INC-{Number}: {Title}", incident.Number, incident.Title);
                 await router.RouteAsync(incident, ct);

@@ -20,6 +20,7 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         b.UseEnvironment("Development");
         b.UseSetting("ConnectionStrings:Postgres", ""); // in-memory database
         b.UseSetting("Kella:RunPipelineInApi", "true");
+        b.UseSetting("Kella:Monitoring:CheckIntervalSeconds", "3600");
         b.UseSetting("Kella:Jwt:Key", "kella-testing-only-signing-key-32b");
         b.UseSetting("Kella:Jwt:SecureCookies", "false");
         b.UseSetting("Kella:Seed:OwnerPassword", "test-owner-password");
@@ -36,6 +37,61 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", enrolled.AgentToken);
         client.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
         return (client, enrolled);
+    }
+
+    [Fact]
+    public async Task Health_requires_fresh_heartbeats_and_records_one_recovery()
+    {
+        var (client, enrolled) = await EnrollAsync();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var orgId = await db.Servers.IgnoreQueryFilters().Where(s => s.Id == enrolled.ServerId)
+            .Select(s => s.OrganizationId).SingleAsync();
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(orgId);
+        var start = DateTimeOffset.UtcNow.AddSeconds(-10);
+        var clock = new HealthClock(start);
+        var monitor = ActivatorUtilities.CreateInstance<Kella.Infrastructure.Pipeline.ServerHealthMonitor>(
+            _factory.Services, clock);
+
+        async Task SendAsync(string type, DateTimeOffset timestamp)
+        {
+            var batch = new EventBatch("test", enrolled.ServerId, DateTimeOffset.UtcNow,
+                [new(Guid.NewGuid().ToString("N"), timestamp, "server", type, "info", null, null)]);
+            using var response = await client.PostAsJsonAsync("/api/agent/events", batch);
+            response.EnsureSuccessStatusCode();
+        }
+        Task<ServerStatus> StatusAsync() => db.Servers.Where(s => s.Id == enrolled.ServerId)
+            .Select(s => s.Status).SingleAsync();
+
+        Assert.Equal(ServerStatus.Pending, await StatusAsync());
+        await SendAsync("server.heartbeat", start.AddMinutes(-5));
+        await monitor.CheckOnceAsync(default);
+        Assert.Equal(ServerStatus.Offline, await StatusAsync());
+        await SendAsync("server.ssh_auth_failed", start);
+        await monitor.CheckOnceAsync(default);
+        Assert.Equal(ServerStatus.Offline, await StatusAsync());
+        await SendAsync("server.heartbeat", start);
+        await monitor.CheckOnceAsync(default);
+        Assert.Equal(ServerStatus.Online, await StatusAsync());
+        var outage = await db.Incidents.AsNoTracking().SingleAsync(i => i.ServerId == enrolled.ServerId);
+        Assert.Equal(IncidentStatus.Resolved, outage.Status);
+        await monitor.CheckOnceAsync(default);
+        Assert.Equal(1, await db.AuditLog.CountAsync(a => a.Verb == "incident.resolved" && a.Target == $"incident:{outage.Id}"));
+        Assert.Equal(1, await db.AlertDeliveries.CountAsync(a => a.IncidentId == outage.Id &&
+            a.Severity == Severity.Info && a.Channel == "dashboard"));
+        clock.Now = start.AddMinutes(2);
+        await monitor.CheckOnceAsync(default);
+        Assert.Equal(ServerStatus.Degraded, await StatusAsync());
+        clock.Now = start.AddMinutes(3);
+        await monitor.CheckOnceAsync(default);
+        Assert.Equal(ServerStatus.Offline, await StatusAsync());
+        Assert.Equal(2, await db.Incidents.CountAsync(i => i.ServerId == enrolled.ServerId && i.Subtype == "server.down"));
+    }
+
+    private sealed class HealthClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     [Fact]

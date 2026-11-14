@@ -27,11 +27,12 @@ export interface ServerListItem {
   id: string
   name: string
   publicIp: string | null
-  status: 'Pending' | 'Online' | 'Offline' | 'Disabled'
+  status: 'Pending' | 'Online' | 'Offline' | 'Disabled' | 'Degraded'
   detected: string[]
   capabilities?: Record<string, string>
   guards: string[]
   lastSeenAt: string | null
+  lastHeartbeatAt?: string | null
 }
 
 export interface HostMetrics {

@@ -175,8 +175,8 @@ export function Servers() {
                     {(session.data?.role === 'Owner' || session.data?.role === 'Admin') && <ServerDiagnostics server={s} />}
                   </td>
                   <td>{s.guards.map((g) => <span key={g} className="chip guard">{g}</span>)}</td>
-                  <td><span className={`pill ${s.status === 'Online' ? 'ok' : s.status === 'Offline' ? 'crit' : ''}`}>{s.status}</span></td>
-                  <td className="cap">{timeAgo(s.lastSeenAt)}</td>
+                  <td><span className={`pill ${s.status === 'Online' ? 'ok' : s.status === 'Offline' ? 'crit' : s.status === 'Degraded' ? 'warn' : ''}`}>{s.status}</span></td>
+                  <td className="cap">{timeAgo(s.lastSeenAt)}<br />Heartbeat {s.lastHeartbeatAt ? timeAgo(s.lastHeartbeatAt) : 'pending'}</td>
                 </tr>
               ))}
             </tbody>

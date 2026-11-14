@@ -44,8 +44,10 @@ public sealed class AlertRouter(
             .Where(d => d.IncidentId == incident.Id && d.Status == "sent")
             .OrderBy(d => d.CreatedAt)
             .ToListAsync(ct);
+        var recovery = incident.Subtype == "server.down" && incident.Status == IncidentStatus.Resolved;
 
-        if (priorDeliveries.Count > 0)
+        if (recovery && priorDeliveries.Any(d => d.Severity == Severity.Info)) return;
+        if (!recovery && priorDeliveries.Count > 0)
         {
             var maxPriorSeverity = priorDeliveries.Max(d => d.Severity ?? Severity.Info);
             bool severityIncreased = incident.Severity > maxPriorSeverity;
@@ -72,8 +74,8 @@ public sealed class AlertRouter(
         var message = new AlertMessage(
             incident.Id,
             incident.Number,
-            incident.Severity,
-            incident.Title,
+            recovery ? Severity.Info : incident.Severity,
+            recovery ? $"Server {server?.Name ?? "reporting agent"} resumed reporting" : incident.Title,
             BuildBody(incident, server),
             approvals);
 
@@ -82,7 +84,7 @@ public sealed class AlertRouter(
             if (raw.Equals("dashboard", StringComparison.OrdinalIgnoreCase))
             {
                 var d = Delivery(incident, "dashboard", "dashboard", "sent");
-                d.Severity = incident.Severity;
+                d.Severity = message.Severity;
                 d.ActionIds = pendingActionIds;
                 db.AlertDeliveries.Add(d);
                 continue;
@@ -92,7 +94,7 @@ public sealed class AlertRouter(
             {
                 log.LogWarning("Unknown alert channel {Channel} for INC-{Number}", raw, incident.Number);
                 var d = Delivery(incident, raw, "(unknown channel)", "skipped");
-                d.Severity = incident.Severity;
+                d.Severity = message.Severity;
                 d.ActionIds = pendingActionIds;
                 db.AlertDeliveries.Add(d);
                 continue;
@@ -105,7 +107,7 @@ public sealed class AlertRouter(
                 // only ships Telegram. Keep the row so the UI can show what is not configured yet.
                 log.LogWarning("Alert channel {Channel} is not implemented yet (INC-{Number})", raw, incident.Number);
                 var d = Delivery(incident, raw, "(not implemented)", "skipped");
-                d.Severity = incident.Severity;
+                d.Severity = message.Severity;
                 d.ActionIds = pendingActionIds;
                 db.AlertDeliveries.Add(d);
                 continue;
@@ -116,7 +118,7 @@ public sealed class AlertRouter(
             {
                 log.LogWarning("No {Channel} recipient configured for INC-{Number}", raw, incident.Number);
                 var d = Delivery(incident, raw, "(no recipient)", "skipped");
-                d.Severity = incident.Severity;
+                d.Severity = message.Severity;
                 d.ActionIds = pendingActionIds;
                 db.AlertDeliveries.Add(d);
                 continue;
@@ -125,7 +127,7 @@ public sealed class AlertRouter(
             foreach (var recipient in recipients)
             {
                 var delivery = Delivery(incident, raw, recipient.Email, "pending");
-                delivery.Severity = incident.Severity;
+                delivery.Severity = message.Severity;
                 delivery.ActionIds = pendingActionIds;
                 delivery.ChatId = kind == AlertChannelKind.Telegram ? recipient.TelegramChatId : null;
                 db.AlertDeliveries.Add(delivery);

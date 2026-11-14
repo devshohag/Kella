@@ -42,7 +42,7 @@ public class IncidentTypeFamilyTests : IClassFixture<WebApplicationFactory<Progr
             OrganizationId = org.Id,
             Name = "srv-down-test",
             Status = ServerStatus.Online,
-            LastSeenAt = DateTimeOffset.UtcNow.AddMinutes(-10) // Stale cutoff is 3 mins
+            LastHeartbeatAt = DateTimeOffset.UtcNow.AddMinutes(-10) // Stale cutoff is 3 mins
         };
         db.Servers.Add(server);
 
@@ -88,7 +88,7 @@ public class IncidentTypeFamilyTests : IClassFixture<WebApplicationFactory<Progr
             OrganizationId = org.Id,
             Name = "srv-down-duplicate",
             Status = ServerStatus.Online,
-            LastSeenAt = DateTimeOffset.UtcNow.AddMinutes(-10)
+            LastHeartbeatAt = DateTimeOffset.UtcNow.AddMinutes(-10)
         };
         db.Servers.Add(server);
         db.Incidents.Add(new Incident

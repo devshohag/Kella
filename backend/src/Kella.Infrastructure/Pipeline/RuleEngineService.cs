@@ -175,7 +175,7 @@ public sealed class RuleEngineService(
         {
             var openIncidents = await scopedIncidents.Where(i => i.Status != IncidentStatus.Resolved &&
                 i.OpenedAt >= twoHoursAgo).OrderByDescending(i => i.OpenedAt).ToListAsync(ct);
-            incident = openIncidents.FirstOrDefault(i => !HostUsageRule.IsHostUsage(i.Type) &&
+            incident = openIncidents.FirstOrDefault(i => i.Subtype != "server.down" && !HostUsageRule.IsHostUsage(i.Type) &&
                 !i.Type.StartsWith(EventTypes.ServiceDown + ":", StringComparison.Ordinal) &&
                 (i.Type == family || i.Type.StartsWith(family + ".")));
         }

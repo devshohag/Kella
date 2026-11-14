@@ -78,7 +78,7 @@ public static class AgentEndpoints
             PublicIp = req.PublicIp,
             AgentVersion = req.AgentVersion,
             KeyHash = Tokens.Hash(token),
-            Status = ServerStatus.Online,
+            Status = ServerStatus.Pending,
             LastSeenAt = DateTimeOffset.UtcNow,
         };
         db.Servers.Add(server);
@@ -135,6 +135,7 @@ public static class AgentEndpoints
         var stored = (await db.EventReceipts.Where(r => ids.Contains(r.Id)).Select(r => r.Id).ToListAsync(ct)).ToHashSet();
         stored.UnionWith(await db.Events.Where(e => e.ServerId == server.Id && ids.Contains(e.Id)).Select(e => e.Id).ToListAsync(ct));
         var accepted = 0;
+        DateTimeOffset? heartbeatAt = null;
         foreach (var e in batch.Events)
         {
             if (!stored.Add(EventIdentity(server.Id, e.Id))) continue;
@@ -151,6 +152,9 @@ public static class AgentEndpoints
                 Attrs = e.Attrs ?? [],
             };
             EventAttribution.Apply(evt, assets);
+            if (evt.Type == EventTypes.ServerHeartbeat && evt.Ts <= now &&
+                (heartbeatAt is null || evt.Ts > heartbeatAt))
+                heartbeatAt = evt.Ts;
             db.Events.Add(evt);
             db.EventReceipts.Add(new EventReceipt
             {
@@ -161,10 +165,16 @@ public static class AgentEndpoints
         }
 
         var tracked = await db.Servers.FirstAsync(s => s.Id == server.Id, ct);
-        tracked.LastSeenAt = DateTimeOffset.UtcNow;
-        tracked.Status = ServerStatus.Online;
+        if (tracked.LastSeenAt is null || tracked.LastSeenAt < now)
+            tracked.LastSeenAt = now;
+        if (heartbeatAt is { } sample && (tracked.LastHeartbeatAt is null || sample > tracked.LastHeartbeatAt))
+            tracked.LastHeartbeatAt = sample;
         tracked.AgentVersion = batch.AgentVersion;
         try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Problem("Concurrent server update. Retry the batch.", statusCode: 503);
+        }
         catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
         {
             return Results.Problem("Concurrent event upload. Retry the batch.", statusCode: 503);

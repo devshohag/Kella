@@ -60,6 +60,9 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
 
         b.Entity<Server>().ToTable("servers").HasIndex(x => x.KeyHash);
         b.Entity<Server>().Property(x => x.KeyHash).IsConcurrencyToken();
+        b.Entity<Server>().Property(x => x.Status).IsConcurrencyToken();
+        b.Entity<Server>().Property(x => x.LastHeartbeatAt).IsConcurrencyToken();
+        b.Entity<Server>().Property(x => x.LastSeenAt).IsConcurrencyToken();
         b.Entity<Server>().PrimitiveCollection(x => x.Detected).HasColumnType("jsonb");
         b.Entity<Server>().PrimitiveCollection(x => x.Guards).HasColumnType("text[]");
         b.Entity<Server>().Property(x => x.Capabilities).HasJsonConversion().HasColumnType("jsonb");
