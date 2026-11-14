@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -10,7 +11,7 @@ import (
 
 // activeConfigStatus checks active configuration files in the agent's filesystem.
 // Process arguments are hints and are never passed to a service executable.
-func activeConfigStatus(procRoot string, facts map[string]string, detected []string, postfixDefault func(string) string) {
+func activeConfigStatus(procRoot string, facts map[string]string, detected []string, postfixDefault func(string) string) string {
 	services := make(map[string]string)
 	for _, name := range detected {
 		if name == "nginx" || name == "dovecot" || name == "postfix" {
@@ -18,14 +19,14 @@ func activeConfigStatus(procRoot string, facts map[string]string, detected []str
 		}
 	}
 	if len(services) == 0 {
-		return
+		return ""
 	}
 	processes, err := os.ReadDir(procRoot)
 	if err != nil {
 		for name := range services {
 			facts["service."+name+".active_config_file"] = fileStatus(err)
 		}
-		return
+		return ""
 	}
 	paths := make(map[string]string)
 	postfixDirectoryUnknown := false
@@ -93,6 +94,7 @@ func activeConfigStatus(procRoot string, facts map[string]string, detected []str
 		}
 		paths[service] = path
 	}
+	var postfixDirectory string
 	for service, status := range services {
 		if path, found := paths[service]; found && status == "unsupported" {
 			if service == "postfix" {
@@ -104,6 +106,7 @@ func activeConfigStatus(procRoot string, facts map[string]string, detected []str
 					}
 					if status == "enabled" {
 						postfixBindAddresses(strings.TrimRight(path, "/")+"/main.cf", facts)
+						postfixDirectory = path
 					}
 				}
 			} else {
@@ -112,6 +115,13 @@ func activeConfigStatus(procRoot string, facts map[string]string, detected []str
 		}
 		facts["service."+service+".active_config_file"] = status
 	}
+	return postfixDirectory
+}
+
+// StandardPostfixActive verifies the fixed local configuration used by the queue collector.
+func StandardPostfixActive(ctx context.Context) bool {
+	return strings.TrimRight(activeConfigStatus("/proc", map[string]string{}, []string{"postfix"},
+		postfixDefaultConfig(ctx, runProbe)), "/") == "/etc/postfix"
 }
 
 func sameFileStatus(first, second string) string {

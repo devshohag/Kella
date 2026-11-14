@@ -2,6 +2,7 @@ package parsers
 
 import (
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,7 +38,8 @@ var (
 
 	// Postfix qmgr queued message
 	// e.g., postfix/qmgr[2345]: 4Sxyz91234z: from=<spammer@badtenant.com>, size=4521, nrcpt=50 (queue active)
-	postfixQueued = regexp.MustCompile(`postfix/qmgr\[\d+\]: ([A-Za-z0-9]+): from=<([^>]*)>, size=(\d+), nrcpt=(\d+)`)
+	postfixQueued  = regexp.MustCompile(`postfix/qmgr\[\d+\]: ([A-Za-z0-9]+): from=<([^>]*)>, size=(\d+), nrcpt=(\d+)`)
+	postfixRemoved = regexp.MustCompile(`postfix/qmgr\[\d+\]: ([A-Za-z0-9]+): removed$`)
 )
 
 type queueEntry struct {
@@ -49,12 +51,14 @@ type queueEntry struct {
 type MailParser struct {
 	mu         sync.Mutex
 	queueUsers map[string]queueEntry
+	queued     map[string]time.Time
 }
 
 // NewMailParser creates a new MailParser instance.
 func NewMailParser() *MailParser {
 	return &MailParser{
 		queueUsers: make(map[string]queueEntry),
+		queued:     make(map[string]time.Time),
 	}
 }
 
@@ -67,6 +71,13 @@ func ParseMailLine(line string, now time.Time) *model.Event {
 
 // Parse processes a single log line with queue tracking.
 func (p *MailParser) Parse(line string, now time.Time) *model.Event {
+	if m := postfixRemoved.FindStringSubmatch(line); m != nil {
+		p.mu.Lock()
+		delete(p.queueUsers, m[1])
+		delete(p.queued, m[1])
+		p.mu.Unlock()
+		return nil
+	}
 	if m := postfixSmtpdSaslUser.FindStringSubmatch(line); m != nil {
 		p.mu.Lock()
 		if len(p.queueUsers) >= 10000 {
@@ -83,7 +94,7 @@ func (p *MailParser) Parse(line string, now time.Time) *model.Event {
 			}
 		}
 		p.queueUsers[m[1]] = queueEntry{
-			saslUser: m[2],
+			saslUser: strings.ToLower(strings.TrimSpace(m[2])),
 			ts:       now,
 		}
 		p.mu.Unlock()
@@ -166,6 +177,24 @@ func (p *MailParser) Parse(line string, now time.Time) *model.Event {
 		}
 
 		p.mu.Lock()
+		if seen, ok := p.queued[queueID]; ok && now.Sub(seen) >= 0 && now.Sub(seen) <= 10*time.Minute {
+			p.mu.Unlock()
+			return nil
+		}
+		if len(p.queued) >= 10_000 {
+			for id, seen := range p.queued {
+				if now.Sub(seen) > 10*time.Minute {
+					delete(p.queued, id)
+				}
+			}
+			if len(p.queued) >= 10_000 {
+				for id := range p.queued {
+					delete(p.queued, id)
+					break
+				}
+			}
+		}
+		p.queued[queueID] = now
 		entry, found := p.queueUsers[queueID]
 		if found {
 			delete(p.queueUsers, queueID)
@@ -174,7 +203,7 @@ func (p *MailParser) Parse(line string, now time.Time) *model.Event {
 
 		authenticated := "false"
 		var saslUser string
-		if found && now.Sub(entry.ts) <= 10*time.Minute {
+		if found && now.Sub(entry.ts) >= 0 && now.Sub(entry.ts) <= 10*time.Minute {
 			authenticated = "true"
 			saslUser = entry.saslUser
 		}

@@ -102,6 +102,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	mailParser := parsers.NewMailParser()
 	start(func(ctx context.Context) { a.followLog(ctx, a.mailLog, mailParser.Parse) })
+	if a.mailLog != "" {
+		start(a.mailQueueLoop)
+	}
 
 	<-ctx.Done()
 	wg.Wait()

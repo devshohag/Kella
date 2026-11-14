@@ -9,6 +9,23 @@ import (
 	"github.com/devshohag/kella/agent/internal/model"
 )
 
+func TestMailQueueReactivationAndRemoval(t *testing.T) {
+	parser := NewMailParser()
+	now := time.Now()
+	queue := "postfix/qmgr[2345]: 4Sxyz91234z: from=<mailbox@example.test>, size=4521, nrcpt=1 (queue active)"
+	parser.Parse("postfix/smtpd[4512]: 4Sxyz91234z: client=unknown[198.51.100.55], sasl_method=PLAIN, sasl_username=MAILBOX@Example.Test", now)
+	if event := parser.Parse(queue, now.Add(time.Second)); event == nil || event.Attrs["sasl_username"] != "mailbox@example.test" {
+		t.Fatalf("unexpected authenticated event: %+v", event)
+	}
+	if event := parser.Parse(queue, now.Add(time.Minute)); event != nil {
+		t.Fatalf("queue reactivation emitted a duplicate: %+v", event)
+	}
+	parser.Parse("postfix/qmgr[2345]: 4Sxyz91234z: removed", now.Add(2*time.Minute))
+	if event := parser.Parse(queue, now.Add(3*time.Minute)); event == nil || event.Attrs["authenticated"] != "false" {
+		t.Fatalf("queue ID reused after removal should start fresh: %+v", event)
+	}
+}
+
 func TestParseMailLine(t *testing.T) {
 	now := time.Date(2026, 11, 8, 2, 14, 0, 0, time.UTC)
 
@@ -95,7 +112,7 @@ func TestParseMailLine(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			ev := ParseMailLine(tc.line, now)
+			ev := NewMailParser().Parse(tc.line, now)
 			if tc.isNil {
 				if ev != nil {
 					t.Fatalf("expected nil event, got %+v", ev)
@@ -126,9 +143,10 @@ func TestMailLogSample(t *testing.T) {
 	defer f.Close()
 
 	counts := map[string]int{}
+	parser := NewMailParser()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		if ev := ParseMailLine(sc.Text(), time.Now()); ev != nil {
+		if ev := parser.Parse(sc.Text(), time.Now()); ev != nil {
 			counts[ev.Type]++
 		}
 	}
