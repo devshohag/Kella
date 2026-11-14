@@ -3,12 +3,14 @@ using Kella.Core.Domain;
 using Kella.Core.Events;
 using Kella.Infrastructure;
 using Kella.Infrastructure.Data;
+using Kella.Infrastructure.Pipeline;
 using Microsoft.EntityFrameworkCore;
 
 namespace Kella.Api.Endpoints;
 
 public sealed record AlertRouteInput(string Severity, List<string> Channels);
 public sealed record AlertSettingsInput(List<AlertRouteInput> Routes);
+public sealed record MailSendingIpInput(string? Address);
 
 public static class GuardEndpoints
 {
@@ -22,7 +24,7 @@ public static class GuardEndpoints
     {
         var g = app.MapGroup("/api").AddEndpointFilter<RequireOrgFilter>();
         if (requireAuth) g.RequireAuthorization();
-        g.MapGet("/guards/{module}", async (string module, KellaDbContext db, CancellationToken ct) =>
+        g.MapGet("/guards/{module}", async (string module, KellaDbContext db, OrgContext org, CancellationToken ct) =>
         {
             if (module is not ("mail" or "web" or "voice")) return Results.NotFound();
             var since = DateTimeOffset.UtcNow.AddHours(-24);
@@ -35,6 +37,10 @@ public static class GuardEndpoints
                 module == "mail" ? a.Kind == AssetKind.Mailbox || a.Kind == AssetKind.Domain :
                 a.Kind == (module == "web" ? AssetKind.Site : AssetKind.SipTrunk)).ToListAsync(ct);
             var reputation = module == "mail" ? await db.IpReputations.AsNoTracking().ToListAsync(ct) : [];
+            var mailSettings = module == "mail"
+                ? await db.Organizations.AsNoTracking().Where(o => o.Id == org.OrganizationId)
+                    .Select(o => o.Settings).SingleOrDefaultAsync(ct)
+                : null;
             var authEvidence = module == "mail"
                 ? events.Where(e => ((e.Type is EventTypes.MailAuthFailed or EventTypes.MailAuthSucceeded) &&
                     !string.IsNullOrWhiteSpace(e.Attrs.GetValueOrDefault("user"))) ||
@@ -57,6 +63,7 @@ public static class GuardEndpoints
                     logSource = s.Capabilities.GetValueOrDefault("source.mail_log"),
                     authIdentityObservedAt = authEvidence?[s.Id].FirstOrDefault()?.Ts,
                     reportedPublicIp = s.PublicIp,
+                    smtpSendingIp = mailSettings?.GetValueOrDefault(MailSendingAddress.Key(s.Id)),
                     smtpBindV4 = s.Capabilities.GetValueOrDefault("ip.postfix.smtp_bind_v4"),
                     smtpBindV6 = s.Capabilities.GetValueOrDefault("ip.postfix.smtp_bind_v6"),
                 } : null,
@@ -70,6 +77,24 @@ public static class GuardEndpoints
             return Results.Ok(new { routes, supportedChannels = new[] { "dashboard", "telegram" } });
         });
         var admin = g.MapGroup("").AddEndpointFilter<AdminFilter>();
+        admin.MapPut("/servers/{id:guid}/mail-sending-ip", async (Guid id, MailSendingIpInput input, KellaDbContext db,
+            OrgContext org, HttpContext http, CancellationToken ct) =>
+        {
+            if (!await db.Servers.AnyAsync(s => s.Id == id, ct)) return Results.NotFound();
+            var address = input.Address is null ? null : MailSendingAddress.Parse(input.Address);
+            if (input.Address is not null && address is null)
+                return Results.Problem("Enter one unicast SMTP sending IP address.", statusCode: 400);
+            var organization = await db.Organizations.SingleAsync(o => o.Id == org.OrganizationId, ct);
+            var key = MailSendingAddress.Key(id);
+            if (organization.Settings.GetValueOrDefault(key) == address) return Results.NoContent();
+            if (address is null) organization.Settings.Remove(key);
+            else organization.Settings[key] = address;
+            TenantEndpoints.Audit(db, organization.Id, http, "mail.sending_ip_updated", $"server:{id}",
+                System.Text.Json.JsonSerializer.Serialize(new { address }));
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+            return Results.NoContent();
+        }).RequireAuthorization();
         admin.MapPut("/settings/alerts", async (AlertSettingsInput input, KellaDbContext db, OrgContext org, HttpContext http, CancellationToken ct) =>
         {
             var allowed = new[] { "dashboard", "telegram", "email", "whatsapp", "voice" };

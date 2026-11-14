@@ -130,6 +130,7 @@ export interface GuardData {
     logSource: string | null
     authIdentityObservedAt: string | null
     reportedPublicIp: string | null
+    smtpSendingIp?: string | null
     smtpBindV4: string | null
     smtpBindV6: string | null
   } | null }[]
@@ -218,6 +219,8 @@ export const api = {
     `/api/servers/${id}/diagnostics/${actionId}`),
   server: (id: string) => request<ServerListItem>(`/api/servers/${id}`),
   serverMetrics: (id: string) => request<HostMetrics[]>(`/api/servers/${id}/metrics`),
+  setMailSendingIp: (id: string, address: string | null) => request<void>(`/api/servers/${id}/mail-sending-ip`,
+    { method: 'PUT', body: JSON.stringify({ address }) }),
   serverFileChanges: (id: string) => request<FileChangeItem[]>(`/api/servers/${id}/file-changes`),
   serverPackageUpdates: async (id: string) => (await request<{ ts: string; total: number; security: number } | undefined>(
     `/api/servers/${id}/package-updates`)) ?? null,

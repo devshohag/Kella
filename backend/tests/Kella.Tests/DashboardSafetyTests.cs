@@ -178,6 +178,22 @@ public sealed class DashboardSafetyTests : IDisposable
         Assert.Equal("192.0.2.12", setup[observed.Id].GetProperty("reportedPublicIp").GetString());
         Assert.Equal(System.Text.Json.JsonValueKind.String, setup[observed.Id].GetProperty("authIdentityObservedAt").ValueKind);
         Assert.Equal(System.Text.Json.JsonValueKind.Null, setup[unverified.Id].GetProperty("authIdentityObservedAt").ValueKind);
+        var path = $"/api/servers/{observed.Id}/mail-sending-ip";
+        var sending = new MailSendingIpInput("2001:db8::15");
+        using var denied = await client.PutAsJsonAsync(path, sending);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        await SignInAsync(client, scope.ServiceProvider, new User
+        {
+            OrganizationId = org.Id, Name = "Mail admin", Email = $"{Guid.NewGuid():N}@test.local", Role = UserRole.Admin,
+        });
+        using var invalid = await client.PutAsJsonAsync(path, new MailSendingIpInput("ff02::1"));
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var saved = await client.PutAsJsonAsync(path, sending);
+        Assert.Equal(HttpStatusCode.NoContent, saved.StatusCode);
+        var updated = await client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/guards/mail");
+        var updatedSetup = updated.GetProperty("servers").EnumerateArray()
+            .Single(s => s.GetProperty("id").GetGuid() == observed.Id).GetProperty("mailSetup");
+        Assert.Equal("2001:db8::15", updatedSetup.GetProperty("smtpSendingIp").GetString());
     }
 
     [Fact]
