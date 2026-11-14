@@ -1,6 +1,7 @@
 // Typed client for the dashboard API (SPEC §14). Keep types in sync with backend/src/Kella.Api/Endpoints.
 
 export type Severity = 'Info' | 'Warning' | 'Critical' | 'Down'
+export type SshRuleParameters = { failureThreshold: number; windowMinutes: number; blockTtlSeconds: number }
 export type IncidentStatus = 'Open' | 'Contained' | 'Resolved'
 
 export interface IncidentListItem {
@@ -164,6 +165,9 @@ export const api = {
   saveIpAllowlist: (entries: string[]) => request<void>('/api/settings/actions/ip-allowlist', { method: 'PUT', body: JSON.stringify({ entries }) }),
   rulePolicies: (scope: string) => request<{ code: string; mode: string | null; effectiveMode: string; availableActions: string[]; playbookActions: string[] | null }[]>(
     `/api/settings/actions/rules${scope}`),
+  sshRuleParameters: () => request<SshRuleParameters>('/api/settings/actions/rules/ssh.bruteforce/parameters'),
+  saveSshRuleParameters: (input: SshRuleParameters) => request<void>('/api/settings/actions/rules/ssh.bruteforce/parameters',
+    { method: 'PUT', body: JSON.stringify(input) }),
   setRulePolicy: ({ code, mode, scope }: { code: string; mode: string; scope: string }) => request<void>(
     `/api/settings/actions/rules/${encodeURIComponent(code)}${scope}`,
     { method: 'PUT', body: JSON.stringify({ mode }) }),

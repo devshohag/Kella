@@ -14,7 +14,9 @@ public sealed class SlidingWindowCounter(TimeSpan window, int maxKeys = 4096, in
     private readonly Dictionary<string, Window> _windows = new(StringComparer.Ordinal);
     private readonly LinkedList<string> _recency = new();
 
-    public int Add(string key, DateTimeOffset at)
+    public int Add(string key, DateTimeOffset at) => Add(key, at, window);
+
+    public int Add(string key, DateTimeOffset at, TimeSpan activeWindow)
     {
         lock (_gate)
         {
@@ -26,7 +28,7 @@ public sealed class SlidingWindowCounter(TimeSpan window, int maxKeys = 4096, in
             }
 
             if (at > state.Latest) state.Latest = at;
-            var cutoff = state.Latest - window;
+            var cutoff = state.Latest - activeWindow;
             if (at < cutoff) return 0;
 
             while (state.Hits.TryPeek(out var oldest, out _) && oldest < cutoff)

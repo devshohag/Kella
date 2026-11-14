@@ -62,7 +62,7 @@ public sealed class RuleEngineService(
                 if (organization is null || organization.DisabledAt.HasValue) break;
                 var mode = RulePolicy.Resolve(organization.Settings, rule.Code, evt.WorkspaceId, evt.TenantId);
                 if (mode == RulePolicy.Disabled) continue;
-                var match = rule.Evaluate(evt);
+                var match = Evaluate(rule, evt, organization);
                 if (match is null) continue;
                 if (mode == RulePolicy.AlertOnly) match = match with { Actions = [] };
                 else if (match.Actions.Count > 0)
@@ -120,9 +120,12 @@ public sealed class RuleEngineService(
             foreach (var evt in recent)
                 foreach (var rule in _rules.Where(r => r.EventTypes.Contains(evt.Type) &&
                     RulePolicy.Resolve(organization.Settings, r.Code, evt.WorkspaceId, evt.TenantId) != RulePolicy.Disabled))
-                    rule.Evaluate(evt); // Rebuild window state without emitting findings or actions.
+                    Evaluate(rule, evt, organization); // Rebuild window state without emitting findings or actions.
         }
     }
+
+    private static RuleMatch? Evaluate(IRule rule, KellaEvent evt, Organization organization) =>
+        rule is SshBruteForceRule ssh ? ssh.Evaluate(evt, RulePolicy.SshParameters(organization.Settings)) : rule.Evaluate(evt);
 
     public Task PersistMatchAsync(KellaEvent evt, RuleMatch match, CancellationToken ct = default) =>
         PersistAsync(evt, match, ct);

@@ -18,12 +18,14 @@ public abstract class PerIpFailureRule(int threshold, TimeSpan window, TimeSpan 
 
     public int Threshold => threshold;
 
-    public RuleMatch? Evaluate(KellaEvent evt)
+    public RuleMatch? Evaluate(KellaEvent evt) => Evaluate(evt, threshold, window, blockFor);
+
+    protected RuleMatch? Evaluate(KellaEvent evt, int threshold, TimeSpan window, TimeSpan blockFor)
     {
         if (string.IsNullOrEmpty(evt.SourceIp)) return null;
 
-        var key = $"{evt.OrganizationId}:{evt.ServerId}:{evt.SourceIp}";
-        var count = _counter.Add(key, evt.Ts);
+        var key = $"{evt.OrganizationId}:{evt.ServerId}:{threshold}:{window.Ticks}:{blockFor.Ticks}:{evt.SourceIp}";
+        var count = _counter.Add(key, evt.Ts, window);
         if (count < threshold) return null;
 
         _counter.Reset(key);
@@ -46,16 +48,31 @@ public abstract class PerIpFailureRule(int threshold, TimeSpan window, TimeSpan 
                     ActionKinds.BlockIp,
                     new Dictionary<string, string> { ["ip"] = evt.SourceIp, ["ttlSec"] = ((int)blockFor.TotalSeconds).ToString() },
                     ActionMode.Auto,
-                    $"Block {evt.SourceIp} for {(int)blockFor.TotalHours} hours"),
+                    blockFor.TotalHours >= 1
+                        ? $"Block {evt.SourceIp} for {blockFor.TotalHours:0.##} hours"
+                        : $"Block {evt.SourceIp} for {(int)blockFor.TotalSeconds} seconds"),
             ]);
     }
 }
 
 public sealed class SshBruteForceRule() : PerIpFailureRule(10, TimeSpan.FromMinutes(10), TimeSpan.FromHours(24))
 {
-    public override string Code => "ssh.bruteforce";
+    public const string RuleCode = "ssh.bruteforce";
+    public override string Code => RuleCode;
     public override IReadOnlySet<string> EventTypes { get; } = new HashSet<string> { Events.EventTypes.SshAuthFailed };
     protected override string Describe(KellaEvent evt, int count) => $"SSH password guessing from {evt.SourceIp}";
+
+    public RuleMatch? Evaluate(KellaEvent evt, SshRuleParameters parameters) =>
+        Evaluate(evt, parameters.FailureThreshold, TimeSpan.FromMinutes(parameters.WindowMinutes),
+            TimeSpan.FromSeconds(parameters.BlockTtlSeconds));
+}
+
+public sealed record SshRuleParameters(int FailureThreshold, int WindowMinutes, int BlockTtlSeconds)
+{
+    public static SshRuleParameters Default { get; } = new(10, 10, 86_400);
+
+    public bool IsValid() => FailureThreshold is >= 1 and <= 4096 && WindowMinutes is >= 1 and <= 120 &&
+        BlockTtlSeconds is >= 1 and <= 86_400;
 }
 
 public sealed class MailBruteForceIpRule() : PerIpFailureRule(10, TimeSpan.FromMinutes(10), TimeSpan.FromHours(24))

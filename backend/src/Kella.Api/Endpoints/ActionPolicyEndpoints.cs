@@ -1,6 +1,7 @@
 using Kella.Infrastructure;
 using Kella.Core;
 using Kella.Core.Actions;
+using Kella.Core.Rules;
 using Kella.Infrastructure.Data;
 using Kella.Infrastructure.Pipeline;
 using Microsoft.EntityFrameworkCore;
@@ -82,6 +83,28 @@ public static class ActionPolicyEndpoints
                 PlaybookActions = organization.Settings.TryGetValue(RulePolicy.PlaybookKey(r.Code, workspaceId, tenantId), out var actions)
                     ? actions.Split(',', StringSplitOptions.RemoveEmptyEntries) : null,
             }));
+        });
+
+        group.MapGet("/rules/ssh.bruteforce/parameters", async (OrgContext org, KellaDbContext db, CancellationToken ct) =>
+        {
+            var organization = await db.Organizations.AsNoTracking().SingleAsync(o => o.Id == org.OrganizationId, ct);
+            return Results.Ok(RulePolicy.SshParameters(organization.Settings));
+        });
+
+        group.MapPut("/rules/ssh.bruteforce/parameters", async (SshRuleParameters input,
+            OrgContext org, KellaDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            if (!input.IsValid())
+                return Results.Problem("Use 1–4096 failures, a 1–120 minute window, and a block duration of 1–86400 seconds.", statusCode: 400);
+            var organization = await db.Organizations.SingleAsync(o => o.Id == org.OrganizationId, ct);
+            if (RulePolicy.SshParameters(organization.Settings) == input) return Results.NoContent();
+            var value = System.Text.Json.JsonSerializer.Serialize(input);
+            if (input == SshRuleParameters.Default) organization.Settings.Remove(RulePolicy.SshParametersKey);
+            else organization.Settings[RulePolicy.SshParametersKey] = value;
+            TenantEndpoints.Audit(db, organization.Id, http, "rule.parameters_updated", RulePolicy.SshParametersKey, value);
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+            return Results.NoContent();
         });
 
         group.MapPut("/rules/{code}/playbook", async (string code, Guid? workspaceId, Guid? tenantId, PlaybookInput input,

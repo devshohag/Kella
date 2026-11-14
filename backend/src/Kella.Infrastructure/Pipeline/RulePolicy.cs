@@ -1,3 +1,6 @@
+using System.Text.Json;
+using Kella.Core.Rules;
+
 namespace Kella.Infrastructure.Pipeline;
 
 public static class RulePolicy
@@ -6,6 +9,22 @@ public static class RulePolicy
     public const string AlertOnly = "alert-only";
     public const string ApprovalRequired = "approval-required";
     public const string Disabled = "disabled";
+    public const string SshParametersKey = "rules:organization:ssh.bruteforce:parameters";
+
+    public static SshRuleParameters SshParameters(IReadOnlyDictionary<string, string> settings)
+    {
+        if (!settings.TryGetValue(SshParametersKey, out var raw)) return SshRuleParameters.Default;
+        try
+        {
+            var parameters = JsonSerializer.Deserialize<SshRuleParameters>(raw);
+            if (parameters?.IsValid() == true) return parameters;
+        }
+        catch (JsonException)
+        {
+            // Existing settings may have been written by an older or external client.
+        }
+        return SshRuleParameters.Default;
+    }
 
     public static string Key(string code, Guid? workspaceId, Guid? tenantId = null) =>
         tenantId is Guid customer

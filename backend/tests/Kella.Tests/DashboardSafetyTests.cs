@@ -332,6 +332,32 @@ public sealed class DashboardSafetyTests : IDisposable
     }
 
     [Fact]
+    public async Task Ssh_rule_parameters_are_validated_and_limited_to_the_admins_organization()
+    {
+        const string path = "/api/settings/actions/rules/ssh.bruteforce/parameters";
+        using var client = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var org = new Organization { Name = "SSH policy owner" };
+        var other = new Organization { Name = "Other SSH policy owner" };
+        db.AddRange(org, other);
+        await db.SaveChangesAsync();
+        User Account(Organization owner, UserRole role) => new()
+        {
+            OrganizationId = owner.Id, Name = "SSH settings", Email = $"{Guid.NewGuid():N}@test.local", Role = role,
+        };
+        var parameters = new SshRuleParameters(3, 2, 120);
+        await SignInAsync(client, scope.ServiceProvider, Account(org, UserRole.Viewer));
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync(path, parameters)).StatusCode);
+        await SignInAsync(client, scope.ServiceProvider, Account(org, UserRole.Admin));
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync(path, parameters with { WindowMinutes = 121 })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsJsonAsync(path, parameters)).StatusCode);
+        Assert.Equal(parameters, await client.GetFromJsonAsync<SshRuleParameters>(path));
+        await SignInAsync(client, scope.ServiceProvider, Account(other, UserRole.Admin));
+        Assert.Equal(SshRuleParameters.Default, await client.GetFromJsonAsync<SshRuleParameters>(path));
+    }
+
+    [Fact]
     public async Task New_dashboard_reads_are_org_scoped_and_enrollment_watches_the_matching_key()
     {
         var client = _factory.CreateClient();

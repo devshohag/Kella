@@ -1,6 +1,43 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api, type AlertRoute } from '../api'
+import { api, type AlertRoute, type SshRuleParameters } from '../api'
+
+const sshFields = [
+  { key: 'failureThreshold', label: 'Failed logins', max: 4096 },
+  { key: 'windowMinutes', label: 'Window in minutes', max: 120 },
+  { key: 'blockTtlSeconds', label: 'Block duration in seconds', max: 86400 },
+] as const
+
+function SshRuleSettings() {
+  const qc = useQueryClient()
+  const query = useQuery({ queryKey: ['sshRuleParameters'], queryFn: api.sshRuleParameters })
+  const [draft, setDraft] = useState<SshRuleParameters | null>(null)
+  const save = useMutation({
+    mutationFn: api.saveSshRuleParameters,
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['sshRuleParameters'] })
+      setDraft(null)
+    },
+  })
+  const values = draft ?? query.data
+  return <section className="panel">
+    <h2>SSH brute-force detection</h2>
+    {query.isPending && <p role="status">Loading SSH settings…</p>}
+    {query.error && <p role="alert">{query.error.message}</p>}
+    {values && <form onSubmit={event => { event.preventDefault(); if (draft) save.mutate(draft) }}>
+      {sshFields.map(({ key, label, max }) => <label key={key}>{label}
+        <input type="number" required min={1} max={max} value={Number.isNaN(values[key]) ? '' : values[key]}
+          disabled={save.isPending} onChange={event => {
+            setDraft({ ...values, [key]: event.target.valueAsNumber })
+            save.reset()
+          }} />
+      </label>)}
+      <button className="btn primary" disabled={!draft || save.isPending}>Save SSH settings</button>
+    </form>}
+    {save.error && <p role="alert">{save.error.message}</p>}
+    {save.isSuccess && <p role="status">SSH settings saved.</p>}
+  </section>
+}
 
 function RuleSettings() {
   const [scope, setScope] = useState('')
@@ -120,6 +157,7 @@ export function Alerts() {
       {pause.error && <p role="alert">{pause.error.message}</p>}
     </section>}
     {canEdit && <RuleSettings />}
+    {canEdit && <SshRuleSettings />}
     {canEdit && <IpAllowlistSettings />}
     {canEdit && <section className="panel"><h2>Test Telegram</h2><p className="sub">Send a test to the Telegram chat registered on your account.</p><button className="btn" disabled={test.isPending} onClick={() => test.mutate()}>Send test alert</button>{test.error && <p className="error">{test.error.message}</p>}{test.isSuccess && <p role="status">Test alert sent.</p>}</section>}
   </div>
