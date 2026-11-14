@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Kella.Core;
 using Kella.Core.Actions;
 using Kella.Core.Domain;
+using Kella.Core.Events;
 using Kella.Core.Rules;
 using Kella.Infrastructure.Data;
 using Kella.Infrastructure.Security;
@@ -149,30 +150,32 @@ public sealed class RuleEngineService(
 
         var twoHoursAgo = evt.Ts.AddHours(-2);
         var family = match.RuleCode.Contains('.') ? match.RuleCode.Split('.')[0] : match.RuleCode;
-        var hostUsage = HostUsageRule.IsHostUsage(match.RuleCode);
+        var incidentKey = match.IncidentKey ?? (HostUsageRule.IsHostUsage(match.RuleCode) ? match.RuleCode : null);
         if (match.IsRecovery)
         {
-            if (hostUsage) await ResolveHostUsageAsync(db, evt, match, ct);
+            if (incidentKey is not null) await ResolveIncidentAsync(db, evt, match, incidentKey, ct);
             return;
         }
-        if (hostUsage) family = match.RuleCode;
+        if (incidentKey is not null) family = incidentKey;
 
-        // Look for open incident with same server, tenant and type family opened within the last 2 hours
-        var openIncidents = await db.Incidents
+        var scopedIncidents = db.Incidents
             .Where(i => i.ServerId == evt.ServerId &&
                         i.TenantId == evt.TenantId &&
-                        i.WorkspaceId == evt.WorkspaceId &&
-                        i.Status != IncidentStatus.Resolved &&
-                        (hostUsage ? i.Type == match.RuleCode : i.OpenedAt >= twoHoursAgo && !(
-                            i.Type == "server.cpu_high" || i.Type == "server.mem_high" || i.Type == "server.disk_high")))
-            .OrderByDescending(i => i.OpenedAt)
-            .ToListAsync(ct);
-
-        var incident = openIncidents.FirstOrDefault(i =>
-            i.Type == family ||
-            i.Type.StartsWith(family + ".") ||
-            (i.Type.Contains('.') && i.Type.Split('.')[0] == family));
-        if (hostUsage && incident is not null) return;
+                        i.WorkspaceId == evt.WorkspaceId);
+        Incident? incident = null;
+        if (incidentKey is not null)
+        {
+            if (await scopedIncidents.AnyAsync(i => i.Type == incidentKey &&
+                (i.Status != IncidentStatus.Resolved || i.ResolvedAt >= evt.Ts), ct)) return;
+        }
+        else
+        {
+            var openIncidents = await scopedIncidents.Where(i => i.Status != IncidentStatus.Resolved &&
+                i.OpenedAt >= twoHoursAgo).OrderByDescending(i => i.OpenedAt).ToListAsync(ct);
+            incident = openIncidents.FirstOrDefault(i => !HostUsageRule.IsHostUsage(i.Type) &&
+                !i.Type.StartsWith(EventTypes.ServiceDown + ":", StringComparison.Ordinal) &&
+                (i.Type == family || i.Type.StartsWith(family + ".")));
+        }
 
         var isNewIncident = false;
         var severityIncreased = false;
@@ -352,10 +355,10 @@ public sealed class RuleEngineService(
         }
     }
 
-    private static async Task ResolveHostUsageAsync(KellaDbContext db, KellaEvent evt, RuleMatch match, CancellationToken ct)
+    private static async Task ResolveIncidentAsync(KellaDbContext db, KellaEvent evt, RuleMatch match, string incidentKey, CancellationToken ct)
     {
         var incidents = await db.Incidents.Where(i => i.ServerId == evt.ServerId && i.WorkspaceId == evt.WorkspaceId &&
-            i.TenantId == evt.TenantId && i.Type == match.RuleCode && i.Status != IncidentStatus.Resolved &&
+            i.TenantId == evt.TenantId && i.Type == incidentKey && i.Status != IncidentStatus.Resolved &&
             i.OpenedAt <= evt.Ts).ToListAsync(ct);
         if (incidents.Count == 0) return;
         foreach (var incident in incidents)

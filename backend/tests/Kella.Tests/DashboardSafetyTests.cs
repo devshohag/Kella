@@ -5,6 +5,7 @@ using Kella.Api.Auth;
 using Kella.Api.Endpoints;
 using Kella.Core.Domain;
 using Kella.Core.Events;
+using Kella.Core.Rules;
 using Kella.Infrastructure;
 using Kella.Infrastructure.Data;
 using Kella.Infrastructure.Pipeline;
@@ -40,6 +41,43 @@ public sealed class DashboardSafetyTests : IDisposable
         db.AuthSessions.Add(session);
         await db.SaveChangesAsync();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.CreateAccessToken(user, session));
+    }
+
+    [Fact]
+    public async Task Service_recovery_is_scoped_to_the_unit_and_ignores_stale_transitions()
+    {
+        using var client = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var org = new Organization { Name = "Service recovery" };
+        db.Organizations.Add(org);
+        await db.SaveChangesAsync();
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(org.Id);
+        var engine = ActivatorUtilities.CreateInstance<RuleEngineService>(_factory.Services);
+        var rule = new ServiceAvailabilityRule();
+        var now = DateTimeOffset.UtcNow;
+        var server = Guid.NewGuid();
+        async Task TransitionAsync(string type, string service, DateTimeOffset ts)
+        {
+            var evt = new KellaEvent
+            {
+                OrganizationId = org.Id, ServerId = server, Ts = ts, Type = type, Module = "server",
+                Attrs = new() { ["service"] = service },
+            };
+            await engine.PersistMatchAsync(evt, Assert.IsType<Kella.Core.RuleMatch>(rule.Evaluate(evt)));
+        }
+        await TransitionAsync(EventTypes.ServiceDown, "nginx.service", now);
+        await TransitionAsync(EventTypes.ServiceDown, "nginx.service", now);
+        await TransitionAsync(EventTypes.ServiceDown, "postfix.service", now);
+        await TransitionAsync(EventTypes.ServiceUp, "nginx.service", now.AddSeconds(-1));
+        Assert.Equal(2, await db.Incidents.CountAsync(i => i.Status == IncidentStatus.Open));
+        await TransitionAsync(EventTypes.ServiceUp, "nginx.service", now.AddSeconds(10));
+        await TransitionAsync(EventTypes.ServiceDown, "nginx.service", now.AddSeconds(5));
+        var incidents = await db.Incidents.AsNoTracking().ToDictionaryAsync(incident => incident.Type);
+        Assert.Equal(2, incidents.Count);
+        Assert.Equal(IncidentStatus.Resolved, incidents["server.service_down:nginx.service"].Status);
+        Assert.Equal(IncidentStatus.Open, incidents["server.service_down:postfix.service"].Status);
+        Assert.Equal(1, await db.AuditLog.CountAsync(entry => entry.Verb == "incident.resolved"));
     }
 
     [Fact]
