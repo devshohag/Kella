@@ -119,7 +119,14 @@ export interface GuardData {
   events: IncidentEvent[]
   incidents: { id: string; number: number; title: string; severity: Severity; status: IncidentStatus }[]
   assets: Asset[]
-  servers: { id: string; name: string; status: string }[]
+  servers: { id: string; name: string; status: string; mailSetup?: {
+    detected: string[]
+    postfixVersion: string | null
+    dovecotVersion: string | null
+    postfixConfig: string | null
+    dovecotConfig: string | null
+    logSource: string | null
+  } | null }[]
   reputation: { id: string; ip: string; listed: boolean; updatedAt: string }[]
   since: string
 }

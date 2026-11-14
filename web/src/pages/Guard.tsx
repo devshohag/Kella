@@ -12,7 +12,26 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
   return <div className="page"><div><h1>{title}</h1><p className="sub">Recent normalized events, affected customers and open incidents.</p></div>
     {query.error && <p className="error">{query.error.message}</p>}{query.isPending && <p className="cap">Loading activity…</p>}
     {data && <>
-      <section className={`panel ${styles.stats}`}><div><strong>{data.servers.length}</strong>Servers with this guard</div><div><strong>{data.assets.length}</strong>Mapped assets</div><div><strong>{data.incidents.length}</strong>Active incidents</div></section>
+      <section className={`panel ${styles.stats}`}><div><strong>{data.servers.length}</strong>Servers with detected services</div><div><strong>{data.assets.length}</strong>Mapped assets</div><div><strong>{data.incidents.length}</strong>Active incidents</div></section>
+      {module === 'mail' && <section className={`panel ${styles.scroll}`}>
+        <h2>Mail setup</h2>
+        <p className="cap">Configure a readable mail log on the agent and map mailboxes or domains to the correct server.</p>
+        <Link to="/tenants">Manage asset ownership</Link>
+        {data.servers.length === 0 ? <p className="empty">No mail services detected yet.</p> :
+          <table><thead><tr><th>Server</th><th>Detected</th><th>Postfix</th><th>Dovecot</th><th>Mail log</th><th>Mapped assets</th></tr></thead>
+            <tbody>{data.servers.map(server => {
+              const setup = server.mailSetup
+              return <tr key={server.id}>
+                <td>{server.name}</td>
+                <td>{setup?.detected.filter(name => ['postfix', 'dovecot', 'exim'].includes(name)).join(', ') || '—'}</td>
+                <td>{setup?.postfixVersion ?? 'Unverified'} · {setup?.postfixConfig ?? 'Unverified'}</td>
+                <td>{setup?.dovecotVersion ?? 'Unverified'} · {setup?.dovecotConfig ?? 'Unverified'}</td>
+                <td>{setup?.logSource ?? 'Unverified'}</td>
+                <td>{data.assets.filter(asset => asset.serverId === server.id).length}</td>
+              </tr>
+            })}</tbody>
+          </table>}
+      </section>}
       <section className="panel"><h2>Event activity over 24 hours</h2>
         {data.events.length ? <div className={styles.chart} role="img" aria-label="Events per hour, oldest to newest">{buckets.map((count, i) => <div key={i} className={styles.bar} style={{ height: `${Math.max(2, count / max * 100)}%` }} title={`${23 - i} hours ago: ${count} events`} />)}</div> : <p className="empty">No {module} events received in the last 24 hours.</p>}
         <p className="cap">Based on the latest {data.events.length} events, up to 200. Oldest hour on the left.</p>

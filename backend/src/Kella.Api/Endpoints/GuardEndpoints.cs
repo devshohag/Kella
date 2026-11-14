@@ -24,9 +24,23 @@ public static class GuardEndpoints
             var incidents = await db.Incidents.AsNoTracking().Where(i => (i.Type == module || i.Type.StartsWith(module + ".")) && i.Status != IncidentStatus.Resolved)
                 .OrderByDescending(i => i.OpenedAt).Take(50).ToListAsync(ct);
             var servers = await db.Servers.AsNoTracking().ToListAsync(ct);
-            var assets = await db.Assets.AsNoTracking().Where(a => a.Kind == (module == "mail" ? AssetKind.Mailbox : module == "web" ? AssetKind.Site : AssetKind.SipTrunk)).ToListAsync(ct);
+            var assets = await db.Assets.AsNoTracking().Where(a =>
+                module == "mail" ? a.Kind == AssetKind.Mailbox || a.Kind == AssetKind.Domain :
+                a.Kind == (module == "web" ? AssetKind.Site : AssetKind.SipTrunk)).ToListAsync(ct);
             var reputation = module == "mail" ? await db.IpReputations.AsNoTracking().ToListAsync(ct) : [];
-            return Results.Ok(new { events, incidents, assets, reputation, servers = servers.Where(s => s.Guards.Contains(module, StringComparer.OrdinalIgnoreCase)).Select(s => new { s.Id, s.Name, s.Status }), since });
+            return Results.Ok(new { events, incidents, assets, reputation, servers = servers.Where(s => s.Guards.Contains(module, StringComparer.OrdinalIgnoreCase)).Select(s => new
+            {
+                s.Id, s.Name, s.Status,
+                mailSetup = module == "mail" ? new
+                {
+                    s.Detected,
+                    postfixVersion = s.Capabilities.GetValueOrDefault("version.postfix"),
+                    dovecotVersion = s.Capabilities.GetValueOrDefault("version.dovecot"),
+                    postfixConfig = s.Capabilities.GetValueOrDefault("service.postfix.active_config_file"),
+                    dovecotConfig = s.Capabilities.GetValueOrDefault("service.dovecot.active_config_file"),
+                    logSource = s.Capabilities.GetValueOrDefault("source.mail_log"),
+                } : null,
+            }), since });
         });
         g.MapGet("/settings/alerts", async (KellaDbContext db, CancellationToken ct) =>
         {
