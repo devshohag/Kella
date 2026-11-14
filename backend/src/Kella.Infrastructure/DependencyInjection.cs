@@ -54,6 +54,12 @@ public static class DependencyInjection
         services.AddSingleton<IRule>(sp => new MailOutboundSpikeRule(
             baselines: sp.GetRequiredService<IBaselineProvider>(), holdTtlSeconds: holdTtlSeconds));
         services.AddSingleton<IRule>(sp => new MailAccountTakeoverRule(holdTtlSeconds: holdTtlSeconds));
+        services.AddSingleton<IRule>(new HostUsageRule("server.cpu_high", "CPU", metrics => metrics.CpuPct,
+            Math.Clamp(config.GetValue("Kella:HostMetrics:CpuThresholdPct", 90d), 1, 100)));
+        services.AddSingleton<IRule>(new HostUsageRule("server.mem_high", "memory", metrics => metrics.MemPct,
+            Math.Clamp(config.GetValue("Kella:HostMetrics:MemoryThresholdPct", 90d), 1, 100)));
+        services.AddSingleton<IRule>(new HostUsageRule("server.disk_high", "disk", metrics => metrics.DiskPct,
+            Math.Clamp(config.GetValue("Kella:HostMetrics:DiskThresholdPct", 85d), 1, 100)));
 
         services.AddScoped<SenderReleaseService>();
         return services;
