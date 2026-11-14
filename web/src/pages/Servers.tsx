@@ -37,10 +37,9 @@ function buildSteps(server: ServerListItem | null): Step[] {
     return [
       { label: 'Waiting for agent to connect…', status: 'active' },
       { label: 'Detecting services', status: 'waiting' },
-      { label: 'Turning on guards', status: 'waiting' },
+      { label: 'Waiting for heartbeat', status: 'waiting' },
     ]
   }
-  const online = server.status === 'Online'
   const hasDetected = server.detected.length > 0
   return [
     { label: 'Agent connected', status: 'done' },
@@ -48,14 +47,11 @@ function buildSteps(server: ServerListItem | null): Step[] {
       label: hasDetected
         ? `Services found: ${server.detected.join(', ')}`
         : server.guards.length ? 'No additional services found' : 'Detecting services…',
-      status: online && server.guards.length ? 'done' : online ? 'active' : 'waiting',
+      status: server.guards.length ? 'done' : 'active',
     },
     {
-      label:
-        server.guards.length > 0
-          ? `Guards on: ${server.guards.join(', ')}`
-          : 'Turning on guards…',
-      status: online && server.guards.length > 0 ? 'done' : online ? 'active' : 'waiting',
+      label: server.status === 'Online' ? 'Heartbeat received' : `Waiting for heartbeat · ${server.status}`,
+      status: server.status === 'Online' ? 'done' : 'active',
     },
   ]
 }
@@ -125,7 +121,7 @@ export function Servers() {
     <div className="page">
       <div>
         <h1>Servers</h1>
-        <div className="sub">Run one command on a Linux server. Kella finds what is running and turns on the right protection.</div>
+        <div className="sub">Install the Linux agent to report detected services, verified capabilities and server health.</div>
       </div>
 
       <section className="panel">
@@ -163,7 +159,7 @@ export function Servers() {
         {servers.data?.length === 0 && <div className="empty">No servers yet. Create an install command above to add your first one.</div>}
         {!!servers.data?.length && (
           <table>
-            <thead><tr><th>Server</th><th>Detected</th><th>Guards on</th><th>Status</th><th>Last seen</th></tr></thead>
+            <thead><tr><th>Server</th><th>Detected</th><th>Guard candidates</th><th>Status</th><th>Last seen</th></tr></thead>
             <tbody>
               {servers.data.map((s) => (
                 <tr key={s.id}>
