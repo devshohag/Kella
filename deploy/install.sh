@@ -41,7 +41,7 @@ tokenPath: /etc/kella/token
 statePath: /var/lib/kella
 logs:
   auth: auto
-  mail: /var/log/mail.log
+  mail: auto
 actions:
   dryRun: false
   requireSigned: true

@@ -35,6 +35,7 @@ type Agent struct {
 	runner   *actuators.Runner
 	serverID string
 	authLog  string
+	mailLog  string
 
 	queue *queue.Queue
 }
@@ -56,7 +57,8 @@ func New(cfg *config.Config) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{cfg: cfg, api: client.New(cfg.CloudURL, ""), runner: runner, queue: q, authLog: authLog}, nil
+	return &Agent{cfg: cfg, api: client.New(cfg.CloudURL, ""), runner: runner, queue: q, authLog: authLog,
+		mailLog: detect.MailLogPath(cfg.Logs.Mail)}, nil
 }
 
 func (a *Agent) Run(ctx context.Context) error {
@@ -69,7 +71,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.authLog = "journald"
 	}
 	a.runner.CheckSource = func(name string) (string, error) {
-		return detect.CheckSource(name, "/proc", a.authLog, a.cfg.Logs.Mail)
+		return detect.CheckSource(name, "/proc", a.authLog, a.mailLog)
 	}
 	a.runner.FirewallStatePath = filepath.Join(a.cfg.StatePath, "firewall-"+a.serverID+".json")
 	a.runner.FirewallPolicy = a.api.FirewallPolicy
@@ -98,7 +100,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	} else {
 		start(func(ctx context.Context) { a.followLog(ctx, a.authLog, parsers.ParseAuthLine) })
 	}
-	start(func(ctx context.Context) { a.followLog(ctx, a.cfg.Logs.Mail, parsers.ParseMailLine) })
+	mailParser := parsers.NewMailParser()
+	start(func(ctx context.Context) { a.followLog(ctx, a.mailLog, mailParser.Parse) })
 
 	<-ctx.Done()
 	wg.Wait()
@@ -149,7 +152,7 @@ func (a *Agent) ensureEnrolled(ctx context.Context) error {
 
 func (a *Agent) reportFacts(ctx context.Context) {
 	d, g := detect.Run("/proc")
-	capabilities := detect.Capabilities(ctx, d, "/proc", a.authLog, a.cfg.Logs.Mail, a.runner.SenderAccessPath, a.cfg.Actions.DryRun, len(a.runner.PublicKey) != 0)
+	capabilities := detect.Capabilities(ctx, d, "/proc", a.authLog, a.mailLog, a.runner.SenderAccessPath, a.cfg.Actions.DryRun, len(a.runner.PublicKey) != 0)
 	if err := a.api.PutFacts(ctx, model.Facts{Detected: d, Guards: g, Capabilities: capabilities}); err != nil {
 		slog.Warn("report facts", "err", err)
 		return

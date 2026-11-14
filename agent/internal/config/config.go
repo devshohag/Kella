@@ -93,7 +93,7 @@ func Default() *Config {
 		FlushInterval:     5 * time.Second,
 	}
 	c.Logs.Auth = "auto"
-	c.Logs.Mail = "/var/log/mail.log"
+	c.Logs.Mail = "auto"
 	c.Actions.DryRun = true
 	c.Actions.RequireSigned = true
 	c.Actions.MaxBlockedIPs = 5000

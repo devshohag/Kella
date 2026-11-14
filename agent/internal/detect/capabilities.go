@@ -31,13 +31,22 @@ func Capabilities(ctx context.Context, detected []string, procRoot, authLog, mai
 
 // AuthLogPath selects the Linux auth log at startup when configured for auto discovery.
 func AuthLogPath(configured, standard, secure string) string {
+	return resolveLogPath(configured, standard, secure)
+}
+
+// MailLogPath selects a readable conventional mail log when configured for auto discovery.
+func MailLogPath(configured string) string {
+	return resolveLogPath(configured, "/var/log/mail.log", "/var/log/maillog")
+}
+
+func resolveLogPath(configured, primary, secondary string) string {
 	if configured != "auto" {
 		return configured
 	}
-	if status := readable(standard); status != "enabled" && readable(secure) == "enabled" {
-		return secure
+	if readable(primary) != "enabled" && readable(secondary) == "enabled" {
+		return secondary
 	}
-	return standard
+	return primary
 }
 
 func AuthSourceStatus(ctx context.Context, source string) string {
