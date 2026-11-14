@@ -49,6 +49,9 @@ func Load(path string) (*Config, error) {
 	if c.CloudURL == "" {
 		return nil, fmt.Errorf("cloudUrl is required")
 	}
+	if c.HeartbeatInterval <= 0 {
+		return nil, fmt.Errorf("heartbeatInterval must be positive")
+	}
 	return c, nil
 }
 

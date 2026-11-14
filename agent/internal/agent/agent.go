@@ -145,17 +145,27 @@ func (a *Agent) factsLoop(ctx context.Context) {
 }
 
 func (a *Agent) heartbeatLoop(ctx context.Context) {
+	const sampleInterval = 15 * time.Second
 	var cpu collect.CPUSampler
 	cpu.CPUPct() // prime
-	t := time.NewTicker(a.cfg.HeartbeatInterval)
+	deadline := time.Now().Add(a.cfg.HeartbeatInterval)
+	delay := min(sampleInterval, a.cfg.HeartbeatInterval)
+	t := time.NewTimer(delay)
 	defer t.Stop()
+	var window collect.Window
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case now := <-t.C:
 			snap := collect.Take(&cpu)
-			a.push(model.Event{Ts: time.Now().UTC(), Module: "server", Type: model.TypeHeartbeat, Severity: "info", Attrs: snap.Attrs()})
+			window.Add(snap)
+			if !now.Before(deadline) {
+				a.push(model.Event{Ts: now.UTC(), Module: "server", Type: model.TypeHeartbeat, Severity: "info", Attrs: window.Average().Attrs()})
+				window = collect.Window{}
+				deadline = now.Add(a.cfg.HeartbeatInterval)
+			}
+			t.Reset(min(sampleInterval, time.Until(deadline)))
 		}
 	}
 }
