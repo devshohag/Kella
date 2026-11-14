@@ -63,6 +63,17 @@ public static class DependencyInjection
             Math.Clamp(config.GetValue("Kella:HostMetrics:DiskThresholdPct", 85d), 1, 100)));
 
         services.AddScoped<SenderReleaseService>();
+        if (config["Kella:ThreatIntelligence:Endpoint"] is { Length: > 0 } threatEndpoint)
+        {
+            if (!Uri.TryCreate(threatEndpoint, UriKind.Absolute, out var endpoint) ||
+                endpoint.Scheme != Uri.UriSchemeHttps || endpoint.UserInfo.Length > 0 ||
+                endpoint.Query.Length > 0 || endpoint.Fragment.Length > 0)
+                throw new InvalidOperationException("The threat feed endpoint must be a fixed HTTPS URL.");
+            services.AddSingleton(TimeProvider.System);
+            services.AddSingleton<ThreatReputationCache>();
+            services.AddSingleton<IThreatFeed>(sp => new HttpThreatFeed(
+                new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }), endpoint, sp.GetRequiredService<TimeProvider>()));
+        }
         if (config["Kella:HostMetrics:VictoriaMetricsUrl"] is { Length: > 0 } metricsUrl)
         {
             var address = new Uri(metricsUrl.TrimEnd('/') + "/", UriKind.Absolute);
@@ -93,6 +104,8 @@ public static class DependencyInjection
         services.AddHostedService<PendingActionExpiryService>();
         if (services.Any(service => service.ServiceType == typeof(VictoriaHostMetrics)))
             services.AddHostedService<HostMetricsExportService>();
+        if (services.Any(service => service.ServiceType == typeof(IThreatFeed)))
+            services.AddHostedService<ThreatEnrichmentService>();
         return services;
     }
 }

@@ -95,6 +95,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
 
         b.Entity<Finding>().ToTable("findings");
         b.Entity<Finding>().Property(x => x.Evidence).HasJsonConversion().HasColumnType("jsonb");
+        b.Entity<Finding>().HasIndex(x => new { x.OrganizationId, x.ReputationCheckDueAt });
 
         b.Entity<Incident>().ToTable("incidents").HasIndex(x => new { x.OrganizationId, x.Number }).IsUnique();
         b.Entity<Incident>().Property(x => x.AiAnalysisJson).HasColumnType("jsonb");

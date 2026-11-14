@@ -151,6 +151,41 @@ public sealed class DashboardSafetyTests : IDisposable
     }
 
     [Fact]
+    public async Task Threat_enrichment_updates_incident_evidence_without_creating_actions()
+    {
+        using var client = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var org = new Organization { Name = "Threat evidence" };
+        var incident = new Incident { OrganizationId = org.Id, Number = 2100, Type = "server", Title = "Fixture" };
+        var finding = new Finding
+        {
+            OrganizationId = org.Id, ServerId = Guid.NewGuid(), IncidentId = incident.Id, RuleCode = "fixture",
+            Title = "Fixture", Summary = "Fixture", FirstSeen = DateTimeOffset.UtcNow, LastSeen = DateTimeOffset.UtcNow,
+            Evidence = new() { ["sourceIp"] = "192.0.2.10", ["domain"] = "EXAMPLE.COM", ["sha256"] = new string('a', 64) },
+        };
+        db.AddRange(org, incident, finding);
+        await db.SaveChangesAsync();
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(org.Id);
+        var clock = TimeProvider.System;
+        using var feed = new HttpThreatFeed(new HttpClient(new TestHttpMessageHandler(request =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("https://fixture.example/reputation", request.RequestUri!.AbsoluteUri);
+        })), new Uri("https://fixture.example/reputation"), clock);
+        var service = ActivatorUtilities.CreateInstance<ThreatEnrichmentService>(_factory.Services,
+            new Kella.Core.IThreatFeed[] { feed }, new ThreatReputationCache(clock), clock);
+        await service.EnrichAsync(default);
+        await db.Entry(finding).ReloadAsync();
+        Assert.NotNull(finding.ReputationCheckDueAt);
+        using var evidence = System.Text.Json.JsonDocument.Parse(finding.Evidence[ThreatEnrichmentService.EvidenceKey]);
+        Assert.Equal(3, evidence.RootElement.GetArrayLength());
+        Assert.All(evidence.RootElement.EnumerateArray(), item =>
+            Assert.Equal((int)Kella.Core.ReputationVerdict.Unavailable, item.GetProperty("reputation").GetProperty("verdict").GetInt32()));
+        Assert.Empty(await db.Actions.ToListAsync());
+    }
+
+    [Fact]
     public async Task File_change_history_exposes_only_scoped_evidence()
     {
         using var client = _factory.CreateClient();

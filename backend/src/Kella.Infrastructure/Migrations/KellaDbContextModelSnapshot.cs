@@ -413,6 +413,9 @@ namespace Kella.Infrastructure.Migrations
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ReputationCheckDueAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("RuleCode")
                         .IsRequired()
                         .HasColumnType("text");
@@ -441,6 +444,8 @@ namespace Kella.Infrastructure.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "ReputationCheckDueAt");
 
                     b.ToTable("findings", (string)null);
                 });

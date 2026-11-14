@@ -146,6 +146,7 @@ public sealed class Incident : Entity, IOrgScoped
 
 public sealed class Finding : Entity, IOrgScoped
 {
+    public DateTimeOffset? ReputationCheckDueAt { get; set; }
     public Guid? WorkspaceId { get; set; }
     public Guid OrganizationId { get; set; }
     public required string RuleCode { get; set; }
