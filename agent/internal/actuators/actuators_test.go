@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,9 @@ func newTestRunner(t *testing.T, requireSigned bool, pub string) (*Runner, *[]st
 		t.Fatal(err)
 	}
 	var calls []string
+	r.lookupIP = func(context.Context, string, string) ([]net.IP, error) {
+		return []net.IP{net.IPv4(127, 0, 0, 1)}, nil
+	}
 	r.Exec = func(_ context.Context, name string, args ...string) (string, error) {
 		if name == "nft" && args[0] == "-j" {
 			return fmt.Sprintf(`{"nftables":[{"set":{"family":"inet","table":"kella","name":%q}}]}`, args[len(args)-1]), nil
@@ -31,6 +35,35 @@ func newTestRunner(t *testing.T, requireSigned bool, pub string) (*Runner, *[]st
 		return "", nil
 	}
 	return r, &calls
+}
+
+func TestBlockProtectsCurrentControlPlaneAddresses(t *testing.T) {
+	r, calls := newTestRunner(t, false, "")
+	r.cloudHost = "control.example"
+	r.lookupIP = func(ctx context.Context, network, host string) ([]net.IP, error) {
+		if _, ok := ctx.Deadline(); !ok || network != "ip" || host != "control.example" {
+			t.Fatalf("unexpected control-plane lookup: %s %s", network, host)
+		}
+		return []net.IP{net.ParseIP("192.0.2.21"), net.ParseIP("2001:db8::21")}, nil
+	}
+	for _, target := range []string{"::ffff:192.0.2.21", "2001:db8::21"} {
+		if _, err := r.Execute(context.Background(), cmd(target)); !errors.Is(err, ErrAllowlisted) {
+			t.Fatalf("control-plane address %s was not protected: %v", target, err)
+		}
+	}
+	r.lookupIP = func(context.Context, string, string) ([]net.IP, error) {
+		return nil, errors.New("resolver unavailable")
+	}
+	if _, err := r.Execute(context.Background(), cmd("192.0.2.24")); err == nil {
+		t.Fatal("block proceeded without control-plane addresses")
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("unexpected firewall mutations: %v", *calls)
+	}
+	r.cloudHost = "192.0.2.21"
+	if _, err := r.Execute(context.Background(), cmd("192.0.2.24")); err != nil {
+		t.Fatalf("IP-literal control plane should not require DNS: %v", err)
+	}
 }
 
 func TestBlockCapacityUsesBothLiveSets(t *testing.T) {

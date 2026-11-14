@@ -47,6 +47,8 @@ type Runner struct {
 	CheckSource      func(string) (string, error)
 	AllowlistPath    string
 	MaxBlockedIPs    int
+	cloudHost        string
+	lookupIP         func(context.Context, string, string) ([]net.IP, error)
 	allow            []*net.IPNet
 	Exec             func(ctx context.Context, name string, args ...string) (string, error)
 	Now              func() time.Time
@@ -62,6 +64,8 @@ func NewRunner(dryRun, requireSigned bool, pubKeyB64 string, allowlist []string,
 		Now:              time.Now,
 		SenderAccessPath: "/etc/postfix/sender_access",
 		MaxBlockedIPs:    5000,
+		cloudHost:        cloudHost,
+		lookupIP:         net.DefaultResolver.LookupIP,
 	}
 	if pubKeyB64 != "" {
 		k, err := base64.StdEncoding.DecodeString(pubKeyB64)
@@ -71,7 +75,9 @@ func NewRunner(dryRun, requireSigned bool, pubKeyB64 string, allowlist []string,
 		r.PublicKey = k
 	}
 	entries := append([]string{"127.0.0.0/8", "::1/128"}, allowlist...)
-	if ips, err := net.LookupIP(cloudHost); err == nil {
+	resolveCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if ips, err := r.lookupIP(resolveCtx, "ip", cloudHost); err == nil {
 		for _, ip := range ips {
 			entries = append(entries, ip.String())
 		}
@@ -208,6 +214,9 @@ func (r *Runner) blockIP(ctx context.Context, raw, ttl string) (string, error) {
 	seconds, err := strconv.ParseUint(ttl, 10, 31)
 	if err != nil || seconds == 0 {
 		return "", errors.New("invalid block timeout")
+	}
+	if err := r.checkCloudAddress(ctx, ip); err != nil {
+		return "", err
 	}
 	set := "kella_block"
 	if ip.To4() == nil {

@@ -2,6 +2,7 @@ package actuators
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,7 +10,32 @@ import (
 	"os"
 	"strings"
 	"syscall"
+	"time"
 )
+
+func (r *Runner) checkCloudAddress(ctx context.Context, target net.IP) error {
+	if literal := net.ParseIP(r.cloudHost); literal != nil {
+		if literal.Equal(target) {
+			return ErrAllowlisted
+		}
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	addresses, err := r.lookupIP(ctx, "ip", r.cloudHost)
+	if err != nil {
+		return fmt.Errorf("resolve control-plane addresses before block: %w", err)
+	}
+	if len(addresses) == 0 {
+		return errors.New("no control-plane addresses available for block safety check")
+	}
+	for _, address := range addresses {
+		if address.Equal(target) {
+			return ErrAllowlisted
+		}
+	}
+	return nil
+}
 
 func localAllowlistContains(path string, target net.IP) (bool, error) {
 	if path == "" {
