@@ -13,7 +13,7 @@ import (
 func activeConfigStatus(procRoot string, facts map[string]string, detected []string) {
 	services := make(map[string]string)
 	for _, name := range detected {
-		if name == "nginx" || name == "dovecot" {
+		if name == "nginx" || name == "dovecot" || name == "postfix" {
 			services[name] = "unsupported"
 		}
 	}
@@ -28,6 +28,7 @@ func activeConfigStatus(procRoot string, facts map[string]string, detected []str
 		return
 	}
 	paths := make(map[string]string)
+	postfixDirectoryUnknown := false
 	for _, process := range processes {
 		if !process.IsDir() || !isDigits(process.Name()) {
 			continue
@@ -35,13 +36,26 @@ func activeConfigStatus(procRoot string, facts map[string]string, detected []str
 		dir := filepath.Join(procRoot, process.Name())
 		name, err := os.ReadFile(filepath.Join(dir, "comm"))
 		service := strings.TrimSpace(string(name))
+		if service == "master" || service == "postfix" {
+			if !isPostfixMaster(dir) {
+				continue
+			}
+			service = "postfix"
+		}
 		if _, tracked := services[service]; err != nil || !tracked {
 			continue
 		}
 		if services[service] == "degraded" {
 			continue
 		}
-		args, err := readProcessArgs(filepath.Join(dir, "cmdline"))
+		var path string
+		if service == "postfix" {
+			path, err = postfixConfigDir(dir)
+		} else {
+			var args []string
+			args, err = readProcessArgs(filepath.Join(dir, "cmdline"))
+			path = explicitConfigPath(service, args)
+		}
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue // The process exited while being inspected.
@@ -49,8 +63,10 @@ func activeConfigStatus(procRoot string, facts map[string]string, detected []str
 			services[service] = fileStatus(err)
 			continue
 		}
-		path := explicitConfigPath(service, args)
 		if path == "" {
+			if service == "postfix" {
+				postfixDirectoryUnknown = true
+			}
 			continue
 		}
 		// Do not interpret paths from a different mount namespace or root.
@@ -71,7 +87,17 @@ func activeConfigStatus(procRoot string, facts map[string]string, detected []str
 	}
 	for service, status := range services {
 		if path, found := paths[service]; found && status == "unsupported" {
-			status = readableConfig(path)
+			if service == "postfix" {
+				status = "degraded"
+				if !postfixDirectoryUnknown {
+					status = readableConfig(strings.TrimRight(path, "/") + "/main.cf")
+					if status == "enabled" {
+						status = readableConfig(strings.TrimRight(path, "/") + "/master.cf")
+					}
+				}
+			} else {
+				status = readableConfig(path)
+			}
 		}
 		facts["service."+service+".active_config_file"] = status
 	}

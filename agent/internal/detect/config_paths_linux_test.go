@@ -74,3 +74,52 @@ func TestExplicitConfigPath(t *testing.T) {
 		}
 	}
 }
+
+func TestPostfixActiveConfig(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "secondary config")
+	write := func(path, contents string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, "self/ns/mnt"), "")
+	write(filepath.Join(root, "self/root"), "")
+	write(filepath.Join(config, "main.cf"), "")
+	write(filepath.Join(config, "master.cf"), "")
+	addMaster := func(pid, executable, environment string) {
+		t.Helper()
+		dir := filepath.Join(root, pid)
+		write(filepath.Join(dir, "comm"), "master\n")
+		write(filepath.Join(dir, "environ"), environment)
+		if err := os.Symlink(executable, filepath.Join(dir, "exe")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "ns"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range []string{"ns/mnt", "root"} {
+			if err := os.Link(filepath.Join(root, "self", entry), filepath.Join(dir, entry)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	addMaster("10", "/usr/lib/postfix/sbin/master", "OTHER=local-only\x00MAIL_CONFIG="+config+"\x00")
+	addMaster("20", "/opt/unrelated/master", "MAIL_CONFIG=/unrelated\x00")
+	detected, _ := Run(root)
+	facts := map[string]string{}
+	key := "service.postfix.active_config_file"
+	activeConfigStatus(root, facts, detected)
+	if len(facts) != 1 || facts[key] != "enabled" {
+		t.Fatalf("unexpected facts: %v", facts)
+	}
+	addMaster("30", "/usr/libexec/postfix/master", "MAIL_CONFIG=/another-instance\x00")
+	activeConfigStatus(root, facts, detected)
+	if facts[key] != "degraded" {
+		t.Fatalf("conflicting instances reported as %q", facts[key])
+	}
+}

@@ -72,7 +72,14 @@ func processNames(procRoot string) map[string]bool {
 		if err != nil {
 			continue
 		}
-		out[strings.TrimSpace(string(b))] = true
+		name := strings.TrimSpace(string(b))
+		if name == "master" {
+			if !isPostfixMaster(filepath.Join(procRoot, e.Name())) {
+				continue
+			}
+			name = "postfix"
+		}
+		out[name] = true
 	}
 	return out
 }
