@@ -23,6 +23,61 @@ func isPostfixMaster(processDir string) bool {
 }
 
 func postfixConfigDir(processDir string) (string, error) {
+	args, err := readProcessArgs(filepath.Join(processDir, "cmdline"))
+	if err != nil {
+		return "", err
+	}
+	directory, err := postfixConfigArg(args)
+	if err != nil || directory != "" {
+		return directory, err
+	}
+	return postfixConfigEnv(processDir)
+}
+
+// master applies its -c options in order before reading the configuration.
+func postfixConfigArg(args []string) (string, error) {
+	if len(args) == 0 || filepath.Base(args[0]) != "master" {
+		return "", errors.New("unrecognized Postfix master arguments")
+	}
+	var directory string
+	hasConfig := false
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" && i == len(args)-1 {
+			break
+		}
+		if len(arg) < 2 || arg[0] != '-' {
+			return "", errors.New("unrecognized Postfix master argument")
+		}
+		for offset := 1; offset < len(arg); offset++ {
+			option := arg[offset]
+			if strings.ContainsRune("Ddistvw", rune(option)) {
+				continue
+			}
+			if option != 'c' && option != 'e' {
+				return "", errors.New("unrecognized Postfix master option")
+			}
+			value := arg[offset+1:]
+			if value == "" {
+				i++
+				if i == len(args) {
+					return "", errors.New("missing Postfix master option value")
+				}
+				value = args[i]
+			}
+			if option == 'c' {
+				directory, hasConfig = value, true
+			}
+			break
+		}
+	}
+	if hasConfig && !filepath.IsAbs(directory) {
+		return "", errors.New("Postfix config directory is not absolute")
+	}
+	return directory, nil
+}
+
+func postfixConfigEnv(processDir string) (string, error) {
 	file, err := os.Open(filepath.Join(processDir, "environ"))
 	if err != nil {
 		return "", err

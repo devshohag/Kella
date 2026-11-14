@@ -54,6 +54,10 @@ func activeConfigStatus(procRoot string, facts map[string]string, detected []str
 		} else {
 			var args []string
 			args, err = readProcessArgs(filepath.Join(dir, "cmdline"))
+			// Preserve support for service titles padded with NUL bytes.
+			for len(args) > 0 && args[len(args)-1] == "" {
+				args = args[:len(args)-1]
+			}
 			path = explicitConfigPath(service, args)
 		}
 		if err != nil {
@@ -132,7 +136,7 @@ func readProcessArgs(path string) ([]string, error) {
 	if len(data) == 0 || len(data) > limit || data[len(data)-1] != 0 {
 		return nil, errors.New("unavailable process arguments")
 	}
-	return strings.Split(strings.TrimRight(string(data), "\x00"), "\x00"), nil
+	return strings.Split(string(data[:len(data)-1]), "\x00"), nil
 }
 
 func explicitConfigPath(service string, args []string) string {
