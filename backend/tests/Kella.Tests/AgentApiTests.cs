@@ -39,6 +39,29 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task Firewall_policy_uses_the_authenticated_server_organization()
+    {
+        var (client, enrolled) = await EnrollAsync();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var orgId = await db.Servers.IgnoreQueryFilters().Where(s => s.Id == enrolled.ServerId)
+            .Select(s => s.OrganizationId).SingleAsync();
+        var organization = await db.Organizations.SingleAsync(o => o.Id == orgId);
+        organization.Settings[Kella.Infrastructure.Pipeline.OrganizationIpAllowlist.Setting] = "192.0.2.0/24";
+        organization.Settings[Kella.Infrastructure.Pipeline.ActionPause.Setting] = "true";
+        await db.SaveChangesAsync();
+
+        const string path = "/api/agent/firewall-policy";
+        using var response = await client.GetAsync(path);
+        response.EnsureSuccessStatusCode();
+        var policy = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.True(policy.GetProperty("paused").GetBoolean());
+        Assert.Equal("192.0.2.0/24", Assert.Single(policy.GetProperty("entries").EnumerateArray()).GetString());
+        using var anonymous = _factory.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(path)).StatusCode);
+    }
+
+    [Fact]
     public async Task Capabilities_are_validated_and_preserved_by_legacy_facts_reports()
     {
         var (client, enrolled) = await EnrollAsync();

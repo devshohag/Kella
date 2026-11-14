@@ -44,6 +44,21 @@ func (c *Client) PutFacts(ctx context.Context, f model.Facts) error {
 	return c.do(ctx, http.MethodPut, "/api/agent/facts", f, nil, false)
 }
 
+func (c *Client) FirewallPolicy(ctx context.Context) ([]string, bool, error) {
+	var out struct {
+		Entries []string
+		Paused  *bool
+	}
+	err := c.do(ctx, http.MethodGet, "/api/agent/firewall-policy", nil, &out, false)
+	if err == nil && (out.Paused == nil || out.Entries == nil || len(out.Entries) > 256) {
+		err = fmt.Errorf("invalid firewall policy response")
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return out.Entries, *out.Paused, nil
+}
+
 func (c *Client) SendEvents(ctx context.Context, b model.EventBatch) error {
 	b.SchemaVersion = 1
 	b.Platform = runtime.GOOS

@@ -67,6 +67,8 @@ func (a *Agent) Run(ctx context.Context) error {
 		return err
 	}
 	a.runner.ServerID = a.serverID
+	a.runner.FirewallStatePath = filepath.Join(a.cfg.StatePath, "firewall-"+a.serverID+".json")
+	a.runner.FirewallPolicy = a.api.FirewallPolicy
 	if err := a.runner.EnsureFirewall(ctx); err != nil {
 		slog.Warn("initialize firewall", "err", err)
 	}

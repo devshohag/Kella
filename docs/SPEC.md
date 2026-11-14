@@ -362,6 +362,7 @@ POST /api/agent/enroll
 PUT  /api/agent/facts
 POST /api/agent/events
 GET  /api/agent/commands?wait=30
+GET  /api/agent/firewall-policy
 POST /api/agent/commands/{id}/ack
 ```
 

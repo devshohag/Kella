@@ -2,7 +2,10 @@ package actuators
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -19,13 +22,25 @@ func (r *Runner) EnsureFirewall(ctx context.Context) error {
 	if r.DryRun {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if _, err := r.Exec(ctx, "nft", "-t", "list", "table", "inet", "kella"); err == nil {
+	check, cancel := context.WithTimeout(ctx, 5*time.Second)
+	_, err := r.Exec(check, "nft", "-t", "list", "table", "inet", "kella")
+	cancel()
+	if err == nil {
 		return nil
 	}
-	if _, err := r.Exec(ctx, "nft", createFirewall); err != nil {
-		return fmt.Errorf("initialize Kella nftables table: %w", err)
+	recovery, cancel := context.WithTimeout(ctx, 5*time.Second)
+	restore, recoveryErr := r.firewallRestore(recovery)
+	cancel()
+	setup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := r.applyFirewall(setup, createFirewall+restore); err != nil {
+		return errors.Join(recoveryErr, fmt.Errorf("initialize Kella nftables table: %w", err))
 	}
-	return nil
+	return recoveryErr
+}
+
+func applyFirewall(ctx context.Context, rules string) error {
+	command := exec.CommandContext(ctx, "nft", "-f", "-")
+	command.Stdin = strings.NewReader(rules + "\n")
+	return command.Run()
 }

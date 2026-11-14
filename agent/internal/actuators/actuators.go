@@ -39,20 +39,23 @@ var (
 )
 
 type Runner struct {
-	mu               sync.Mutex
-	DryRun           bool
-	RequireSigned    bool
-	PublicKey        ed25519.PublicKey
-	ServerID         string
-	CheckSource      func(string) (string, error)
-	AllowlistPath    string
-	MaxBlockedIPs    int
-	cloudHost        string
-	lookupIP         func(context.Context, string, string) ([]net.IP, error)
-	allow            []*net.IPNet
-	Exec             func(ctx context.Context, name string, args ...string) (string, error)
-	Now              func() time.Time
-	SenderAccessPath string // default "/etc/postfix/sender_access"
+	mu                sync.Mutex
+	DryRun            bool
+	RequireSigned     bool
+	PublicKey         ed25519.PublicKey
+	ServerID          string
+	CheckSource       func(string) (string, error)
+	AllowlistPath     string
+	FirewallStatePath string
+	FirewallPolicy    func(context.Context) ([]string, bool, error)
+	MaxBlockedIPs     int
+	cloudHost         string
+	lookupIP          func(context.Context, string, string) ([]net.IP, error)
+	applyFirewall     func(context.Context, string) error
+	allow             []*net.IPNet
+	Exec              func(ctx context.Context, name string, args ...string) (string, error)
+	Now               func() time.Time
+	SenderAccessPath  string // default "/etc/postfix/sender_access"
 }
 
 // NewRunner builds a runner. cloudHost is always allowlisted so the agent never cuts itself off.
@@ -66,6 +69,7 @@ func NewRunner(dryRun, requireSigned bool, pubKeyB64 string, allowlist []string,
 		MaxBlockedIPs:    5000,
 		cloudHost:        cloudHost,
 		lookupIP:         net.DefaultResolver.LookupIP,
+		applyFirewall:    applyFirewall,
 	}
 	if pubKeyB64 != "" {
 		k, err := base64.StdEncoding.DecodeString(pubKeyB64)
@@ -218,23 +222,38 @@ func (r *Runner) blockIP(ctx context.Context, raw, ttl string) (string, error) {
 	if err := r.checkCloudAddress(ctx, ip); err != nil {
 		return "", err
 	}
-	set := "kella_block"
-	if ip.To4() == nil {
-		set = "kella_block6"
-	}
+	set := firewallSet(ip)
 	args := []string{"add", "element", "inet", "kella", set, fmt.Sprintf("{ %s timeout %ds }", ip.String(), seconds)}
-	if !r.DryRun {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		count, err := r.firewallBlockCount(ctx)
-		if err != nil {
-			return "", err
-		}
-		if count >= r.MaxBlockedIPs {
-			return "", fmt.Errorf("firewall block limit reached (%d)", r.MaxBlockedIPs)
-		}
+	if r.DryRun {
+		return r.run(ctx, "nft", args...)
 	}
-	return r.run(ctx, "nft", args...)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	count, err := r.firewallBlockCount(ctx)
+	if err != nil {
+		return "", err
+	}
+	if count >= r.MaxBlockedIPs {
+		return "", fmt.Errorf("firewall block limit reached (%d)", r.MaxBlockedIPs)
+	}
+	state, err := r.readFirewallState()
+	if err != nil {
+		return "", err
+	}
+	if _, tracked := state[ip.String()]; !tracked && len(state) >= r.MaxBlockedIPs {
+		return "", fmt.Errorf("firewall recovery state limit reached (%d)", r.MaxBlockedIPs)
+	}
+	expiry := r.Now().Add(time.Duration(seconds) * time.Second)
+	out, err := r.run(ctx, "nft", args...)
+	if err != nil {
+		return out, err
+	}
+	state[ip.String()] = expiry
+	if err := r.writeFirewallState(state); err != nil {
+		_, rollbackErr := r.Exec(ctx, "nft", "delete", "element", "inet", "kella", set, fmt.Sprintf("{ %s }", ip.String()))
+		return "", errors.Join(err, rollbackErr)
+	}
+	return out, nil
 }
 
 func (r *Runner) unblockIP(ctx context.Context, raw string) (string, error) {
@@ -242,13 +261,29 @@ func (r *Runner) unblockIP(ctx context.Context, raw string) (string, error) {
 	if ip == nil {
 		return "", fmt.Errorf("invalid ip %q", raw)
 	}
-	set := "kella_block"
-	if ip.To4() == nil {
-		set = "kella_block6"
-	}
+	set := firewallSet(ip)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if !r.DryRun {
+		state, err := r.readFirewallState()
+		if err != nil {
+			return "", err
+		}
+		if _, exists := state[ip.String()]; exists {
+			delete(state, ip.String())
+			if err := r.writeFirewallState(state); err != nil {
+				return "", err
+			}
+		}
+	}
 	return r.run(ctx, "nft", "delete", "element", "inet", "kella", set, fmt.Sprintf("{ %s }", ip.String()))
+}
+
+func firewallSet(ip net.IP) string {
+	if ip.To4() == nil {
+		return "kella_block6"
+	}
+	return "kella_block"
 }
 
 // validateSender checks against shell injection and invalid email formats.

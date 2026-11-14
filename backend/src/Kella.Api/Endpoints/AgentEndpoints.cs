@@ -38,6 +38,17 @@ public static class AgentEndpoints
         authed.MapPost("/events", PostEventsAsync)
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4 * 1024 * 1024));
         authed.MapGet("/commands", GetCommandsAsync);
+        authed.MapGet("/firewall-policy", async (HttpContext http, KellaDbContext db, CancellationToken ct) =>
+        {
+            var server = AgentAuthFilter.CurrentServer(http);
+            var organization = await db.Organizations.AsNoTracking()
+                .SingleOrDefaultAsync(o => o.Id == server.OrganizationId && o.DisabledAt == null, ct);
+            return organization is null ? Results.Unauthorized() : Results.Ok(new
+            {
+                entries = OrganizationIpAllowlist.Read(organization.Settings),
+                paused = ActionPause.IsPaused(organization),
+            });
+        });
         authed.MapPost("/commands/{id:guid}/ack", AckCommandAsync);
     }
 
