@@ -66,3 +66,17 @@ func TestReadableSource(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthLogAutoUsesReadableSecureLog(t *testing.T) {
+	root := t.TempDir()
+	standard, secure := filepath.Join(root, "auth.log"), filepath.Join(root, "secure")
+	if err := os.WriteFile(secure, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := AuthLogPath("auto", standard, secure); got != secure {
+		t.Fatalf("auto path = %q, want %q", got, secure)
+	}
+	if got := AuthLogPath(standard, standard, secure); got != standard {
+		t.Fatalf("explicit path = %q, want %q", got, standard)
+	}
+}

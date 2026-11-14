@@ -40,7 +40,7 @@ enrollmentKey: $KEY
 tokenPath: /etc/kella/token
 statePath: /var/lib/kella
 logs:
-  auth: /var/log/auth.log
+  auth: auto
   mail: /var/log/mail.log
 actions:
   dryRun: false

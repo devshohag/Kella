@@ -74,7 +74,7 @@ func Default() *Config {
 		HeartbeatInterval: 60 * time.Second,
 		FlushInterval:     5 * time.Second,
 	}
-	c.Logs.Auth = "/var/log/auth.log"
+	c.Logs.Auth = "auto"
 	c.Logs.Mail = "/var/log/mail.log"
 	c.Actions.DryRun = true
 	c.Actions.RequireSigned = true

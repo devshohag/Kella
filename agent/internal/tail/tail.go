@@ -4,6 +4,7 @@ package tail
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"syscall"
@@ -15,23 +16,33 @@ func Follow(ctx context.Context, path string, out chan<- string) {
 	var (
 		f      *os.File
 		r      *bufio.Reader
-		inode  uint64
+		info   os.FileInfo
 		offset int64
 	)
 	open := func(seekEnd bool) bool {
-		nf, err := os.Open(path)
+		nf, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			return false
 		}
+		next, err := nf.Stat()
+		if err != nil || !next.Mode().IsRegular() {
+			nf.Close()
+			return false
+		}
 		if seekEnd {
-			offset, _ = nf.Seek(0, io.SeekEnd)
+			end, err := nf.Seek(0, io.SeekEnd)
+			if err != nil {
+				nf.Close()
+				return false
+			}
+			offset = end
 		} else {
 			offset = 0
 		}
 		if f != nil {
 			f.Close()
 		}
-		f, r, inode = nf, bufio.NewReader(nf), inodeOf(path)
+		f, r, info = nf, bufio.NewReader(nf), next
 		return true
 	}
 	defer func() {
@@ -43,23 +54,38 @@ func Follow(ctx context.Context, path string, out chan<- string) {
 	opened := open(true)
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
-	partial := ""
+	const maxLine = 64 * 1024
+	var partial []byte
+	discard := false
 
 	for {
 		if opened {
 			for {
-				line, err := r.ReadString('\n')
-				offset += int64(len(line))
-				if err != nil {
-					partial += line
-					break
-				}
-				select {
-				case out <- partial + line[:len(line)-1]:
-				case <-ctx.Done():
+				if ctx.Err() != nil {
 					return
 				}
-				partial = ""
+				line, err := r.ReadSlice('\n')
+				offset += int64(len(line))
+				if len(partial)+len(line) > maxLine {
+					discard = true
+				}
+				if !discard {
+					partial = append(partial, line...)
+				}
+				if errors.Is(err, bufio.ErrBufferFull) {
+					continue
+				}
+				if err != nil {
+					break
+				}
+				if !discard {
+					select {
+					case out <- string(partial[:len(partial)-1]):
+					case <-ctx.Done():
+						return
+					}
+				}
+				partial, discard = partial[:0], false
 			}
 		}
 
@@ -74,23 +100,19 @@ func Follow(ctx context.Context, path string, out chan<- string) {
 			continue
 		}
 		// Rotation: the path now points to a different file. Truncation: file got smaller.
-		if inodeOf(path) != inode {
-			opened = open(false)
-			partial = ""
+		if current, err := os.Stat(path); err == nil && !os.SameFile(current, info) {
+			if previous, err := f.Stat(); err == nil && previous.Size() > offset {
+				continue
+			}
+			if open(false) {
+				partial, discard = partial[:0], false
+			}
 		} else if st, err := f.Stat(); err == nil && st.Size() < offset {
-			opened = open(false)
-			partial = ""
+			if _, err := f.Seek(0, io.SeekStart); err == nil {
+				r.Reset(f)
+				offset = 0
+				partial, discard = partial[:0], false
+			}
 		}
 	}
-}
-
-func inodeOf(path string) uint64 {
-	st, err := os.Stat(path)
-	if err != nil {
-		return 0
-	}
-	if s, ok := st.Sys().(*syscall.Stat_t); ok {
-		return s.Ino
-	}
-	return 0
 }

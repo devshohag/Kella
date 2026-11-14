@@ -28,6 +28,17 @@ func Capabilities(ctx context.Context, detected []string, procRoot, authLog, mai
 	return facts
 }
 
+// AuthLogPath selects the Linux auth log at startup when configured for auto discovery.
+func AuthLogPath(configured, standard, secure string) string {
+	if configured != "auto" {
+		return configured
+	}
+	if status := readable(standard); status != "enabled" && readable(secure) == "enabled" {
+		return secure
+	}
+	return standard
+}
+
 // CheckSource runs one fixed diagnostic against local agent configuration.
 func CheckSource(name, procRoot, authLog, mailLog string) (string, error) {
 	var path string

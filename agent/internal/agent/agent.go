@@ -34,6 +34,7 @@ type Agent struct {
 	api      *client.Client
 	runner   *actuators.Runner
 	serverID string
+	authLog  string
 
 	queue *queue.Queue
 }
@@ -48,14 +49,15 @@ func New(cfg *config.Config) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	authLog := detect.AuthLogPath(cfg.Logs.Auth, "/var/log/auth.log", "/var/log/secure")
 	runner.CheckSource = func(name string) (string, error) {
-		return detect.CheckSource(name, "/proc", cfg.Logs.Auth, cfg.Logs.Mail)
+		return detect.CheckSource(name, "/proc", authLog, cfg.Logs.Mail)
 	}
 	q, err := queue.Open(filepath.Join(cfg.StatePath, "queue"))
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{cfg: cfg, api: client.New(cfg.CloudURL, ""), runner: runner, queue: q}, nil
+	return &Agent{cfg: cfg, api: client.New(cfg.CloudURL, ""), runner: runner, queue: q, authLog: authLog}, nil
 }
 
 func (a *Agent) Run(ctx context.Context) error {
@@ -77,7 +79,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	if collect.HasPackageUpdateSource() {
 		start(a.packageUpdatesLoop)
 	}
-	start(func(ctx context.Context) { a.followLog(ctx, a.cfg.Logs.Auth, parsers.ParseAuthLine) })
+	start(func(ctx context.Context) { a.followLog(ctx, a.authLog, parsers.ParseAuthLine) })
 	start(func(ctx context.Context) { a.followLog(ctx, a.cfg.Logs.Mail, parsers.ParseMailLine) })
 
 	<-ctx.Done()
@@ -129,7 +131,7 @@ func (a *Agent) ensureEnrolled(ctx context.Context) error {
 
 func (a *Agent) reportFacts(ctx context.Context) {
 	d, g := detect.Run("/proc")
-	capabilities := detect.Capabilities(ctx, d, "/proc", a.cfg.Logs.Auth, a.cfg.Logs.Mail, a.runner.SenderAccessPath, a.cfg.Actions.DryRun, len(a.runner.PublicKey) != 0)
+	capabilities := detect.Capabilities(ctx, d, "/proc", a.authLog, a.cfg.Logs.Mail, a.runner.SenderAccessPath, a.cfg.Actions.DryRun, len(a.runner.PublicKey) != 0)
 	if err := a.api.PutFacts(ctx, model.Facts{Detected: d, Guards: g, Capabilities: capabilities}); err != nil {
 		slog.Warn("report facts", "err", err)
 		return
