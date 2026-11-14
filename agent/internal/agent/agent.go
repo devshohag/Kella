@@ -52,9 +52,6 @@ func New(cfg *config.Config) (*Agent, error) {
 	runner.AllowlistPath = "/etc/kella/allowlist"
 	runner.MaxBlockedIPs = cfg.Actions.MaxBlockedIPs
 	authLog := detect.AuthLogPath(cfg.Logs.Auth, "/var/log/auth.log", "/var/log/secure")
-	runner.CheckSource = func(name string) (string, error) {
-		return detect.CheckSource(name, "/proc", authLog, cfg.Logs.Mail)
-	}
 	q, err := queue.Open(filepath.Join(cfg.StatePath, "queue"))
 	if err != nil {
 		return nil, err
@@ -67,6 +64,13 @@ func (a *Agent) Run(ctx context.Context) error {
 		return err
 	}
 	a.runner.ServerID = a.serverID
+	if a.cfg.Logs.Auth == "auto" && detect.AuthSourceStatus(ctx, a.authLog) != "enabled" &&
+		detect.AuthSourceStatus(ctx, "journald") == "enabled" {
+		a.authLog = "journald"
+	}
+	a.runner.CheckSource = func(name string) (string, error) {
+		return detect.CheckSource(name, "/proc", a.authLog, a.cfg.Logs.Mail)
+	}
 	a.runner.FirewallStatePath = filepath.Join(a.cfg.StatePath, "firewall-"+a.serverID+".json")
 	a.runner.FirewallPolicy = a.api.FirewallPolicy
 	if err := a.runner.EnsureFirewall(ctx); err != nil {
@@ -86,7 +90,11 @@ func (a *Agent) Run(ctx context.Context) error {
 	if collect.HasPackageUpdateSource() {
 		start(a.packageUpdatesLoop)
 	}
-	start(func(ctx context.Context) { a.followLog(ctx, a.authLog, parsers.ParseAuthLine) })
+	if a.authLog == "journald" {
+		start(a.followAuthJournal)
+	} else {
+		start(func(ctx context.Context) { a.followLog(ctx, a.authLog, parsers.ParseAuthLine) })
+	}
 	start(func(ctx context.Context) { a.followLog(ctx, a.cfg.Logs.Mail, parsers.ParseMailLine) })
 
 	<-ctx.Done()

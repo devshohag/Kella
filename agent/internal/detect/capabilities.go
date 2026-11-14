@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // Capabilities reports only what the agent can verify without changing host state.
@@ -18,7 +19,7 @@ func Capabilities(ctx context.Context, detected []string, procRoot, authLog, mai
 	}
 	facts := map[string]string{
 		"host.proc":       readable(filepath.Join(procRoot, "uptime")),
-		"source.auth_log": readable(authLog),
+		"source.auth_log": AuthSourceStatus(ctx, authLog),
 		"source.mail_log": readable(mailLog),
 		"executor.nft":    nftCapability(ctx, dryRun, signingKeyReady, runProbe),
 		"executor.sender": senderCapability(senderAccessPath, dryRun, signingKeyReady),
@@ -39,6 +40,24 @@ func AuthLogPath(configured, standard, secure string) string {
 	return standard
 }
 
+func AuthSourceStatus(ctx context.Context, source string) string {
+	if source != "journald" {
+		return readable(source)
+	}
+	output, status := runProbe(ctx, "journalctl", "--system", "--no-pager", "--lines=1", "--output=json",
+		"--output-fields=_COMM", "--", "_COMM=sshd", "_COMM=sshd-session", "_COMM=sshd-auth")
+	if strings.Contains(output, "Permission denied") || strings.Contains(output, "insufficient permissions") {
+		return "permission-denied"
+	}
+	if strings.Contains(output, "No journal files were found") {
+		return "needs-configuration"
+	}
+	if status == "available" {
+		return "enabled"
+	}
+	return status
+}
+
 // CheckSource runs one fixed diagnostic against local agent configuration.
 func CheckSource(name, procRoot, authLog, mailLog string) (string, error) {
 	var path string
@@ -54,6 +73,9 @@ func CheckSource(name, procRoot, authLog, mailLog string) (string, error) {
 	}
 	if runtime.GOOS != "linux" {
 		return "unsupported", nil
+	}
+	if name == "auth-log" {
+		return AuthSourceStatus(context.Background(), path), nil
 	}
 	return readable(path), nil
 }
