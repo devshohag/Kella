@@ -57,6 +57,44 @@ func TestRefusesAllowlistedAndLoopback(t *testing.T) {
 	}
 }
 
+func TestBlockIPChecksFileAndTimeout(t *testing.T) {
+	r, calls := newTestRunner(t, false, "")
+	r.AllowlistPath = filepath.Join(t.TempDir(), "allowlist")
+	write := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(r.AllowlistPath, []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("# local networks\n2001:db8:42::/48\n198.51.100.4 # management\n")
+	for _, ip := range []string{"2001:db8:42::1", "::ffff:198.51.100.4", "::"} {
+		if _, err := r.Execute(context.Background(), cmd(ip)); !errors.Is(err, ErrAllowlisted) {
+			t.Errorf("expected protected address %s, got %v", ip, err)
+		}
+	}
+	write("malformed\n")
+	if _, err := r.Execute(context.Background(), cmd("2001:db8:1::1")); err == nil {
+		t.Fatal("invalid allowlist should stop a block")
+	}
+	write("")
+	for _, timeout := range []string{"0", "-1", "86400 seconds", "2147483648"} {
+		command := cmd("2001:db8:1::1")
+		command.Params["ttlSec"] = timeout
+		if _, err := r.Execute(context.Background(), command); err == nil {
+			t.Fatalf("invalid timeout %q was accepted", timeout)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("invalid commands reached nft: %v", *calls)
+	}
+	if _, err := r.Execute(context.Background(), cmd("2001:db8:1::1")); err != nil {
+		t.Fatal(err)
+	}
+	if got := (*calls)[0]; got != "nft add element inet kella kella_block6 { 2001:db8:1::1 timeout 3600s }" {
+		t.Fatalf("unexpected IPv6 command %q", got)
+	}
+}
+
 func TestRejectsInvalidIPExpiredAndUnknown(t *testing.T) {
 	r, _ := newTestRunner(t, false, "")
 	if _, err := r.Execute(context.Background(), cmd("1.2.3.4; rm -rf /")); err == nil {

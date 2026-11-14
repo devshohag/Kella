@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,7 @@ type Runner struct {
 	PublicKey        ed25519.PublicKey
 	ServerID         string
 	CheckSource      func(string) (string, error)
+	AllowlistPath    string
 	allow            []*net.IPNet
 	Exec             func(ctx context.Context, name string, args ...string) (string, error)
 	Now              func() time.Time
@@ -73,20 +75,24 @@ func NewRunner(dryRun, requireSigned bool, pubKeyB64 string, allowlist []string,
 		}
 	}
 	for _, e := range entries {
-		if !strings.Contains(e, "/") {
-			if strings.Contains(e, ":") {
-				e += "/128"
-			} else {
-				e += "/32"
-			}
-		}
-		_, n, err := net.ParseCIDR(e)
+		n, err := parseAllowlistEntry(e)
 		if err != nil {
 			return nil, fmt.Errorf("allowlist entry %q: %w", e, err)
 		}
 		r.allow = append(r.allow, n)
 	}
 	return r, nil
+}
+
+func parseAllowlistEntry(entry string) (*net.IPNet, error) {
+	if ip := net.ParseIP(entry); ip != nil {
+		if v4 := ip.To4(); v4 != nil {
+			return &net.IPNet{IP: v4, Mask: net.CIDRMask(32, 32)}, nil
+		}
+		return &net.IPNet{IP: ip, Mask: net.CIDRMask(128, 128)}, nil
+	}
+	_, network, err := net.ParseCIDR(entry)
+	return network, err
 }
 
 // SetPublicKey decodes a base64-encoded Ed25519 public key and stores it on the runner.
@@ -184,17 +190,28 @@ func (r *Runner) blockIP(ctx context.Context, raw, ttl string) (string, error) {
 	if ip == nil {
 		return "", fmt.Errorf("invalid ip %q", raw)
 	}
-	if r.allowlisted(ip) {
+	if ip.IsUnspecified() || r.allowlisted(ip) {
+		return "", ErrAllowlisted
+	}
+	listed, err := localAllowlistContains(r.AllowlistPath, ip)
+	if err != nil {
+		return "", err
+	}
+	if listed {
 		return "", ErrAllowlisted
 	}
 	if ttl == "" {
 		ttl = "86400"
 	}
+	seconds, err := strconv.ParseUint(ttl, 10, 31)
+	if err != nil || seconds == 0 {
+		return "", errors.New("invalid block timeout")
+	}
 	set := "kella_block"
 	if ip.To4() == nil {
 		set = "kella_block6"
 	}
-	args := []string{"add", "element", "inet", "kella", set, fmt.Sprintf("{ %s timeout %ss }", ip.String(), ttl)}
+	args := []string{"add", "element", "inet", "kella", set, fmt.Sprintf("{ %s timeout %ds }", ip.String(), seconds)}
 	return r.run(ctx, "nft", args...)
 }
 
