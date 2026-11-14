@@ -164,6 +164,7 @@ Existing event contracts to retain as their collectors are completed in ROADMAP 
 | Type | Module | Required attrs |
 |---|---|---|
 | `server.heartbeat` | server | `cpuPct, memPct, diskPct, load1, uptimeSec` |
+| `server.file_changed` | server | `path, change, previousMode, mode` |
 | `server.ssh_auth_failed` | server | `user` |
 | `server.ssh_auth_succeeded` | server | `user, method` |
 | `server.service_down` / `server.service_up` | server | `service` |

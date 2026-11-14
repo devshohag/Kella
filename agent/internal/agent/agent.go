@@ -84,6 +84,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	start(a.flushLoop)
 	start(a.commandLoop)
 	start(a.factsLoop)
+	if len(a.cfg.FileIntegrity.Paths) > 0 {
+		start(a.fileIntegrityLoop)
+	}
 	if len(a.cfg.MonitoredServices) > 0 {
 		start(a.serviceLoop)
 	}

@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"time"
 
@@ -21,6 +22,10 @@ type Config struct {
 	HeartbeatInterval time.Duration `yaml:"heartbeatInterval"`
 	FlushInterval     time.Duration `yaml:"flushInterval"`
 	MonitoredServices []string      `yaml:"monitoredServices"`
+	FileIntegrity     struct {
+		Paths   []string `yaml:"paths"`
+		Exclude []string `yaml:"exclude"`
+	} `yaml:"fileIntegrity"`
 
 	Logs struct {
 		Auth string `yaml:"auth"`
@@ -63,6 +68,16 @@ func Load(path string) (*Config, error) {
 	for _, unit := range c.MonitoredServices {
 		if !serviceUnit.MatchString(unit) {
 			return nil, fmt.Errorf("monitoredServices requires a systemd .service unit name")
+		}
+	}
+	for _, paths := range [][]string{c.FileIntegrity.Paths, c.FileIntegrity.Exclude} {
+		if len(paths) > 32 {
+			return nil, fmt.Errorf("fileIntegrity accepts up to 32 paths or exclusions")
+		}
+		for _, path := range paths {
+			if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" || len(path) > 4096 {
+				return nil, fmt.Errorf("fileIntegrity requires clean absolute paths below the filesystem root")
+			}
 		}
 	}
 	return c, nil

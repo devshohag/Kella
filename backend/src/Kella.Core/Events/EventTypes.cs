@@ -4,6 +4,7 @@ namespace Kella.Core.Events;
 public static class EventTypes
 {
     public const string ServerHeartbeat = "server.heartbeat";
+    public const string FileChanged = "server.file_changed";
     public const string SshAuthFailed = "server.ssh_auth_failed";
     public const string SshAuthSucceeded = "server.ssh_auth_succeeded";
     public const string ServiceDown = "server.service_down";

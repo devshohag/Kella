@@ -63,6 +63,7 @@ type CommandAck struct {
 // Event type names (SPEC §7). Never rename.
 const (
 	TypeHeartbeat        = "server.heartbeat"
+	TypeFileChanged      = "server.file_changed"
 	TypeServiceDown      = "server.service_down"
 	TypeServiceUp        = "server.service_up"
 	TypePackageUpdates   = "server.package_updates"
