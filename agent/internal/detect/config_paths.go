@@ -113,22 +113,39 @@ func explicitConfigPath(service string, args []string) string {
 	if len(args) == 0 || filepath.Base(args[0]) != service {
 		return ""
 	}
+	var config, prefix string
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
-		switch arg {
-		case "-p", "-g", "-e", "-l":
-			i++ // The next argument belongs to this option.
-		case "-c":
-			i++
-			if i < len(args) && filepath.IsAbs(args[i]) {
-				return filepath.Clean(args[i])
-			}
-			return ""
-		default:
-			if path, found := strings.CutPrefix(arg, "-c"); found && filepath.IsAbs(path) {
-				return filepath.Clean(path)
-			}
+		if arg == "--" {
+			break
 		}
+		if service != "nginx" && arg != "-c" {
+			continue
+		}
+		if len(arg) < 2 || arg[0] != '-' || !strings.ContainsRune("cpgel", rune(arg[1])) {
+			continue
+		}
+		value := arg[2:]
+		if value == "" {
+			i++
+			if i == len(args) {
+				return ""
+			}
+			value = args[i]
+		}
+		switch arg[1] {
+		case 'c':
+			config = value
+		case 'p':
+			prefix = value
+		}
+	}
+	if filepath.IsAbs(config) {
+		return config
+	}
+	if service == "nginx" && config != "" && filepath.IsAbs(prefix) {
+		// Preserve kernel path resolution across symlinks and parent components.
+		return strings.TrimRight(prefix, "/") + "/" + config
 	}
 	return ""
 }

@@ -47,3 +47,25 @@ func TestActiveConfigStatus(t *testing.T) {
 		t.Fatalf("conflicting paths reported as %q", facts[key])
 	}
 }
+
+func TestExplicitConfigPath(t *testing.T) {
+	for _, tc := range []struct {
+		service string
+		args    []string
+		want    string
+	}{
+		{"nginx", []string{"nginx", "-c", "conf/custom file.conf", "-p", "/srv/nginx"}, "/srv/nginx/conf/custom file.conf"},
+		{"nginx", []string{"nginx", "-p/srv/nginx/", "-cconf/../nginx.conf"}, "/srv/nginx/conf/../nginx.conf"},
+		{"nginx", []string{"nginx", "-p", "relative", "-c", "nginx.conf"}, ""},
+		{"nginx", []string{"nginx", "-c", "nginx.conf"}, ""},
+		{"nginx", []string{"nginx", "-g", "-c", "-p", "/srv/nginx"}, ""},
+		{"nginx", []string{"nginx", "-c", "/etc/nginx/nginx.conf", "-p"}, ""},
+		{"nginx", []string{"nginx: master process /usr/sbin/nginx -c /etc/nginx.conf"}, ""},
+		{"dovecot", []string{"dovecot", "-p", "-c", "/etc/mail/dovecot.conf"}, "/etc/mail/dovecot.conf"},
+		{"dovecot", []string{"dovecot", "-c", "dovecot.conf"}, ""},
+	} {
+		if got := explicitConfigPath(tc.service, tc.args); got != tc.want {
+			t.Errorf("explicitConfigPath(%q, %q) = %q, want %q", tc.service, tc.args, got, tc.want)
+		}
+	}
+}
