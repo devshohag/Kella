@@ -15,10 +15,10 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
       <section className={`panel ${styles.stats}`}><div><strong>{data.servers.length}</strong>Servers with detected services</div><div><strong>{data.assets.length}</strong>Mapped assets</div><div><strong>{data.incidents.length}</strong>Active incidents</div></section>
       {module === 'mail' && <section className={`panel ${styles.scroll}`}>
         <h2>Mail setup</h2>
-        <p className="cap">Configure a readable mail log on the agent and map mailboxes or domains to the correct server.</p>
+        <p className="cap">Configure a readable mail log on the agent and map mailboxes or domains to the correct server. Postfix bind addresses come from its active main configuration. SMTP egress may depend on routing, NAT and transport overrides.</p>
         <Link to="/tenants">Manage asset ownership</Link>
         {data.servers.length === 0 ? <p className="empty">No mail services detected yet.</p> :
-          <table><thead><tr><th>Server</th><th>Detected</th><th>Postfix</th><th>Dovecot</th><th>Mail log</th><th>Login identity</th><th>Reported public IP</th><th>Mapped assets</th></tr></thead>
+          <table><thead><tr><th>Server</th><th>Detected</th><th>Postfix</th><th>Dovecot</th><th>Mail log</th><th>Login identity</th><th>Reported public IP</th><th>Configured SMTP bind</th><th>Mapped assets</th></tr></thead>
             <tbody>{data.servers.map(server => {
               const setup = server.mailSetup
               return <tr key={server.id}>
@@ -29,6 +29,7 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
                 <td>{setup?.logSource ?? 'Unverified'}</td>
                 <td>{setup?.authIdentityObservedAt ? timeAgo(setup.authIdentityObservedAt) : 'No recent evidence'}</td>
                 <td className="mono">{setup?.reportedPublicIp ?? 'Unreported'}</td>
+                <td className="mono">{[setup?.smtpBindV4, setup?.smtpBindV6].filter(Boolean).join(', ') || 'Unverified'}</td>
                 <td>{data.assets.filter(asset => asset.serverId === server.id).length}</td>
               </tr>
             })}</tbody>

@@ -49,6 +49,8 @@ public static class GuardEndpoints
                     logSource = s.Capabilities.GetValueOrDefault("source.mail_log"),
                     authIdentityObservedAt = authEvidence?[s.Id].FirstOrDefault()?.Ts,
                     reportedPublicIp = s.PublicIp,
+                    smtpBindV4 = s.Capabilities.GetValueOrDefault("ip.postfix.smtp_bind_v4"),
+                    smtpBindV6 = s.Capabilities.GetValueOrDefault("ip.postfix.smtp_bind_v6"),
                 } : null,
             }), since });
         });

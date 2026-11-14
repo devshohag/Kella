@@ -102,6 +102,9 @@ func activeConfigStatus(procRoot string, facts map[string]string, detected []str
 					if status == "enabled" {
 						status = readableConfig(strings.TrimRight(path, "/") + "/master.cf")
 					}
+					if status == "enabled" {
+						postfixBindAddresses(strings.TrimRight(path, "/")+"/main.cf", facts)
+					}
 				}
 			} else {
 				status = readableConfig(path)

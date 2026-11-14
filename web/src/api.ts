@@ -128,6 +128,8 @@ export interface GuardData {
     logSource: string | null
     authIdentityObservedAt: string | null
     reportedPublicIp: string | null
+    smtpBindV4: string | null
+    smtpBindV6: string | null
   } | null }[]
   reputation: { id: string; ip: string; listed: boolean; updatedAt: string }[]
   since: string

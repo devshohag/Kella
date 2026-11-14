@@ -99,7 +99,9 @@ public static class AgentEndpoints
             (entry.Key.StartsWith("version.", StringComparison.Ordinal)
                 ? entry.Key.Length == "version.".Length || entry.Value is not { Length: > 0 and <= 64 } ||
                   !char.IsAsciiDigit(entry.Value[0]) || entry.Value.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '+' or '~' or '-'))
-                : entry.Value is not ("available" or "enabled" or "needs-configuration" or "unsupported" or "permission-denied" or "degraded")))))
+                : entry.Key is "ip.postfix.smtp_bind_v4" or "ip.postfix.smtp_bind_v6"
+                    ? !ValidSmtpBindIp(entry.Key, entry.Value)
+                    : entry.Value is not ("available" or "enabled" or "needs-configuration" or "unsupported" or "permission-denied" or "degraded")))))
             return Results.Problem("Invalid capabilities report.", statusCode: 400);
         var server = AgentAuthFilter.CurrentServer(http);
         var tracked = await db.Servers.FirstAsync(s => s.Id == server.Id, ct);
@@ -110,6 +112,13 @@ public static class AgentEndpoints
         await db.SaveChangesAsync(ct);
         return Results.NoContent();
     }
+
+    private static bool ValidSmtpBindIp(string key, string? value) =>
+        value is { Length: > 0 and <= 45 } && !value.Contains('%') &&
+        System.Net.IPAddress.TryParse(value, out var address) && !address.IsIPv4MappedToIPv6 &&
+        !address.Equals(System.Net.IPAddress.Any) && !address.Equals(System.Net.IPAddress.IPv6Any) &&
+        address.AddressFamily == (key.EndsWith("v4", StringComparison.Ordinal)
+            ? System.Net.Sockets.AddressFamily.InterNetwork : System.Net.Sockets.AddressFamily.InterNetworkV6);
 
     private static async Task<IResult> PostEventsAsync(EventBatch batch, HttpContext http, KellaDbContext db, CancellationToken ct)
     {
