@@ -151,6 +151,36 @@ public sealed class DashboardSafetyTests : IDisposable
     }
 
     [Fact]
+    public async Task Mail_setup_distinguishes_observed_identity_from_unattributed_traffic()
+    {
+        using var client = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var org = new Organization { Name = "Mail setup evidence" };
+        var observed = new Server { OrganizationId = org.Id, Name = "Observed", Guards = ["mail"], PublicIp = "192.0.2.12" };
+        var unverified = new Server { OrganizationId = org.Id, Name = "Unverified", Guards = ["mail"] };
+        KellaEvent MailEvent(Server server, string type, Dictionary<string, string> attrs) => new()
+        {
+            OrganizationId = org.Id, ServerId = server.Id, Module = "mail", Type = type,
+            Ts = DateTimeOffset.UtcNow.AddMinutes(-1), Attrs = attrs,
+        };
+        db.AddRange(org, observed, unverified,
+            MailEvent(observed, EventTypes.MailAuthSucceeded, new() { ["user"] = "mailbox@example.test" }),
+            MailEvent(unverified, EventTypes.MailMessageQueued, new() { ["sender"] = "mailbox@example.test", ["authenticated"] = "false" }));
+        await db.SaveChangesAsync();
+        await SignInAsync(client, scope.ServiceProvider, new User
+        {
+            OrganizationId = org.Id, Name = "Mail viewer", Email = $"{Guid.NewGuid():N}@test.local", Role = UserRole.Viewer,
+        });
+        var response = await client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/guards/mail");
+        var setup = response.GetProperty("servers").EnumerateArray()
+            .ToDictionary(s => s.GetProperty("id").GetGuid(), s => s.GetProperty("mailSetup"));
+        Assert.Equal("192.0.2.12", setup[observed.Id].GetProperty("reportedPublicIp").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.String, setup[observed.Id].GetProperty("authIdentityObservedAt").ValueKind);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, setup[unverified.Id].GetProperty("authIdentityObservedAt").ValueKind);
+    }
+
+    [Fact]
     public async Task Server_incident_and_audit_links_keep_the_requested_scope()
     {
         using var client = _factory.CreateClient();

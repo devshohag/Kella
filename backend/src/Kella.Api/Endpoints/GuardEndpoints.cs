@@ -1,5 +1,6 @@
 using Kella.Core;
 using Kella.Core.Domain;
+using Kella.Core.Events;
 using Kella.Infrastructure;
 using Kella.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
@@ -28,6 +29,13 @@ public static class GuardEndpoints
                 module == "mail" ? a.Kind == AssetKind.Mailbox || a.Kind == AssetKind.Domain :
                 a.Kind == (module == "web" ? AssetKind.Site : AssetKind.SipTrunk)).ToListAsync(ct);
             var reputation = module == "mail" ? await db.IpReputations.AsNoTracking().ToListAsync(ct) : [];
+            var authEvidence = module == "mail"
+                ? events.Where(e => ((e.Type is EventTypes.MailAuthFailed or EventTypes.MailAuthSucceeded) &&
+                    !string.IsNullOrWhiteSpace(e.Attrs.GetValueOrDefault("user"))) ||
+                    (e.Type == EventTypes.MailMessageQueued && e.Attrs.GetValueOrDefault("authenticated") == "true" &&
+                    !string.IsNullOrWhiteSpace(e.Attrs.GetValueOrDefault("sasl_username"))))
+                    .ToLookup(e => e.ServerId)
+                : null;
             return Results.Ok(new { events, incidents, assets, reputation, servers = servers.Where(s => s.Guards.Contains(module, StringComparer.OrdinalIgnoreCase)).Select(s => new
             {
                 s.Id, s.Name, s.Status,
@@ -39,6 +47,8 @@ public static class GuardEndpoints
                     postfixConfig = s.Capabilities.GetValueOrDefault("service.postfix.active_config_file"),
                     dovecotConfig = s.Capabilities.GetValueOrDefault("service.dovecot.active_config_file"),
                     logSource = s.Capabilities.GetValueOrDefault("source.mail_log"),
+                    authIdentityObservedAt = authEvidence?[s.Id].FirstOrDefault()?.Ts,
+                    reportedPublicIp = s.PublicIp,
                 } : null,
             }), since });
         });

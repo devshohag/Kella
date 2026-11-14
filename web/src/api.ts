@@ -126,6 +126,8 @@ export interface GuardData {
     postfixConfig: string | null
     dovecotConfig: string | null
     logSource: string | null
+    authIdentityObservedAt: string | null
+    reportedPublicIp: string | null
   } | null }[]
   reputation: { id: string; ip: string; listed: boolean; updatedAt: string }[]
   since: string

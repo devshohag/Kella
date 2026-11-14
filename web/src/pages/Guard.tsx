@@ -18,7 +18,7 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
         <p className="cap">Configure a readable mail log on the agent and map mailboxes or domains to the correct server.</p>
         <Link to="/tenants">Manage asset ownership</Link>
         {data.servers.length === 0 ? <p className="empty">No mail services detected yet.</p> :
-          <table><thead><tr><th>Server</th><th>Detected</th><th>Postfix</th><th>Dovecot</th><th>Mail log</th><th>Mapped assets</th></tr></thead>
+          <table><thead><tr><th>Server</th><th>Detected</th><th>Postfix</th><th>Dovecot</th><th>Mail log</th><th>Login identity</th><th>Reported public IP</th><th>Mapped assets</th></tr></thead>
             <tbody>{data.servers.map(server => {
               const setup = server.mailSetup
               return <tr key={server.id}>
@@ -27,6 +27,8 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
                 <td>{setup?.postfixVersion ?? 'Unverified'} · {setup?.postfixConfig ?? 'Unverified'}</td>
                 <td>{setup?.dovecotVersion ?? 'Unverified'} · {setup?.dovecotConfig ?? 'Unverified'}</td>
                 <td>{setup?.logSource ?? 'Unverified'}</td>
+                <td>{setup?.authIdentityObservedAt ? timeAgo(setup.authIdentityObservedAt) : 'No recent evidence'}</td>
+                <td className="mono">{setup?.reportedPublicIp ?? 'Unreported'}</td>
                 <td>{data.assets.filter(asset => asset.serverId === server.id).length}</td>
               </tr>
             })}</tbody>
