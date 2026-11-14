@@ -1,12 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api, severityClass, timeAgo } from '../api'
 
 export function Incidents() {
-  const { data, error } = useQuery({ queryKey: ['incidents'], queryFn: () => api.incidents(), refetchInterval: 10_000 })
+  const [params] = useSearchParams()
+  const serverId = params.get('serverId') ?? undefined
+  const { data, error } = useQuery({ queryKey: ['incidents', serverId],
+    queryFn: () => api.incidents(undefined, undefined, serverId), refetchInterval: 10_000 })
   return (
     <div className="page">
       <h1>Incidents</h1>
+      {serverId && <Link to="/incidents">View all incidents</Link>}
       <section className="panel">
         {error && <div className="error">Could not load incidents: {error.message}</div>}
         {data?.length === 0 && <div className="empty">No incidents yet.</div>}
@@ -37,6 +41,7 @@ export function IncidentDetail() {
   const qc = useQueryClient()
   const session = useQuery({ queryKey: ['me'], queryFn: api.me })
   const canRespond = ['Owner', 'Admin', 'Responder'].includes(session.data?.role ?? '')
+  const canAudit = ['Owner', 'Admin'].includes(session.data?.role ?? '')
   const { data, error } = useQuery({ queryKey: ['incident', id], queryFn: () => api.incident(id), refetchInterval: 5_000 })
   const approve = useMutation({
     mutationFn: api.approveAction,
@@ -104,6 +109,7 @@ export function IncidentDetail() {
         </section>
       )}
 
+      {canAudit && <Link to={`/audit?incidentId=${encodeURIComponent(id)}`}>View incident audit log</Link>}
       <div className="row">
         {/* Timeline (Events, Findings, and Actions) */}
         <section className="panel" style={{ flex: 1.5, minWidth: 320 }}>

@@ -1,5 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, timeAgo, type EnrollmentKey, type ServerListItem } from '../api'
 import { ServerMetrics } from './ServerMetrics'
 import { ServerFileChanges } from './ServerFileChanges'
@@ -167,7 +168,8 @@ export function Servers() {
               {servers.data.map((s) => (
                 <tr key={s.id}>
                   <td><b style={{ fontWeight: 500 }}>{s.name}</b><div className="cap mono">{s.publicIp ?? '—'}</div>
-                    <ServerMetrics serverId={s.id} /><ServerFileChanges serverId={s.id} /></td>
+                    <ServerMetrics serverId={s.id} /><ServerFileChanges serverId={s.id} />
+                    <Link to={`/incidents?serverId=${encodeURIComponent(s.id)}`}>View incidents</Link></td>
                   <td>{s.detected.map((d) => <span key={d} className="chip">{d}</span>)}
                     {s.capabilities && Object.keys(s.capabilities).length > 0 && <details>
                       <summary>Verified capabilities</summary>

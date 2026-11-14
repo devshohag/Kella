@@ -22,11 +22,18 @@ public static class DashboardEndpoints
     public static void MapDashboardEndpoints(this WebApplication app, bool requireAuth)
     {
         var g = app.MapGroup("/api").WithTags("Dashboard").AddEndpointFilter<RequireOrgFilter>();
-        g.MapGet("/audit", async (KellaDbContext db, int? offset, CancellationToken ct) =>
+        g.MapGet("/audit", async (KellaDbContext db, int? offset, Guid? incidentId, CancellationToken ct) =>
         {
             const int pageSize = 50;
             if (offset < 0) return Results.BadRequest();
-            var entries = await db.AuditLog.AsNoTracking()
+            var query = db.AuditLog.AsNoTracking();
+            if (incidentId is Guid incident)
+            {
+                var target = $"incident:{incident}";
+                var actionTargets = db.Actions.Where(a => a.IncidentId == incident).Select(a => "action:" + a.Id.ToString());
+                query = query.Where(a => a.Target == target || actionTargets.Contains(a.Target));
+            }
+            var entries = await query
                 .OrderByDescending(a => a.Ts).ThenByDescending(a => a.Id)
                 .Skip(offset ?? 0).Take(pageSize + 1)
                 .Select(a => new { a.Id, a.Ts, a.ActorType, a.ActorId, a.Verb, a.Target })
@@ -165,12 +172,13 @@ public static class DashboardEndpoints
             return new EnrollmentKeyResponse(key, entity.ExpiresAt, $"curl -sSL {installUrl} | sudo sh -s -- --key {key}", entity.Id);
         });
 
-        g.MapGet("/incidents", async (KellaDbContext db, HttpContext http, string? status, string? type, CancellationToken ct) =>
+        g.MapGet("/incidents", async (KellaDbContext db, HttpContext http, string? status, string? type, Guid? serverId, CancellationToken ct) =>
         {
             var access = DashboardScope.From(http);
             var q = db.Incidents.AsQueryable();
             if (access.WorkspaceId is Guid workspace) q = q.Where(i => i.WorkspaceId == workspace);
             if (access.TenantId is Guid tenant) q = q.Where(i => i.TenantId == tenant);
+            if (serverId is Guid server) q = q.Where(i => i.ServerId == server);
             if (Enum.TryParse<IncidentStatus>(status, true, out var st)) q = q.Where(i => i.Status == st);
             if (!string.IsNullOrWhiteSpace(type))
             {

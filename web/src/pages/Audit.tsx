@@ -1,15 +1,23 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 
 export function Audit() {
+  const [params] = useSearchParams()
+  const incidentId = params.get('incidentId') ?? undefined
+  return <AuditEntries key={incidentId ?? ''} incidentId={incidentId} />
+}
+
+function AuditEntries({ incidentId }: { incidentId?: string }) {
   const [offset, setOffset] = useState(0)
-  const audit = useQuery({ queryKey: ['audit', offset], queryFn: () => api.audit(offset), retry: false })
+  const audit = useQuery({ queryKey: ['audit', offset, incidentId], queryFn: () => api.audit(offset, incidentId), retry: false })
   const processing = useQuery({ queryKey: ['processing'], queryFn: api.processing, refetchInterval: 15_000 })
 
   return (
     <section>
       <h1>Audit log</h1>
+      {incidentId && <Link to="/audit">View full audit log</Link>}
       <h2>Event processing</h2>
       {processing.isPending && <p role="status">Loading processing status…</p>}
       {processing.isError && <p role="alert">Could not load processing status.</p>}

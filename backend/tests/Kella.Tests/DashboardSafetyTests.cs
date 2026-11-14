@@ -151,6 +151,34 @@ public sealed class DashboardSafetyTests : IDisposable
     }
 
     [Fact]
+    public async Task Server_incident_and_audit_links_keep_the_requested_scope()
+    {
+        using var client = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var org = new Organization { Name = "Server navigation" };
+        var serverId = Guid.NewGuid();
+        var incident = new Incident { OrganizationId = org.Id, ServerId = serverId, Number = 2100, Type = "server", Title = "Selected" };
+        var unrelated = new Incident { OrganizationId = org.Id, ServerId = Guid.NewGuid(), Number = 2101, Type = "server", Title = "Unrelated" };
+        var action = new KellaAction { OrganizationId = org.Id, ServerId = serverId, IncidentId = incident.Id, Kind = "block_ip" };
+        AuditEntry Entry(string target) => new() { OrganizationId = org.Id, ActorType = "system", ActorId = "test", Verb = "fixture", Target = target };
+        db.AddRange(org, incident, unrelated, action,
+            Entry($"incident:{incident.Id}"), Entry($"action:{action.Id}"), Entry($"incident:{unrelated.Id}"));
+        await db.SaveChangesAsync();
+        await SignInAsync(client, scope.ServiceProvider, new User
+        {
+            OrganizationId = org.Id, Name = "Admin", Email = $"{Guid.NewGuid():N}@test.local", Role = UserRole.Admin,
+        });
+        var incidents = await client.GetFromJsonAsync<IncidentListItem[]>($"/api/incidents?serverId={serverId}");
+        Assert.Equal(incident.Id, Assert.Single(incidents!).Id);
+        var audit = await client.GetFromJsonAsync<System.Text.Json.JsonElement>($"/api/audit?incidentId={incident.Id}");
+        var targets = audit.GetProperty("entries").EnumerateArray().Select(entry => entry.GetProperty("target").GetString()).ToArray();
+        Assert.Equal(2, targets.Length);
+        Assert.Contains($"action:{action.Id}", targets);
+        Assert.Contains($"incident:{incident.Id}", targets);
+    }
+
+    [Fact]
     public async Task Threat_enrichment_updates_incident_evidence_without_creating_actions()
     {
         using var client = _factory.CreateClient();

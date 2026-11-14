@@ -159,7 +159,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   processing: () => request<{ unpublished: number; awaitingProcessing: number; oldestPendingSeconds: number }>('/api/processing'),
-  audit: (offset: number) => request<{ entries: AuditEntry[]; hasMore: boolean }>(`/api/audit?offset=${offset}`),
+  audit: (offset: number, incidentId?: string) => request<{ entries: AuditEntry[]; hasMore: boolean }>(
+    `/api/audit?offset=${offset}${incidentId ? `&incidentId=${encodeURIComponent(incidentId)}` : ''}`),
   tenants: () => request<Tenant[]>('/api/tenants'),
   workspaces: () => request<Workspace[]>('/api/workspaces'),
   assets: () => request<Asset[]>('/api/assets'),
@@ -209,10 +210,11 @@ export const api = {
     `/api/servers/${id}/package-updates`)) ?? null,
   createEnrollmentKey: () => request<EnrollmentKey>('/api/servers/enrollment-keys', { method: 'POST' }),
   enrollmentServer: async (id: string) => (await request<ServerListItem | undefined>(`/api/servers/enrollment-keys/${id}/server`)) ?? null,
-  incidents: (status?: IncidentStatus, type?: string) => {
+  incidents: (status?: IncidentStatus, type?: string, serverId?: string) => {
     const params = new URLSearchParams()
     if (status) params.set('status', status)
     if (type) params.set('type', type)
+    if (serverId) params.set('serverId', serverId)
     const qs = params.toString()
     return request<IncidentListItem[]>(`/api/incidents${qs ? `?${qs}` : ''}`)
   },
