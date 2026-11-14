@@ -1,6 +1,6 @@
 [Unit]
 Description=Kella security agent
-After=network-online.target
+After=network-online.target nftables.service
 Wants=network-online.target
 
 [Service]

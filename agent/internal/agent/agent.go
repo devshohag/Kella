@@ -67,6 +67,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		return err
 	}
 	a.runner.ServerID = a.serverID
+	if err := a.runner.EnsureFirewall(ctx); err != nil {
+		slog.Warn("initialize firewall", "err", err)
+	}
 	a.reportFacts(ctx)
 
 	var wg sync.WaitGroup

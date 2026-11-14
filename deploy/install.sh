@@ -51,19 +51,6 @@ EOF
   chmod 0600 /etc/kella/agent.yaml
 fi
 
-# Firewall sets used by the block_ip actuator. Separate table so we never touch the admin's rules.
-nft -f - <<'EOF'
-table inet kella {
-  set kella_block  { type ipv4_addr; flags timeout; size 65536; }
-  set kella_block6 { type ipv6_addr; flags timeout; size 65536; }
-  chain input {
-    type filter hook input priority -10; policy accept;
-    ip  saddr @kella_block  drop
-    ip6 saddr @kella_block6 drop
-  }
-}
-EOF
-
 cp "$(dirname "$0")/kella-agent.service" /etc/systemd/system/kella-agent.service 2>/dev/null || \
   curl -fsSL "$DOWNLOAD_BASE/kella-agent.service" -o /etc/systemd/system/kella-agent.service
 systemctl daemon-reload
