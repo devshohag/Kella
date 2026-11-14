@@ -12,6 +12,12 @@ public sealed record AlertSettingsInput(List<AlertRouteInput> Routes);
 
 public static class GuardEndpoints
 {
+    private static string MailVersionStatus(string? version, string testedVersion)
+    {
+        if (string.IsNullOrEmpty(version)) return "Unverified";
+        return version == testedVersion ? "Version probe verified in fixture" : "Outside tested fixture";
+    }
+
     public static void MapGuardEndpoints(this WebApplication app, bool requireAuth)
     {
         var g = app.MapGroup("/api").AddEndpointFilter<RequireOrgFilter>();
@@ -44,6 +50,8 @@ public static class GuardEndpoints
                     s.Detected,
                     postfixVersion = s.Capabilities.GetValueOrDefault("version.postfix"),
                     dovecotVersion = s.Capabilities.GetValueOrDefault("version.dovecot"),
+                    postfixVersionStatus = MailVersionStatus(s.Capabilities.GetValueOrDefault("version.postfix"), "3.7.11"),
+                    dovecotVersionStatus = MailVersionStatus(s.Capabilities.GetValueOrDefault("version.dovecot"), "2.3.19.1"),
                     postfixConfig = s.Capabilities.GetValueOrDefault("service.postfix.active_config_file"),
                     dovecotConfig = s.Capabilities.GetValueOrDefault("service.dovecot.active_config_file"),
                     logSource = s.Capabilities.GetValueOrDefault("source.mail_log"),

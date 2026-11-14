@@ -123,6 +123,8 @@ export interface GuardData {
     detected: string[]
     postfixVersion: string | null
     dovecotVersion: string | null
+    postfixVersionStatus: string
+    dovecotVersionStatus: string
     postfixConfig: string | null
     dovecotConfig: string | null
     logSource: string | null

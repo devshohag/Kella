@@ -47,6 +47,10 @@ func probeVersion(ctx context.Context, spec serviceProbe) (string, string) {
 	if status != "available" {
 		return "", status
 	}
+	return parseProbeVersion(output)
+}
+
+func parseProbeVersion(output string) (string, string) {
 	if match := versionPattern.FindStringSubmatch(output); len(match) == 2 && len(match[1]) <= 64 {
 		return match[1], "available"
 	}

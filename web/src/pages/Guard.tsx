@@ -24,8 +24,10 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
               return <tr key={server.id}>
                 <td>{server.name}</td>
                 <td>{setup?.detected.filter(name => ['postfix', 'dovecot', 'exim'].includes(name)).join(', ') || '—'}</td>
-                <td>{setup?.postfixVersion ?? 'Unverified'} · {setup?.postfixConfig ?? 'Unverified'}</td>
-                <td>{setup?.dovecotVersion ?? 'Unverified'} · {setup?.dovecotConfig ?? 'Unverified'}</td>
+                <td>{setup?.postfixVersion ?? 'Unreported'} · {setup?.postfixConfig ?? 'Unverified'}
+                  <div className="cap">{setup?.postfixVersionStatus}</div></td>
+                <td>{setup?.dovecotVersion ?? 'Unreported'} · {setup?.dovecotConfig ?? 'Unverified'}
+                  <div className="cap">{setup?.dovecotVersionStatus}</div></td>
                 <td>{setup?.logSource ?? 'Unverified'}</td>
                 <td>{setup?.authIdentityObservedAt ? timeAgo(setup.authIdentityObservedAt) : 'No recent evidence'}</td>
                 <td className="mono">{setup?.reportedPublicIp ?? 'Unreported'}</td>

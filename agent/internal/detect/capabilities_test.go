@@ -51,6 +51,18 @@ func TestServiceCapabilitiesReportsVersionAndUnsupportedProbes(t *testing.T) {
 	}
 }
 
+func TestMailVersionProbeOutput(t *testing.T) {
+	for output, want := range map[string]string{
+		"3.7.11\n":                "3.7.11",
+		"2.3.19.1 (9b53102964)\n": "2.3.19.1",
+	} {
+		version, status := parseProbeVersion(output)
+		if version != want || status != "available" {
+			t.Errorf("got %q, %s, want %q, available", version, status, want)
+		}
+	}
+}
+
 func TestReadableSource(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "empty.log")
