@@ -18,6 +18,8 @@ public sealed class SenderBucketRow
 {
     public Guid OrganizationId { get; set; }
     public Guid ServerId { get; set; }
+    public Guid? WorkspaceId { get; set; }
+    public Guid? TenantId { get; set; }
     public string Sender { get; set; } = "";
     public long BucketId { get; set; }
     public int HourOfWeek { get; set; }
@@ -35,7 +37,9 @@ public sealed class BaselineWriterService(
         SELECT 
             e."OrganizationId",
             e."ServerId",
-            LOWER(COALESCE(NULLIF(e."Attrs"->>'sasl_username', ''), e."Attrs"->>'sender')) AS "Sender",
+            e."WorkspaceId",
+            e."TenantId",
+            LOWER(COALESCE(NULLIF(TRIM(e."Attrs"->>'sasl_username'), ''), NULLIF(TRIM(e."Attrs"->>'sender'), ''))) AS "Sender",
             FLOOR(EXTRACT(EPOCH FROM e."Ts") / 600)::bigint AS "BucketId",
             (((EXTRACT(DOW FROM e."Ts" AT TIME ZONE 'UTC')::int + 6) % 7) * 24 + EXTRACT(HOUR FROM e."Ts" AT TIME ZONE 'UTC')::int) AS "HourOfWeek",
             COUNT(*)::int AS "Count",
@@ -47,8 +51,8 @@ public sealed class BaselineWriterService(
           AND e."Type" = 'mail.message_queued'
           AND e."Ts" >= {0}
           AND LOWER(e."Attrs"->>'authenticated') = 'true'
-          AND COALESCE(NULLIF(e."Attrs"->>'sasl_username', ''), e."Attrs"->>'sender') IS NOT NULL
-        GROUP BY e."OrganizationId", e."ServerId", 3, 4, 5
+          AND COALESCE(NULLIF(TRIM(e."Attrs"->>'sasl_username'), ''), NULLIF(TRIM(e."Attrs"->>'sender'), '')) IS NOT NULL
+        GROUP BY e."OrganizationId", e."ServerId", e."WorkspaceId", e."TenantId", 5, 6, 7
         """;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -111,7 +115,7 @@ public sealed class BaselineWriterService(
         }
         else
         {
-            var bucketsMap = new Dictionary<(Guid OrgId, Guid ServerId, string Sender, long BucketId), SenderBucketRow>();
+            var bucketsMap = new Dictionary<(Guid OrgId, Guid ServerId, Guid? WorkspaceId, Guid? TenantId, string Sender, long BucketId), SenderBucketRow>();
             await foreach (var e in db.Events
                 .Where(e => e.Module == Modules.Mail && e.Type == EventTypes.MailMessageQueued && e.Ts >= since)
                 .AsAsyncEnumerable()
@@ -130,7 +134,7 @@ public sealed class BaselineWriterService(
                     continue;
 
                 long bucketId = e.Ts.ToUnixTimeSeconds() / 600;
-                var key = (e.OrganizationId, e.ServerId, sender, bucketId);
+                var key = (e.OrganizationId, e.ServerId, e.WorkspaceId, e.TenantId, sender, bucketId);
                 if (bucketsMap.TryGetValue(key, out var row))
                 {
                     row.Count++;
@@ -146,6 +150,8 @@ public sealed class BaselineWriterService(
                     {
                         OrganizationId = e.OrganizationId,
                         ServerId = e.ServerId,
+                        WorkspaceId = e.WorkspaceId,
+                        TenantId = e.TenantId,
                         Sender = sender,
                         BucketId = bucketId,
                         HourOfWeek = hourOfWeek,
@@ -173,19 +179,21 @@ public sealed class BaselineWriterService(
 
                 long startBucket = f.FirstSeen.AddMinutes(-10).ToUnixTimeSeconds() / 600;
                 long endBucket = f.LastSeen.AddMinutes(1).ToUnixTimeSeconds() / 600;
-                return (f.OrganizationId, f.ServerId, Sender: sender, StartBucket: startBucket, EndBucket: endBucket);
+                return (f.OrganizationId, f.ServerId, f.WorkspaceId, f.TenantId, Sender: sender, StartBucket: startBucket, EndBucket: endBucket);
             }).ToList();
 
             buckets = buckets.Where(b => !excludedSpikes.Any(s =>
                 s.OrganizationId == b.OrganizationId &&
                 s.ServerId == b.ServerId &&
+                s.WorkspaceId == b.WorkspaceId &&
+                s.TenantId == b.TenantId &&
                 s.Sender == b.Sender &&
                 b.BucketId >= s.StartBucket &&
                 b.BucketId <= s.EndBucket
             )).ToList();
         }
 
-        var bySender = buckets.GroupBy(b => (b.OrganizationId, b.ServerId, b.Sender));
+        var bySender = buckets.GroupBy(b => (b.OrganizationId, b.ServerId, b.WorkspaceId, b.TenantId, b.Sender));
         var cacheUpdates = new List<(string EntityKey, int Hour, double P95)>();
 
         foreach (var group in bySender)
@@ -197,7 +205,8 @@ public sealed class BaselineWriterService(
             if ((maxTs - minTs) < TimeSpan.FromHours(24))
                 continue;
 
-            var entityKey = $"{group.Key.ServerId}:{group.Key.Sender}";
+            var entityKey = Kella.Core.Rules.MailOutboundSpikeRule.BaselineIdentity(
+                group.Key.ServerId, group.Key.WorkspaceId, group.Key.TenantId, group.Key.Sender);
 
             var tenMinuteBuckets = group.GroupBy(b => b.HourOfWeek);
 

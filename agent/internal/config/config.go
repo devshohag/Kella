@@ -38,9 +38,10 @@ type Config struct {
 		// RequireSigned rejects commands without a valid Ed25519 signature (SPEC §8.5). Must be true in production.
 		RequireSigned bool `yaml:"requireSigned"`
 		// CommandPublicKey is the base64 Ed25519 public key of the cloud.
-		CommandPublicKey string   `yaml:"commandPublicKey"`
-		Allowlist        []string `yaml:"allowlist"`
-		MaxBlockedIPs    int      `yaml:"maxBlockedIps"`
+		CommandPublicKey  string   `yaml:"commandPublicKey"`
+		Allowlist         []string `yaml:"allowlist"`
+		MaxBlockedIPs     int      `yaml:"maxBlockedIps"`
+		DovecotPasswdFile string   `yaml:"dovecotPasswdFile"`
 	} `yaml:"actions"`
 }
 
@@ -61,6 +62,10 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Actions.MaxBlockedIPs < 1 || c.Actions.MaxBlockedIPs > 5000 {
 		return nil, fmt.Errorf("maxBlockedIps must be between 1 and 5000")
+	}
+	if path := c.Actions.DovecotPasswdFile; path != "" &&
+		(!filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(path) != "/etc/dovecot") {
+		return nil, fmt.Errorf("dovecotPasswdFile must be an absolute file path under /etc/dovecot")
 	}
 	if len(c.MonitoredServices) > 32 {
 		return nil, fmt.Errorf("monitoredServices accepts up to 32 systemd units")

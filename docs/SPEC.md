@@ -230,10 +230,16 @@ The Linux agent records a command claim under its configured state directory bef
 | `unblock_ip {ip}` | delete from set | — |
 | `hold_sender {sender}` | Postfix: add to `check_sender_access` hash map with `HOLD`, `postmap`, reload | yes |
 | `release_sender {sender}` | remove + `postsuper -H` for that sender's held queue IDs | — |
+| `reset_mailbox_password {sender}` | rotate one mailbox credential in an explicitly configured Dovecot passwd-file, flush the authentication cache and revoke sessions | — |
+| `delete_held_messages {sender, queueId}` | purge one exact long queue ID from the Postfix hold queue after matching its envelope sender | — |
 | `cap_site_cpu {site, pct}` | systemd slice `CPUQuota` for the site's php-fpm pool | yes |
 | `run_check {name}` | built-in diagnostic (e.g. `postqueue -p` summary) | — |
 
 Safety rules: never block IPs in the allowlist (`/etc/kella/allowlist` + org allowlist from cloud), never block the IP the agent uses to reach the cloud, max 5,000 blocked IPs, every executed command is acked with result.
+
+Mail remediation uses the standard active `/etc/postfix` instance and a leading explicit `check_sender_access hash:/etc/postfix/sender_access` in `smtpd_sender_restrictions`, including service overrides for that setting. The agent marks its own hold entries. Existing unmarked entries are operator-managed. Purge requires `enable_long_queue_ids = yes`, a single long Postfix queue ID and an executed hold linked to the incident.
+
+The supported credential adapter uses a locally configured `actions.dovecotPasswdFile` under `/etc/dovecot`. Set it to the active Dovecot passwd-file passdb with a regular mode-0600 or mode-0640 file readable by Dovecot auth, exact lowercase mailbox keys, a root-owned configuration directory, and working local `doveadm` authentication-cache and session commands. The agent rotates the credential to an undisclosed random password, then flushes the cache and kicks sessions. The mail administrator provisions the replacement login through the existing account management workflow. SQL, LDAP and other credential backends require their own adapters. Destructive changes require explicit Owner/Admin approval in the dashboard.
 
 ### 8.6 Resource budget
 < 50 MB RSS, < 1% CPU average on a 4-core server. Buffer events on disk (`/var/lib/kella/queue`, max 100 MB) when the cloud is unreachable.
@@ -254,8 +260,8 @@ Rules are C# classes implementing `IRule` in `Kella.Core/Rules`. Params are over
 | `mail.bruteforce_ip` | `mail.auth_failed` per IP / 10 min | ≥ 10 | warning | auto `block_ip 24h` |
 | `mail.bruteforce_account` | failed logins on one mailbox / 30 min, ≥ 20 distinct IPs | ≥ 200 | warning | alert only |
 | `mail.new_country_login` | successful login from a country not seen for this mailbox in 90 days | — | warning | alert only |
-| `mail.outbound_spike` | messages queued by one sender / 10 min vs. its own 30-day hourly p95 | > 20× and > 100 msgs | critical | auto `hold_sender`; approval: reset password |
-| `mail.account_takeover` | `mail.bruteforce_account` or `new_country_login` followed by `outbound_spike` on same mailbox within 2 h | — | critical | auto `hold_sender`; approval: reset password, delete held |
+| `mail.outbound_spike` | messages queued by one sender / 10 min vs. its own 30-day hourly p95 | > 20× and > 100 msgs | critical | approval: `hold_sender`, then optional password reset |
+| `mail.account_takeover` | `mail.bruteforce_account` or `new_country_login` followed by `outbound_spike` on same mailbox within 2 h | — | critical | approval: `hold_sender`, then optional password reset or held message purge |
 | `mail.queue_growth` | deferred queue size | > 5,000 or +300%/h | warning | alert |
 | `server.cpu_high` / `mem_high` / `disk_high` | 5-min avg | 90% / 90% / 85% | warning | alert |
 | `server.down` | no heartbeat | 3 min | down | alert all channels |

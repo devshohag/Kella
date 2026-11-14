@@ -1,9 +1,18 @@
 using System;
-using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Kella.Api;
 using Kella.Core;
+using Kella.Core.Actions;
 using Kella.Core.Domain;
 using Kella.Core.Events;
 using Kella.Core.Rules;
+using Kella.Infrastructure;
+using Kella.Infrastructure.Data;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Kella.Tests;
@@ -11,101 +20,94 @@ namespace Kella.Tests;
 public class MailAccountTakeoverSmtpTests
 {
     [Fact]
-    public void Smtp_auth_failed_without_user_does_not_trigger_account_takeover()
+    public void Account_rule_requires_known_mailbox_and_twenty_distinct_ips()
     {
-        var rule = new MailAccountTakeoverRule(minOutboundSpike: 5);
-        var orgId = Guid.NewGuid();
-        var serverId = Guid.NewGuid();
-        var now = DateTimeOffset.UtcNow;
+        var rule = new MailBruteForceAccountRule();
+        var at = DateTimeOffset.UtcNow;
+        var organization = Guid.NewGuid();
+        var server = Guid.NewGuid();
+        RuleMatchForFailures(null, 200, 20);
+        RuleMatchForFailures("shared@example.test", 200, 1);
+        RuleMatchForFailures("distributed@example.test", 199, 20);
 
-        // 1. Postfix smtpd SASL failure without username
-        var authFailedEvt = new KellaEvent
+        var match = rule.Evaluate(Failure(" Distributed@Example.Test ", "198.51.100.20", 200));
+        Assert.NotNull(match);
+        Assert.Equal("distributed@example.test", match.Evidence["mailbox"]);
+        Assert.Equal("20", match.Evidence["distinctIps"]);
+        Assert.Empty(match.Actions);
+
+        void RuleMatchForFailures(string? mailbox, int count, int distinct)
         {
-            OrganizationId = orgId,
-            ServerId = serverId,
-            Ts = now,
-            Module = Modules.Mail,
-            Type = EventTypes.MailAuthFailed,
-            SourceIp = "198.51.100.55",
-            Attrs = new() { ["service"] = "postfix-smtpd" } // No "user" attribute
-        };
-
-        var match1 = rule.Evaluate(authFailedEvt);
-        Assert.Null(match1);
-
-        // 2. Outbound spike for user@domain.com
-        RuleMatch? takeoverMatch = null;
-        for (int i = 0; i < 6; i++)
-        {
-            var queueEvt = new KellaEvent
-            {
-                OrganizationId = orgId,
-                ServerId = serverId,
-                Ts = now.AddMinutes(5).AddSeconds(i),
-                Module = Modules.Mail,
-                Type = EventTypes.MailMessageQueued,
-                Attrs = new()
-                {
-                    ["authenticated"] = "true",
-                    ["sasl_username"] = "user@domain.com",
-                    ["sender"] = "user@domain.com"
-                }
-            };
-            var m = rule.Evaluate(queueEvt);
-            if (m != null) takeoverMatch = m;
+            for (var i = 0; i < count; i++)
+                Assert.Null(rule.Evaluate(Failure(mailbox, $"198.51.100.{i % distinct + 1}", i)));
         }
 
-        // Must NOT match account takeover because the failed logins had no username
-        Assert.Null(takeoverMatch);
+        KellaEvent Failure(string? mailbox, string ip, int second) => new()
+        {
+            OrganizationId = organization, ServerId = server, Ts = at.AddSeconds(second),
+            Module = Modules.Mail, Type = EventTypes.MailAuthFailed, SourceIp = ip,
+            Attrs = mailbox is null ? [] : new() { ["user"] = mailbox }
+        };
     }
 
     [Fact]
-    public void Auth_failed_with_user_triggers_account_takeover_on_spike()
+    public void New_country_requires_prior_known_history()
     {
-        var rule = new MailAccountTakeoverRule(minOutboundSpike: 5);
-        var orgId = Guid.NewGuid();
-        var serverId = Guid.NewGuid();
-        var now = DateTimeOffset.UtcNow;
+        var rule = new MailNewCountryLoginRule();
+        Assert.Null(rule.Evaluate("mail@example.test", "BD", []));
+        Assert.Null(rule.Evaluate("mail@example.test", "BD", ["BD", "US"]));
+        var match = rule.Evaluate("mail@example.test", "DE", ["BD"]);
+        Assert.NotNull(match);
+        Assert.Equal("DE", match.Evidence["country"]);
+        Assert.Empty(match.Actions);
+    }
 
-        // 1. Auth failures WITH user (at least 5 required)
-        for (int i = 0; i < 5; i++)
+    [Fact]
+    public async Task Country_anomaly_and_auth_mail_spike_produce_one_reviewable_hold()
+    {
+        using var original = new WebApplicationFactory<Program>();
+        using var factory = original.WithWebHostBuilder(builder => builder.UseEnvironment("Development")
+            .UseSetting("ConnectionStrings:Postgres", "")
+            .UseSetting("Kella:RunPipelineInApi", "true")
+            .UseSetting("Kella:Jwt:Key", "kella-testing-only-signing-key-32b")
+            .UseSetting("Kella:Seed:OwnerPassword", "test-owner-password")
+            .UseSetting("Kella:Commands:PrivateKey", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+        using var scope = factory.Services.CreateScope();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var bus = scope.ServiceProvider.GetRequiredService<IEventBus>();
+        var organization = new Organization { Name = "Mail workflow fixture" };
+        var server = new Server { OrganizationId = organization.Id, Name = "mail-fixture" };
+        db.Organizations.Add(organization);
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organization.Id);
+        db.Servers.Add(server);
+        await db.SaveChangesAsync(timeout.Token);
+        var at = DateTimeOffset.UtcNow.AddMinutes(-5);
+
+        await Publish(EventTypes.MailAuthSucceeded, at, "BD");
+        await Publish(EventTypes.MailAuthSucceeded, at.AddMinutes(1), "DE");
+        for (var i = 0; i < 101; i++)
+            await Publish(EventTypes.MailMessageQueued, at.AddMinutes(2).AddSeconds(i));
+
+        while (!await db.Findings.AsNoTracking().AnyAsync(f => f.RuleCode == MailAccountTakeoverRule.RuleCode, timeout.Token))
+            await Task.Delay(25, timeout.Token);
+
+        var takeover = await db.Findings.AsNoTracking().SingleAsync(f => f.RuleCode == MailAccountTakeoverRule.RuleCode, timeout.Token);
+        Assert.Equal(MailNewCountryLoginRule.RuleCode, takeover.Evidence["priorRule"]);
+        Assert.Equal("101", takeover.Evidence["queuedCount"]);
+        var hold = await db.Actions.AsNoTracking().SingleAsync(a => a.Kind == ActionKinds.HoldSender, timeout.Token);
+        Assert.Equal(ActionStatus.PendingApproval, hold.Status);
+        Assert.Equal(takeover.IncidentId, hold.IncidentId);
+
+        async ValueTask Publish(string type, DateTimeOffset timestamp, string? country = null)
         {
-            var authFailedEvt = new KellaEvent
+            const string mailbox = "billing@example.test";
+            await bus.PublishAsync(new KellaEvent
             {
-                OrganizationId = orgId,
-                ServerId = serverId,
-                Ts = now.AddSeconds(i),
-                Module = Modules.Mail,
-                Type = EventTypes.MailAuthFailed,
-                SourceIp = "198.51.100.55",
-                Attrs = new() { ["service"] = "dovecot", ["user"] = "user@domain.com" }
-            };
-            rule.Evaluate(authFailedEvt);
+                OrganizationId = organization.Id, ServerId = server.Id, Ts = timestamp, Module = Modules.Mail, Type = type,
+                Attrs = country is null ? new() { ["authenticated"] = "true", ["sasl_username"] = mailbox }
+                    : new() { ["country"] = country, ["user"] = mailbox }
+            }, timeout.Token);
         }
-
-        // 2. Outbound spike for user@domain.com
-        RuleMatch? takeoverMatch = null;
-        for (int i = 0; i < 6; i++)
-        {
-            var queueEvt = new KellaEvent
-            {
-                OrganizationId = orgId,
-                ServerId = serverId,
-                Ts = now.AddMinutes(5).AddSeconds(i),
-                Module = Modules.Mail,
-                Type = EventTypes.MailMessageQueued,
-                Attrs = new()
-                {
-                    ["authenticated"] = "true",
-                    ["sasl_username"] = "user@domain.com",
-                    ["sender"] = "user@domain.com"
-                }
-            };
-            var m = rule.Evaluate(queueEvt);
-            if (m != null) takeoverMatch = m;
-        }
-
-        Assert.NotNull(takeoverMatch);
-        Assert.Equal("mail.account_takeover", takeoverMatch.RuleCode);
     }
 }

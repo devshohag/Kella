@@ -126,9 +126,9 @@ public class BaselineTests : IClassFixture<WebApplicationFactory<Program>>
         Assert.NotEmpty(sender1Matches);
 
         // Test Sender 2 (NO baseline):
-        // Fixed threshold = 50. 49 messages -> NO SPIKE
+        // Exactly 50 messages do not exceed the fixed threshold.
         var sender2Matches = new List<RuleMatch>();
-        for (int i = 0; i < 49; i++)
+        for (int i = 0; i < 50; i++)
         {
             var evt = new KellaEvent
             {
@@ -144,8 +144,8 @@ public class BaselineTests : IClassFixture<WebApplicationFactory<Program>>
         }
         Assert.Empty(sender2Matches);
 
-        // 50th message -> SPIKE (fixed threshold met)
-        var evt50 = new KellaEvent
+        // The 51st message crosses the threshold.
+        var evt51 = new KellaEvent
         {
             OrganizationId = orgId,
             ServerId = serverId,
@@ -154,8 +154,8 @@ public class BaselineTests : IClassFixture<WebApplicationFactory<Program>>
             Type = EventTypes.MailMessageQueued,
             Attrs = new() { ["sender"] = "sender2@example.com", ["authenticated"] = "true" }
         };
-        var matchSender2At50 = rule.Evaluate(evt50);
-        Assert.NotNull(matchSender2At50);
+        var matchSender2 = rule.Evaluate(evt51);
+        Assert.NotNull(matchSender2);
     }
 
     [Fact]

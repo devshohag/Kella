@@ -148,6 +148,7 @@ public class IncidentTypeFamilyTests : IClassFixture<WebApplicationFactory<Progr
                 LastSeenAt = DateTimeOffset.UtcNow
             };
             db.Servers.Add(server);
+            org.Settings[MailSendingAddress.Key(server.Id)] = "192.0.2.100";
 
             // Incident created with family "mail"
             var mailIncident = new Incident

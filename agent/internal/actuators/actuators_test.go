@@ -322,8 +322,7 @@ func TestHoldSenderIdempotencyAndNoShell(t *testing.T) {
 		t.Fatalf("sender_access missing entry: %s", string(content))
 	}
 
-	// Second execution should be a no-op (idempotent)
-	callsCountBefore := len(*calls)
+	// Repeating a hold confirms the live map without adding another entry.
 	res2, err := r.Execute(context.Background(), holdCmd)
 	if err != nil {
 		t.Fatalf("second hold error: %v", err)
@@ -331,15 +330,16 @@ func TestHoldSenderIdempotencyAndNoShell(t *testing.T) {
 	if res2 != "already held" {
 		t.Fatalf("expected 'already held', got %s", res2)
 	}
-	if len(*calls) != callsCountBefore {
-		t.Fatalf("no commands should be executed on duplicate hold, calls: %v", *calls)
+	after, err := os.ReadFile(accessPath)
+	if err != nil || string(after) != string(content) {
+		t.Fatalf("duplicate hold changed the map: %q, %v", after, err)
 	}
 }
 
 func TestReleaseSenderWithPostqueueJson(t *testing.T) {
 	tmpDir := t.TempDir()
 	accessPath := filepath.Join(tmpDir, "sender_access")
-	_ = os.WriteFile(accessPath, []byte("spammer@badtenant.com HOLD\nother@good.com OK\n"), 0644)
+	_ = os.WriteFile(accessPath, []byte("spammer@badtenant.com HOLD Kella managed\nother@good.com OK\n"), 0644)
 
 	r, calls := newTestRunner(t, false, "")
 	r.SenderAccessPath = accessPath
@@ -348,9 +348,10 @@ func TestReleaseSenderWithPostqueueJson(t *testing.T) {
 		*calls = append(*calls, full)
 		if name == "postqueue" && len(args) == 1 && args[0] == "-j" {
 			// Mock json output with queue items
-			return `{"queue_id": "4Sxyz91234z*", "sender": "spammer@badtenant.com"}
-{"queue_id": "4Sxyz95678z!", "sender": "other@good.com"}
-{"queue_id": "4Sxyz99999z", "sender": "spammer@badtenant.com"}`, nil
+			return `{"queue_id": "4Sxyz91234z", "queue_name": "hold", "sender": "spammer@badtenant.com"}
+{"queue_id": "4Sxyz95678z", "queue_name": "hold", "sender": "other@good.com"}
+{"queue_id": "4Sxyz01234z", "queue_name": "deferred", "sender": "spammer@badtenant.com"}
+{"queue_id": "4Sxyz99999z", "queue_name": "hold", "sender": "spammer@badtenant.com"}`, nil
 		}
 		return "", nil
 	}
@@ -375,7 +376,7 @@ func TestReleaseSenderWithPostqueueJson(t *testing.T) {
 		t.Fatalf("other sender must remain in file, content: %s", string(content))
 	}
 
-	// Verify postsuper -H was called for both matching messages and stripped of * or !
+	// Verify postsuper -H was called for the matching held messages.
 	hasId1 := false
 	hasId2 := false
 	hasBadId := false
@@ -389,7 +390,7 @@ func TestReleaseSenderWithPostqueueJson(t *testing.T) {
 		if call == "postsuper -H 4Sxyz99999z" {
 			hasId2 = true
 		}
-		if strings.Contains(call, "4Sxyz95678z") {
+		if strings.Contains(call, "4Sxyz95678z") || strings.Contains(call, "4Sxyz01234z") {
 			hasBadId = true
 		}
 	}
@@ -399,6 +400,107 @@ func TestReleaseSenderWithPostqueueJson(t *testing.T) {
 	}
 	if hasBadId {
 		t.Errorf("postsuper -H should not be called for non-matching sender: %v", *calls)
+	}
+}
+
+func TestHoldSenderRollsBackAfterReloadFailure(t *testing.T) {
+	r, _ := newTestRunner(t, false, "")
+	r.SenderAccessPath = filepath.Join(t.TempDir(), "sender_access")
+	original := []byte("other@example.com OK\n")
+	if err := os.WriteFile(r.SenderAccessPath, original, 0644); err != nil {
+		t.Fatal(err)
+	}
+	reloads := 0
+	r.Exec = func(_ context.Context, name string, _ ...string) (string, error) {
+		if name == "postfix" {
+			reloads++
+			if reloads == 1 {
+				return "", errors.New("reload failed")
+			}
+		}
+		return "", nil
+	}
+	if _, err := r.holdSender(context.Background(), "target@example.com"); err == nil {
+		t.Fatal("expected a reload failure")
+	}
+	content, err := os.ReadFile(r.SenderAccessPath)
+	if err != nil || string(content) != string(original) || reloads != 2 {
+		t.Fatalf("sender map was not restored: content=%q reloads=%d err=%v", content, reloads, err)
+	}
+}
+
+func TestMailboxRemediationRejectsUnscopedRequests(t *testing.T) {
+	r, calls := newTestRunner(t, false, "")
+	r.ResetMailbox = func(context.Context, string) error {
+		t.Fatal("wildcard mailbox reached credential adapter")
+		return nil
+	}
+	cmd := model.Command{Kind: "reset_mailbox_password", Params: map[string]string{"sender": "*@example.com"}}
+	if _, err := r.Execute(context.Background(), cmd); !errors.Is(err, ErrInvalidSender) {
+		t.Fatalf("expected exact mailbox error, got %v", err)
+	}
+	cmd = model.Command{Kind: "delete_held_messages", Params: map[string]string{"sender": "target@example.com", "queueId": "ALL"}}
+	if _, err := r.Execute(context.Background(), cmd); err == nil || len(*calls) != 0 {
+		t.Fatalf("purge accepted an unscoped queue action: %v, %v", err, *calls)
+	}
+	r.CheckSenderAccess = func(context.Context, string) error { return nil }
+	r.Exec = func(_ context.Context, name string, _ ...string) (string, error) {
+		if name == "postconf" {
+			return "yes\n", nil
+		}
+		if name != "postqueue" {
+			t.Fatalf("unexpected command %q", name)
+		}
+		return `{"queue_id":"4fznK2064DxCSLY","queue_name":"hold","sender":"other@example.com"}`, nil
+	}
+	cmd.Params["queueId"] = "4fznK2064DxCSLY"
+	if _, err := r.Execute(context.Background(), cmd); err == nil {
+		t.Fatal("purge accepted a held message from another sender")
+	}
+}
+
+func TestDovecotResetPreservesOtherAccounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "users")
+	contents := "target@example.test:{PLAIN}old:5000:5000\nother@example.test:{PLAIN}separate:5000:5000\n"
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var commands []string
+	reset := dovecotPasswdFileReset(path, func(_ context.Context, args ...string) error {
+		commands = append(commands, strings.Join(args, " "))
+		return nil
+	})
+	if err := reset(context.Background(), "unknown@example.test"); err == nil || len(commands) != 0 {
+		t.Fatalf("missing mailbox was accepted: %v", err)
+	}
+	if err := reset(context.Background(), "target@example.test"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.HasPrefix(string(data), "target@example.test:{SHA256}") ||
+		!strings.HasSuffix(string(data), ":5000:5000\nother@example.test:{PLAIN}separate:5000:5000\n") {
+		t.Fatalf("passwd-file was not updated as expected: %v", err)
+	}
+	if strings.Join(commands, ";") != "auth cache flush target@example.test;kick target@example.test" {
+		t.Fatalf("unexpected Dovecot commands: %v", commands)
+	}
+}
+
+func TestDovecotPassdbRequiresExactConfiguredFile(t *testing.T) {
+	const path = "/etc/dovecot/users"
+	const config = "passdb {\n  args = /etc/dovecot/users\n  driver = passwd-file\n}\n"
+	if !configuredDovecotPassdb(config, path) {
+		t.Fatal("literal passwd-file configuration rejected")
+	}
+	for _, unsupported := range []string{
+		strings.Replace(config, path, "/etc/dovecot/other", 1),
+		strings.Replace(config, "passwd-file", "sql", 1),
+		config + config,
+		config + "auth_username_format = %Ln\n",
+	} {
+		if configuredDovecotPassdb(unsupported, path) {
+			t.Fatal("unsupported credential configuration accepted")
+		}
 	}
 }
 
@@ -453,7 +555,7 @@ func TestHoldSenderConcurrent50(t *testing.T) {
 	seen := make(map[string]bool)
 	for _, line := range lines {
 		parts := strings.Fields(line)
-		if len(parts) != 2 || parts[1] != "HOLD" {
+		if len(parts) != 4 || strings.Join(parts[1:], " ") != managedHold {
 			t.Fatalf("corrupted line %q", line)
 		}
 		if seen[parts[0]] {

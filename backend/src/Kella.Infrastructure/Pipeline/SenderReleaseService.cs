@@ -50,8 +50,7 @@ public sealed class SenderReleaseService(KellaDbContext db, CommandSigner signer
                         a.Kind == ActionKinds.ReleaseSender &&
                         (a.Status == ActionStatus.PendingApproval ||
                          a.Status == ActionStatus.Queued ||
-                         a.Status == ActionStatus.Sent ||
-                         a.Status == ActionStatus.Succeeded))
+                         a.Status == ActionStatus.Sent))
             .ToListAsync(ct);
 
         var queued = 0;

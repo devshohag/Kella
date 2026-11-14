@@ -61,10 +61,11 @@ public class IpReputationTests : IClassFixture<WebApplicationFactory<Program>>
             {
                 OrganizationId = org.Id,
                 Name = "srv-mail",
-                PublicIp = publicIp,
+                PublicIp = "192.0.2.19",
                 Status = ServerStatus.Online
             };
             db.Servers.Add(server);
+            org.Settings[MailSendingAddress.Key(server.Id)] = publicIp;
             await db.SaveChangesAsync();
 
             orgId = org.Id;
@@ -161,10 +162,11 @@ public class IpReputationTests : IClassFixture<WebApplicationFactory<Program>>
             {
                 OrganizationId = org.Id,
                 Name = "srv-delist-scope",
-                PublicIp = publicIp,
+                PublicIp = "192.0.2.19",
                 Status = ServerStatus.Online
             };
             db.Servers.Add(server);
+            org.Settings[MailSendingAddress.Key(server.Id)] = publicIp;
 
             var dnsblIncident = new Incident
             {
@@ -265,6 +267,8 @@ public class IpReputationTests : IClassFixture<WebApplicationFactory<Program>>
             var srv1 = new Server { OrganizationId = org.Id, Name = "srv-1", PublicIp = ip1, Status = ServerStatus.Online };
             var srv2 = new Server { OrganizationId = org.Id, Name = "srv-2", PublicIp = ip2, Status = ServerStatus.Online };
             db.Servers.AddRange(srv1, srv2);
+            org.Settings[MailSendingAddress.Key(srv1.Id)] = ip1;
+            org.Settings[MailSendingAddress.Key(srv2.Id)] = ip2;
             await db.SaveChangesAsync();
 
             orgId = org.Id;

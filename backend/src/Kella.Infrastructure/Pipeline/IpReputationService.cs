@@ -17,10 +17,7 @@ namespace Kella.Infrastructure.Pipeline;
 public enum DnsblStatus { NotListed, Listed, Unknown }
 
 /// <summary>
-/// IP reputation checker (SPEC §17 Phase 2):
-/// Checks server public sending IPs periodically (every 15 min).
-/// Per SPEC: treat only 127.0.0.2-127.0.0.11 as listed, ignore 127.255.255.x (log resolver refused),
-/// and raise a finding/incident on new listing.
+/// Checks confirmed SMTP sending IPs every 15 minutes and opens an incident on a new DNSBL listing.
 /// </summary>
 public sealed class IpReputationService(
     IServiceScopeFactory scopes,
@@ -69,13 +66,14 @@ public sealed class IpReputationService(
         scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
         var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
 
-        // Check our sending IPs only (SPEC §9, §17): servers.PublicIp
-        var servers = await db.Servers
-            .Where(s => !string.IsNullOrEmpty(s.PublicIp))
-            .Select(s => new { s.OrganizationId, ServerId = s.Id, PublicIp = s.PublicIp! })
-            .ToListAsync(ct);
-
-        var targets = servers.DistinctBy(x => (x.OrganizationId, x.PublicIp)).ToList();
+        var settings = await db.Organizations.Where(o => o.Id == organizationId && o.DisabledAt == null)
+            .Select(o => o.Settings).SingleOrDefaultAsync(ct);
+        if (settings is null) return;
+        var servers = await db.Servers.Where(s => s.Status != ServerStatus.Disabled)
+            .OrderBy(s => s.Id).Select(s => s.Id).ToListAsync(ct);
+        var targets = servers.Select(id => (OrganizationId: organizationId, ServerId: id,
+                PublicIp: settings.GetValueOrDefault(MailSendingAddress.Key(id))))
+            .Where(target => !string.IsNullOrEmpty(target.PublicIp)).DistinctBy(target => target.PublicIp);
         var now = DateTimeOffset.UtcNow;
 
         foreach (var target in targets)
@@ -87,10 +85,10 @@ public sealed class IpReputationService(
                 continue;
             }
 
-            var (status, returnCode) = await CheckDnsblAsync(ip, ct);
+            var (status, returnCode, source) = await QueryDnsblAsync(ip, ct);
             if (status == DnsblStatus.Unknown)
             {
-                // DNS error / lookup failure -> unknown state, do not change reputation state
+                log.LogWarning("DNSBL lookup for confirmed SMTP address {SendingIp} returned no reliable verdict", ip);
                 continue;
             }
 
@@ -105,7 +103,7 @@ public sealed class IpReputationService(
                     {
                         OrganizationId = target.OrganizationId,
                         ServerId = target.ServerId,
-                        Ip = target.PublicIp,
+                        Ip = target.PublicIp!,
                         Listed = true,
                         ReturnCode = returnCode,
                         ListedSince = now,
@@ -113,7 +111,7 @@ public sealed class IpReputationService(
                     };
                     db.IpReputations.Add(rep);
 
-                    rep.IncidentId = (await OpenIncidentAsync(scope, db, target.OrganizationId, target.ServerId, target.PublicIp, returnCode, now, ct)).Id;
+                    rep.IncidentId = (await OpenIncidentAsync(scope, db, target.OrganizationId, target.ServerId, target.PublicIp!, returnCode, source, now, ct)).Id;
                 }
                 else
                 {
@@ -125,7 +123,7 @@ public sealed class IpReputationService(
                         rep.ReturnCode = returnCode;
                         rep.ListedSince = now;
 
-                        rep.IncidentId = (await OpenIncidentAsync(scope, db, target.OrganizationId, target.ServerId, target.PublicIp, returnCode, now, ct)).Id;
+                        rep.IncidentId = (await OpenIncidentAsync(scope, db, target.OrganizationId, target.ServerId, target.PublicIp!, returnCode, source, now, ct)).Id;
                     }
                     else
                     {
@@ -141,7 +139,7 @@ public sealed class IpReputationService(
                     {
                         OrganizationId = target.OrganizationId,
                         ServerId = target.ServerId,
-                        Ip = target.PublicIp,
+                        Ip = target.PublicIp!,
                         Listed = false,
                         ReturnCode = null,
                         ListedSince = null,
@@ -189,6 +187,7 @@ public sealed class IpReputationService(
         Guid serverId,
         string publicIp,
         string? returnCode,
+        string? source,
         DateTimeOffset now,
         CancellationToken ct)
     {
@@ -202,7 +201,7 @@ public sealed class IpReputationService(
             Subtype = "mail.ip_reputation",
             Severity = Severity.Warning,
             Title = $"Sending IP {publicIp} listed on DNSBL",
-            Summary = $"IP {publicIp} returned {returnCode} on public DNSBL. Outbound deliverability impacted.",
+            Summary = $"IP {publicIp} returned {returnCode} on {source}. Outbound delivery may be affected.",
             OpenedAt = now
         };
 
@@ -221,6 +220,7 @@ public sealed class IpReputationService(
             {
                 ["ip"] = publicIp,
                 ["returnCode"] = returnCode ?? "",
+                ["source"] = source ?? "",
                 ["listedSince"] = now.ToString("O")
             },
             FirstSeen = now,
@@ -245,6 +245,15 @@ public sealed class IpReputationService(
     public async Task<(DnsblStatus Status, string? ReturnCode)> CheckDnsblAsync(
         IPAddress ip, CancellationToken ct = default)
     {
+        var result = await QueryDnsblAsync(ip, ct);
+        return (result.Status, result.ReturnCode);
+    }
+
+    private async Task<(DnsblStatus Status, string? ReturnCode, string? Source)> QueryDnsblAsync(
+        IPAddress ip, CancellationToken ct)
+    {
+        if (ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+            return (DnsblStatus.Unknown, null, null);
         var bytes = ip.GetAddressBytes();
         var reversed = $"{bytes[3]}.{bytes[2]}.{bytes[1]}.{bytes[0]}";
 
@@ -252,7 +261,17 @@ public sealed class IpReputationService(
         foreach (var zone in DnsblZones)
         {
             var query = $"{reversed}.{zone}";
-            var addrs = await resolver.ResolveAsync(query, ct);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            IPAddress[]? addrs;
+            try
+            {
+                addrs = await resolver.ResolveAsync(query, timeout.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                addrs = null;
+            }
             if (addrs == null)
             {
                 hasUnknown = true;
@@ -261,25 +280,27 @@ public sealed class IpReputationService(
 
             foreach (var addr in addrs)
             {
+                if (addr.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
                 var resBytes = addr.GetAddressBytes();
                 // Check for resolver rate-limit/refusal: 127.255.255.x
                 if (resBytes[0] == 127 && resBytes[1] == 255 && resBytes[2] == 255)
                 {
                     log.LogWarning("DNSBL zone {Zone} refused query or rate-limited: returned {Code}", zone, addr);
+                    hasUnknown = true;
                     continue;
                 }
 
                 // SPEC: treat only 127.0.0.2 - 127.0.0.11 as listed
                 if (resBytes[0] == 127 && resBytes[1] == 0 && resBytes[2] == 0 && resBytes[3] >= 2 && resBytes[3] <= 11)
                 {
-                    return (DnsblStatus.Listed, addr.ToString());
+                    return (DnsblStatus.Listed, addr.ToString(), zone);
                 }
             }
         }
 
         if (hasUnknown)
-            return (DnsblStatus.Unknown, null);
+            return (DnsblStatus.Unknown, null, null);
 
-        return (DnsblStatus.NotListed, null);
+        return (DnsblStatus.NotListed, null, null);
     }
 }

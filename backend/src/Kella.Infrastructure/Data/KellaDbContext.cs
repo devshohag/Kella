@@ -34,6 +34,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     public DbSet<AuditEntry> AuditLog => Set<AuditEntry>();
     public DbSet<TelegramUpdate> TelegramUpdates => Set<TelegramUpdate>();
     public DbSet<IpReputation> IpReputations => Set<IpReputation>();
+    public DbSet<MailboxCountry> MailboxCountries => Set<MailboxCountry>();
 
     public Task<bool> IsOrganizationActiveAsync(Guid id, CancellationToken ct) =>
         Organizations.AnyAsync(o => o.Id == id && o.DisabledAt == null, ct);
@@ -131,6 +132,9 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
         b.Entity<TelegramUpdate>().Property(x => x.UpdateId).ValueGeneratedNever();
 
         b.Entity<IpReputation>().ToTable("ip_reputation").HasIndex(x => new { x.OrganizationId, x.Ip }).IsUnique();
+        b.Entity<MailboxCountry>().ToTable("mailbox_countries")
+            .HasKey(x => new { x.OrganizationId, x.ServerId, x.Scope, x.Mailbox, x.Country });
+        b.Entity<MailboxCountry>().HasIndex(x => new { x.OrganizationId, x.LastSeenAt });
 
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(IOrgScoped).IsAssignableFrom(t.ClrType)))
         {

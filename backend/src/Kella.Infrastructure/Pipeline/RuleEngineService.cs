@@ -57,13 +57,29 @@ public sealed class RuleEngineService(
                 continue;
             }
             var organization = await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == evt.OrganizationId, ct);
+            var login = organization is { DisabledAt: null } && evt.Type == EventTypes.MailAuthSucceeded &&
+                _rules.Any(rule => rule is MailNewCountryLoginRule)
+                ? await ObserveMailLoginAsync(db, scope.ServiceProvider.GetRequiredService<IMailLoginCountrySource>(), evt, ct)
+                : null;
+            if (login is { } loginEvidence) evt.Attrs["country"] = loginEvidence.Country;
+            RuleMatch? outboundSpike = null;
             foreach (var rule in _rules.Where(r => r.EventTypes.Contains(evt.Type)))
             {
                 if (organization is null || organization.DisabledAt.HasValue) break;
                 var mode = RulePolicy.Resolve(organization.Settings, rule.Code, evt.WorkspaceId, evt.TenantId);
-                if (mode == RulePolicy.Disabled) continue;
-                var match = Evaluate(rule, evt, organization);
+                if (mode == RulePolicy.Disabled && rule is not MailOutboundSpikeRule) continue;
+                var match = rule switch
+                {
+                    MailNewCountryLoginRule countryRule when login is { } observed =>
+                        countryRule.Evaluate(observed.Mailbox, observed.Country, observed.PriorCountries),
+                    MailAccountTakeoverRule takeover when outboundSpike is not null =>
+                        await CorrelateMailTakeoverAsync(db, evt, takeover, outboundSpike, ct),
+                    MailQueueGrowthRule queue => queue.Evaluate(evt, await ReadPreviousMailQueueAsync(db, evt, ct)),
+                    _ => Evaluate(rule, evt, organization)
+                };
                 if (match is null) continue;
+                if (rule is MailOutboundSpikeRule) outboundSpike = match;
+                if (mode == RulePolicy.Disabled) continue;
                 if (mode == RulePolicy.AlertOnly) match = match with { Actions = [] };
                 else if (match.Actions.Count > 0)
                     match = match with { Actions = match.Actions.Where(action =>
@@ -82,7 +98,15 @@ public sealed class RuleEngineService(
                 }
             }
             if (receipt is null) db.Events.Add(evt);
-            else receipt.ProcessedAt = DateTimeOffset.UtcNow;
+            else
+            {
+                receipt.ProcessedAt = DateTimeOffset.UtcNow;
+                if (login is not null)
+                {
+                    var stored = await db.Events.SingleOrDefaultAsync(row => row.Id == evt.Id && row.Ts == evt.Ts, ct);
+                    if (stored is not null) stored.Attrs["country"] = login.Country;
+                }
+            }
             while (true)
             {
                 try { await db.SaveChangesAsync(ct); break; }
@@ -95,6 +119,66 @@ public sealed class RuleEngineService(
             await delivery.AcknowledgeAsync(ct);
         }
     }
+
+    private static async Task<int?> ReadPreviousMailQueueAsync(KellaDbContext db, KellaEvent evt, CancellationToken ct)
+    {
+        var earliest = evt.Ts.AddMinutes(-65);
+        var latest = evt.Ts.AddMinutes(-55);
+        var samples = await db.Events.AsNoTracking().Where(e => e.ServerId == evt.ServerId &&
+            e.WorkspaceId == evt.WorkspaceId && e.TenantId == evt.TenantId &&
+            e.Type == EventTypes.MailQueueSize && e.Ts >= earliest && e.Ts <= latest)
+            .OrderByDescending(e => e.Ts).Take(60).ToListAsync(ct);
+        return samples.OrderBy(e => Math.Abs((e.Ts - evt.Ts.AddHours(-1)).Ticks))
+            .Select(MailQueueGrowthRule.Count).FirstOrDefault(count => count.HasValue);
+    }
+
+    private static async Task<RuleMatch?> CorrelateMailTakeoverAsync(KellaDbContext db, KellaEvent evt,
+        MailAccountTakeoverRule rule, RuleMatch spike, CancellationToken ct)
+    {
+        var mailbox = spike.Evidence["sender"];
+        var cutoff = evt.Ts.AddHours(-2);
+        var candidates = db.Findings.AsNoTracking().Where(f => f.ServerId == evt.ServerId &&
+            f.WorkspaceId == evt.WorkspaceId && f.TenantId == evt.TenantId &&
+            f.LastSeen >= cutoff && f.LastSeen < evt.Ts &&
+            (f.RuleCode == MailBruteForceAccountRule.RuleCode || f.RuleCode == MailNewCountryLoginRule.RuleCode))
+            .OrderByDescending(f => f.LastSeen).AsAsyncEnumerable();
+        await foreach (var finding in candidates.WithCancellation(ct))
+        {
+            if (string.Equals(finding.Evidence.GetValueOrDefault("mailbox"), mailbox, StringComparison.OrdinalIgnoreCase))
+                return rule.Evaluate(mailbox, finding.RuleCode, finding.LastSeen, spike);
+        }
+        return null;
+    }
+
+    private static async Task<MailLogin?> ObserveMailLoginAsync(KellaDbContext db, IMailLoginCountrySource source,
+        KellaEvent evt, CancellationToken ct)
+    {
+        var mailbox = MailboxLoginIdentity.Read(evt);
+        var country = MailLoginCountrySource.NormalizeCode(evt.Attrs.GetValueOrDefault("country"));
+        if (country is null && System.Net.IPAddress.TryParse(evt.SourceIp, out var ip)) country = source.FindCountry(ip);
+        if (mailbox is null || country is null) return null;
+
+        var identityScope = MailboxLoginIdentity.Scope(evt);
+        var known = await db.MailboxCountries.Where(row => row.ServerId == evt.ServerId && row.Scope == identityScope &&
+            row.Mailbox == mailbox).ToListAsync(ct);
+        if (known.Any(row => row.LastSeenAt > evt.Ts)) return null;
+        var cutoff = evt.Ts.AddDays(-90);
+        var prior = known.Where(row => row.LastSeenAt >= cutoff).Select(row => row.Country).ToArray();
+        var current = known.SingleOrDefault(row => row.Country == country);
+        if (current is null)
+        {
+            db.MailboxCountries.Add(new MailboxCountry
+            {
+                OrganizationId = evt.OrganizationId, ServerId = evt.ServerId,
+                Scope = identityScope, Mailbox = mailbox, Country = country, LastSeenAt = evt.Ts
+            });
+        }
+        else if (evt.Ts > current.LastSeenAt) current.LastSeenAt = evt.Ts;
+        db.MailboxCountries.RemoveRange(known.Where(row => row != current && row.LastSeenAt < cutoff));
+        return new MailLogin(mailbox, country, prior);
+    }
+
+    private sealed record MailLogin(string Mailbox, string Country, string[] PriorCountries);
 
     private async Task RestoreWindowsAsync(CancellationToken ct)
     {
@@ -119,7 +203,8 @@ public sealed class RuleEngineService(
             recent.Reverse();
             foreach (var evt in recent)
                 foreach (var rule in _rules.Where(r => r.EventTypes.Contains(evt.Type) &&
-                    RulePolicy.Resolve(organization.Settings, r.Code, evt.WorkspaceId, evt.TenantId) != RulePolicy.Disabled))
+                    (r is MailOutboundSpikeRule ||
+                     RulePolicy.Resolve(organization.Settings, r.Code, evt.WorkspaceId, evt.TenantId) != RulePolicy.Disabled)))
                     Evaluate(rule, evt, organization); // Rebuild window state without emitting findings or actions.
         }
     }
@@ -263,7 +348,7 @@ public sealed class RuleEngineService(
             await db.Servers.AsNoTracking().SingleOrDefaultAsync(s => s.Id == evt.ServerId, ct);
         foreach (var suggestion in match.Actions)
         {
-            var s = ActionRisk.Classify(suggestion.Kind) == ActionRiskTier.Disruptive
+            var s = ActionRisk.Classify(suggestion.Kind) is ActionRiskTier.Disruptive or ActionRiskTier.Destructive
                 ? suggestion with { Mode = ActionMode.Approval } : suggestion;
             if (targetServer is null || targetServer.Status == ServerStatus.Disabled ||
                 !ActionPreconditions.Allows(s.Kind, s.Params, targetServer.PublicIp, allowlist)) continue;

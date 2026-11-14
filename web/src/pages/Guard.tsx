@@ -35,10 +35,11 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
     {query.error && <p className="error">{query.error.message}</p>}{query.isPending && <p className="cap">Loading activity…</p>}
     {data && <>
       <section className={`panel ${styles.stats}`}><div><strong>{data.servers.length}</strong>Servers with detected services</div><div><strong>{data.assets.length}</strong>Mapped assets</div><div><strong>{data.incidents.length}</strong>Active incidents</div></section>
-      {module === 'mail' && <section className={`panel ${styles.scroll}`}>
+      {module === 'mail' && !data.restricted && <section className={`panel ${styles.scroll}`}>
         <h2>Mail setup</h2>
         <p className="cap">Configure a readable mail log and map mailboxes or domains to the correct server. Confirm the sending IP from the receiving SMTP server's connection log. Clear the field to remove the confirmation.</p>
         <Link to="/tenants">Manage asset ownership</Link>
+        {canEditMail && <Link to="/settings/alerts">Manage protection rules</Link>}
         {data.servers.length === 0 ? <p className="empty">No mail services detected yet.</p> :
           <table><thead><tr><th>Server</th><th>Detected</th><th>Postfix</th><th>Dovecot</th><th>Mail log</th><th>Login identity</th><th>Reported public IP</th><th>Configured SMTP bind</th><th>Admin-confirmed sending IP</th><th>Mapped assets</th></tr></thead>
             <tbody>{data.servers.map(server => {
@@ -65,8 +66,45 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
         <p className="cap">Based on the latest {data.events.length} events, up to 200. Oldest hour on the left.</p>
       </section>
       <section className="panel"><h2>Active incidents</h2>{!data.incidents.length && <p className="empty">No active incidents.</p>}<table><tbody>{data.incidents.map(i => <tr key={i.id}><td><Link to={`/incidents/${i.id}`}>INC-{i.number}</Link></td><td>{i.title}</td><td><span className={`pill ${severityClass[i.severity]}`}>{i.severity}</span></td><td>{i.status}</td></tr>)}</tbody></table></section>
-      {module === 'mail' && <section className="panel"><h2>Sending IP reputation</h2>{!data.reputation.length && <p className="empty">No reputation checks recorded yet.</p>}<table><tbody>{data.reputation.map(r => <tr key={r.id}><td className="mono">{r.ip}</td><td><span className={`pill ${r.listed ? 'crit' : 'ok'}`}>{r.listed ? 'Listed' : 'Not listed'}</span></td><td>{timeAgo(r.updatedAt)}</td></tr>)}</tbody></table></section>}
-      <section className={`panel ${styles.scroll}`}><h2>Recent events</h2><table><thead><tr><th>When</th><th>Event</th><th>Source</th><th>Details</th></tr></thead><tbody>{data.events.map(e => <tr key={e.id}><td>{timeAgo(e.ts)}</td><td>{e.type}</td><td className="mono">{e.sourceIp ?? '—'}</td><td>{Object.entries(e.attrs).map(([k,v]) => `${k}: ${v}`).join(' · ')}</td></tr>)}</tbody></table></section>
+      {module === 'mail' && data.pendingActions.length > 0 && <section className="panel">
+        <h2>Pending approvals</h2>
+        <table><thead><tr><th>Action</th><th>Requested</th></tr></thead><tbody>
+          {data.pendingActions.map(action => <tr key={action.id}>
+            <td><Link to={`/incidents/${action.incidentId}`}>{action.label}</Link></td><td>{timeAgo(action.createdAt)}</td>
+          </tr>)}
+        </tbody></table>
+      </section>}
+      {module === 'mail' && !data.restricted && <>
+        <section className={`panel ${styles.scroll}`}>
+          <h2>Postfix queue history</h2>
+          {data.queueHistory.length === 0 ? <p className="empty">No queue samples received.</p> :
+            <table><thead><tr><th>Server</th><th>Sampled</th><th>Active</th><th>Deferred</th></tr></thead><tbody>
+              {data.queueHistory.map(sample => <tr key={sample.id}>
+                <td>{data.servers.find(server => server.id === sample.serverId)?.name ?? sample.serverId}</td>
+                <td>{timeAgo(sample.ts)}</td><td>{sample.attrs.active ?? '—'}</td><td>{sample.attrs.deferred ?? '—'}</td>
+              </tr>)}
+            </tbody></table>}
+        </section>
+        <section className="panel"><h2>Sending IP reputation</h2>
+          {!data.reputation.length && <p className="empty">No reputation checks recorded yet.</p>}
+          <table><thead><tr><th>Sending IP</th><th>Last verdict</th><th>Checked</th><th>Evidence</th></tr></thead><tbody>
+            {data.reputation.map(r => <tr key={r.id}><td className="mono">{r.ip}</td>
+              <td><span className={`pill ${r.listed ? 'crit' : 'ok'}`}>{r.listed ? 'Listed' : 'Not listed'}</span></td>
+              <td>{timeAgo(r.lastChecked)}</td>
+              <td>{r.incidentId ? <Link to={`/incidents/${r.incidentId}`}>{r.returnCode ?? 'View incident'}</Link> : '—'}</td>
+            </tr>)}
+          </tbody></table>
+        </section>
+      </>}
+      <section className={`panel ${styles.scroll}`}><h2>Recent events</h2>
+        <table><thead><tr><th>When</th><th>Event</th><th>Source</th>{module === 'mail' && <th>Customer / asset</th>}<th>Details</th></tr></thead>
+          <tbody>{data.events.map(e => <tr key={e.id}><td>{timeAgo(e.ts)}</td><td>{e.type}</td>
+            <td className="mono">{e.sourceIp ?? '—'}</td>
+            {module === 'mail' && <td>{[data.customers.find(c => c.id === e.tenantId)?.name,
+              data.assets.find(a => a.id === e.assetId)?.identifier].filter(Boolean).join(' / ') || '—'}</td>}
+            <td>{Object.entries(e.attrs).map(([k,v]) => `${k}: ${v}`).join(' · ')}</td></tr>)}</tbody>
+        </table>
+      </section>
     </>}
   </div>
 }

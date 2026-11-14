@@ -677,6 +677,33 @@ namespace Kella.Infrastructure.Migrations
                     b.ToTable("events", (string)null);
                 });
 
+            modelBuilder.Entity("Kella.Core.Domain.MailboxCountry", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ServerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Scope")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Mailbox")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Country")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("LastSeenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("OrganizationId", "ServerId", "Scope", "Mailbox", "Country");
+
+                    b.HasIndex("OrganizationId", "LastSeenAt");
+
+                    b.ToTable("mailbox_countries", (string)null);
+                });
+
             modelBuilder.Entity("Kella.Core.Domain.Organization", b =>
                 {
                     b.Property<Guid>("Id")

@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Kella.Api.Auth;
 using Kella.Api.Endpoints;
+using Kella.Core.Actions;
 using Kella.Core.Domain;
 using Kella.Core.Events;
 using Kella.Core.Rules;
@@ -194,6 +195,44 @@ public sealed class DashboardSafetyTests : IDisposable
         var updatedSetup = updated.GetProperty("servers").EnumerateArray()
             .Single(s => s.GetProperty("id").GetGuid() == observed.Id).GetProperty("mailSetup");
         Assert.Equal("2001:db8::15", updatedSetup.GetProperty("smtpSendingIp").GetString());
+    }
+
+    [Fact]
+    public async Task Mail_purge_requires_an_admin_and_explicit_confirmation_before_creating_a_command()
+    {
+        using var client = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var org = new Organization { Name = "Mail purge access" };
+        var server = new Server { OrganizationId = org.Id, Name = "mail" };
+        var hold = new KellaAction
+        {
+            OrganizationId = org.Id, ServerId = server.Id, Kind = ActionKinds.HoldSender,
+            Status = ActionStatus.Succeeded, Params = new() { ["sender"] = "mailbox@example.test" },
+        };
+        db.AddRange(org, server, hold);
+        await db.SaveChangesAsync();
+        var request = new MailActionRequest(ActionKinds.DeleteHeldMessages, "4fznK2064DxCSLY");
+        var path = $"/api/actions/{hold.Id}/mail-remediation";
+
+        await SignInAsync(client, scope.ServiceProvider, Account(UserRole.Responder));
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(path, request)).StatusCode);
+        await SignInAsync(client, scope.ServiceProvider, Account(UserRole.Admin));
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(path, request with { QueueId = "ALL" })).StatusCode);
+        var created = await client.PostAsJsonAsync(path, request);
+        created.EnsureSuccessStatusCode();
+        var id = (await created.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("id").GetGuid();
+        var approve = $"/api/actions/{id}/approve";
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync(approve, null)).StatusCode);
+        Assert.False(await db.AgentCommands.IgnoreQueryFilters().AnyAsync(command => command.ActionId == id));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync(approve, new ActionConfirmation(true))).StatusCode);
+        Assert.True(await db.AgentCommands.IgnoreQueryFilters().AnyAsync(command => command.ActionId == id));
+
+        User Account(UserRole role) => new()
+        {
+            OrganizationId = org.Id, Name = role.ToString(), Role = role, Email = $"{Guid.NewGuid():N}@example.test"
+        };
     }
 
     [Fact]

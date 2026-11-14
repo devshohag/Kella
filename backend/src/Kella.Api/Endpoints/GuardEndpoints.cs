@@ -24,23 +24,50 @@ public static class GuardEndpoints
     {
         var g = app.MapGroup("/api").AddEndpointFilter<RequireOrgFilter>();
         if (requireAuth) g.RequireAuthorization();
-        g.MapGet("/guards/{module}", async (string module, KellaDbContext db, OrgContext org, CancellationToken ct) =>
+        g.MapGet("/guards/{module}", async (string module, KellaDbContext db, OrgContext org, HttpContext http, CancellationToken ct) =>
         {
             if (module is not ("mail" or "web" or "voice")) return Results.NotFound();
+            var access = DashboardScope.From(http);
             var since = DateTimeOffset.UtcNow.AddHours(-24);
             var events = await db.Events.AsNoTracking().Where(e => e.Module == module && e.Ts >= since)
+                .Where(e => (!access.WorkspaceId.HasValue || e.WorkspaceId == access.WorkspaceId) &&
+                    (!access.TenantId.HasValue || e.TenantId == access.TenantId))
                 .OrderByDescending(e => e.Ts).Take(200).ToListAsync(ct);
             var incidents = await db.Incidents.AsNoTracking().Where(i => (i.Type == module || i.Type.StartsWith(module + ".")) && i.Status != IncidentStatus.Resolved)
+                .Where(i => (!access.WorkspaceId.HasValue || i.WorkspaceId == access.WorkspaceId) &&
+                    (!access.TenantId.HasValue || i.TenantId == access.TenantId))
                 .OrderByDescending(i => i.OpenedAt).Take(50).ToListAsync(ct);
-            var servers = await db.Servers.AsNoTracking().ToListAsync(ct);
             var assets = await db.Assets.AsNoTracking().Where(a =>
                 module == "mail" ? a.Kind == AssetKind.Mailbox || a.Kind == AssetKind.Domain :
-                a.Kind == (module == "web" ? AssetKind.Site : AssetKind.SipTrunk)).ToListAsync(ct);
-            var reputation = module == "mail" ? await db.IpReputations.AsNoTracking().ToListAsync(ct) : [];
-            var mailSettings = module == "mail"
+                a.Kind == (module == "web" ? AssetKind.Site : AssetKind.SipTrunk))
+                .Where(a => (!access.WorkspaceId.HasValue || a.WorkspaceId == access.WorkspaceId) &&
+                    (!access.TenantId.HasValue || a.TenantId == access.TenantId)).ToListAsync(ct);
+            var servers = access.Restricted ? [] : await db.Servers.AsNoTracking().ToListAsync(ct);
+            var reputation = module == "mail" && !access.Restricted ? await db.IpReputations.AsNoTracking().ToListAsync(ct) : [];
+            var mailSettings = module == "mail" && !access.Restricted
                 ? await db.Organizations.AsNoTracking().Where(o => o.Id == org.OrganizationId)
                     .Select(o => o.Settings).SingleOrDefaultAsync(ct)
                 : null;
+            var confirmedAddresses = servers.Where(s => s.Status != ServerStatus.Disabled)
+                .Select(s => mailSettings?.GetValueOrDefault(MailSendingAddress.Key(s.Id)))
+                .Where(address => address is not null).ToHashSet(StringComparer.Ordinal);
+            reputation = reputation.Where(row => confirmedAddresses.Contains(row.Ip)).ToList();
+            var queueHistory = module == "mail" && !access.Restricted
+                ? await db.Events.AsNoTracking().Where(e => e.Type == EventTypes.MailQueueSize && e.Ts >= since)
+                    .OrderByDescending(e => e.Ts).Take(500)
+                    .Select(e => new { e.Id, e.ServerId, e.Ts, e.Attrs }).ToListAsync(ct)
+                : [];
+            var pendingActions = module == "mail"
+                ? await db.Actions.AsNoTracking().Where(a => a.Status == ActionStatus.PendingApproval &&
+                        db.Incidents.Any(i => i.Id == a.IncidentId && (i.Type == "mail" || i.Type.StartsWith("mail.")) &&
+                            (!access.WorkspaceId.HasValue || i.WorkspaceId == access.WorkspaceId) &&
+                            (!access.TenantId.HasValue || i.TenantId == access.TenantId)))
+                    .OrderByDescending(a => a.CreatedAt).Take(50)
+                    .Select(a => new { a.Id, a.IncidentId, a.Label, a.Kind, a.CreatedAt }).ToListAsync(ct)
+                : [];
+            var mailAssets = assets.Select(a => a.TenantId).Where(id => id.HasValue).Distinct().ToArray();
+            var customers = module == "mail" ? await db.Tenants.AsNoTracking().Where(t => mailAssets.Contains(t.Id))
+                .Select(t => new { t.Id, t.Name }).ToListAsync(ct) : [];
             var authEvidence = module == "mail"
                 ? events.Where(e => ((e.Type is EventTypes.MailAuthFailed or EventTypes.MailAuthSucceeded) &&
                     !string.IsNullOrWhiteSpace(e.Attrs.GetValueOrDefault("user"))) ||
@@ -48,7 +75,8 @@ public static class GuardEndpoints
                     !string.IsNullOrWhiteSpace(e.Attrs.GetValueOrDefault("sasl_username"))))
                     .ToLookup(e => e.ServerId)
                 : null;
-            return Results.Ok(new { events, incidents, assets, reputation, servers = servers.Where(s => s.Guards.Contains(module, StringComparer.OrdinalIgnoreCase)).Select(s => new
+            return Results.Ok(new { events, incidents, assets, customers, reputation, queueHistory, pendingActions, restricted = access.Restricted,
+                servers = servers.Where(s => s.Guards.Contains(module, StringComparer.OrdinalIgnoreCase)).Select(s => new
             {
                 s.Id, s.Name, s.Status,
                 mailSetup = module == "mail" ? new
@@ -68,7 +96,7 @@ public static class GuardEndpoints
                     smtpBindV6 = s.Capabilities.GetValueOrDefault("ip.postfix.smtp_bind_v6"),
                 } : null,
             }), since });
-        });
+        }).WithMetadata(new ScopedDashboardRead());
         g.MapGet("/settings/alerts", async (KellaDbContext db, CancellationToken ct) =>
         {
             var saved = await db.AlertRoutes.AsNoTracking().ToListAsync(ct);

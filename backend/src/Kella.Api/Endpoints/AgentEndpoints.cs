@@ -263,7 +263,7 @@ public static class AgentEndpoints
                     command.Status = "expired";
                     continue;
                 }
-                if (ActionRisk.Classify(payload.Kind) == ActionRiskTier.Disruptive)
+                if (ActionRisk.Classify(payload.Kind) is ActionRiskTier.Disruptive or ActionRiskTier.Destructive)
                 {
                     var action = await db.Actions.SingleOrDefaultAsync(a => a.Id == command.ActionId &&
                         a.ServerId == server.Id && a.Kind == payload.Kind, ct);

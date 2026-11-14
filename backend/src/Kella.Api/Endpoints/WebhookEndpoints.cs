@@ -195,6 +195,12 @@ public static class WebhookEndpoints
                     if (pendingAction != null && pendingAction.Status == ActionStatus.PendingApproval &&
                         (pendingAction.ExpiresAt == null || pendingAction.ExpiresAt > DateTimeOffset.UtcNow))
                     {
+                        if (ActionRisk.Classify(pendingAction.Kind) == ActionRiskTier.Destructive)
+                        {
+                            await RecordUpdateIdAsync();
+                            await telegram.SendMessageAsync(chatId, "Confirm this action in the Kella dashboard.", ct);
+                            return Results.Ok();
+                        }
                         if (!await ActionPreconditions.CanTargetAsync(db, pendingAction, ct))
                             return Results.Conflict();
                         if (!ActionPause.IsRecovery(pendingAction.Kind) && await ActionPause.IsPausedAsync(db, user.OrganizationId, ct))

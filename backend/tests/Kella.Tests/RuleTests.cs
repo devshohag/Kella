@@ -87,7 +87,7 @@ public class RuleTests
     [Fact]
     public void Mail_outbound_spike_fires_when_threshold_exceeded()
     {
-        var rule = new MailOutboundSpikeRule(minSpikeCount: 5);
+        var rule = new MailOutboundSpikeRule(minSpikeCount: 4);
         var t0 = DateTimeOffset.Parse("2026-11-08T02:00:00Z");
 
         for (var i = 0; i < 4; i++)
@@ -173,111 +173,24 @@ public class RuleTests
     }
 
     [Fact]
-    public void Mail_account_takeover_does_not_fire_from_outbound_messages_alone()
+    public void Mail_account_takeover_links_a_prior_rule_to_an_outbound_spike()
     {
-        var rule = new MailAccountTakeoverRule(minOutboundSpike: 5);
-        var t0 = DateTimeOffset.Parse("2026-11-08T02:00:00Z");
-
-        // Send 10 outbound messages without ANY auth failures
-        for (var i = 0; i < 10; i++)
+        var rule = new MailAccountTakeoverRule();
+        var at = DateTimeOffset.Parse("2026-11-08T02:00:00Z");
+        var spike = new RuleMatch("mail.outbound_spike", Severity.Critical, "Spike", "Outbound spike",
+            new Dictionary<string, string> { ["sender"] = "victim@example.com", ["queuedCount"] = "101" }, []);
+        foreach (var prior in new[] { "mail.bruteforce_account", "mail.new_country_login" })
         {
-            var queueEvt = new KellaEvent
-            {
-                OrganizationId = Organization,
-                ServerId = Server,
-                Ts = t0.AddSeconds(i * 10),
-                Module = Modules.Mail,
-                Type = EventTypes.MailMessageQueued,
-                Attrs = new() { ["sender"] = "normal@user.com", ["authenticated"] = "true" }
-            };
-            Assert.Null(rule.Evaluate(queueEvt));
+            var match = rule.Evaluate("victim@example.com", prior, at, spike);
+            Assert.Equal("mail.account_takeover", match.RuleCode);
+            Assert.Equal(at.ToString("O"), match.Evidence["priorFindingAt"]);
+            Assert.Equal(prior, match.Evidence["priorRule"]);
+            Assert.Equal("101", match.Evidence["queuedCount"]);
+            var action = Assert.Single(match.Actions);
+            Assert.Equal(ActionKinds.HoldSender, action.Kind);
+            Assert.Equal(ActionMode.Auto, action.Mode);
         }
-
-        // Now simulate 5 auth failures for hacked@user.com
-        for (var i = 0; i < 5; i++)
-        {
-            var authFail = new KellaEvent
-            {
-                OrganizationId = Organization,
-                ServerId = Server,
-                Ts = t0.AddMinutes(10).AddSeconds(i * 5),
-                Module = Modules.Mail,
-                Type = EventTypes.MailAuthFailed,
-                Attrs = new() { ["user"] = "hacked@user.com" }
-            };
-            Assert.Null(rule.Evaluate(authFail));
-        }
-
-        // Then send outbound spike for hacked@user.com
-        for (var i = 0; i < 4; i++)
-        {
-            var queueEvt = new KellaEvent
-            {
-                OrganizationId = Organization,
-                ServerId = Server,
-                Ts = t0.AddMinutes(15).AddSeconds(i * 5),
-                Module = Modules.Mail,
-                Type = EventTypes.MailMessageQueued,
-                Attrs = new() { ["sender"] = "hacked@user.com", ["authenticated"] = "true" }
-            };
-            Assert.Null(rule.Evaluate(queueEvt));
-        }
-
-        var triggerEvt = new KellaEvent
-        {
-            OrganizationId = Organization,
-            ServerId = Server,
-            Ts = t0.AddMinutes(16),
-            Module = Modules.Mail,
-            Type = EventTypes.MailMessageQueued,
-            Attrs = new() { ["sender"] = "hacked@user.com", ["authenticated"] = "true" }
-        };
-
-        var match = rule.Evaluate(triggerEvt);
-        Assert.NotNull(match);
-        Assert.Equal("mail.account_takeover", match.RuleCode);
-        Assert.Equal(Severity.Critical, match.Severity);
-        Assert.Single(match.Actions);
-        Assert.Contains(match.Actions, a => a.Kind == ActionKinds.HoldSender && a.Mode == ActionMode.Auto);
     }
-
-    [Fact]
-    public void Mail_account_takeover_returns_only_hold_sender_auto_action()
-    {
-        var rule = new MailAccountTakeoverRule(minOutboundSpike: 1);
-        var t0 = DateTimeOffset.Parse("2026-11-08T02:00:00Z");
-
-        for (var i = 0; i < 5; i++)
-        {
-            rule.Evaluate(new KellaEvent
-            {
-                OrganizationId = Organization,
-                ServerId = Server,
-                Ts = t0.AddSeconds(i),
-                Module = Modules.Mail,
-                Type = EventTypes.MailAuthFailed,
-                Attrs = new() { ["user"] = "victim@example.com" }
-            });
-        }
-
-        var match = rule.Evaluate(new KellaEvent
-        {
-            OrganizationId = Organization,
-            ServerId = Server,
-            Ts = t0.AddSeconds(10),
-            Module = Modules.Mail,
-            Type = EventTypes.MailMessageQueued,
-            Attrs = new() { ["sender"] = "victim@example.com", ["authenticated"] = "true" }
-        });
-
-        Assert.NotNull(match);
-        Assert.Single(match.Actions);
-        var action = match.Actions[0];
-        Assert.Equal(ActionKinds.HoldSender, action.Kind);
-        Assert.Equal(ActionMode.Auto, action.Mode);
-        Assert.DoesNotContain(match.Actions, a => a.Mode == ActionMode.Approval);
-    }
-
     [Fact]
     public void Incoming_messages_without_authenticated_true_do_not_trigger_outbound_spike()
     {

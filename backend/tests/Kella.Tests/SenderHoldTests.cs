@@ -41,7 +41,7 @@ public class SenderHoldTests(WebApplicationFactory<Program> factory) : IClassFix
     [Fact]
     public void Hold_action_carries_default_ttl()
     {
-        var rule = new MailOutboundSpikeRule(minSpikeCount: 1);
+        var rule = new MailOutboundSpikeRule(minSpikeCount: 0);
         var match = rule.Evaluate(SpikeEvent(Guid.NewGuid(), Guid.NewGuid(), "sender@example.com", DateTimeOffset.UtcNow));
 
         Assert.NotNull(match);
@@ -52,7 +52,7 @@ public class SenderHoldTests(WebApplicationFactory<Program> factory) : IClassFix
     [Fact]
     public void Hold_ttl_is_configurable()
     {
-        var rule = new MailOutboundSpikeRule(minSpikeCount: 1, holdTtlSeconds: 7200);
+        var rule = new MailOutboundSpikeRule(minSpikeCount: 0, holdTtlSeconds: 7200);
         var match = rule.Evaluate(SpikeEvent(Guid.NewGuid(), Guid.NewGuid(), "configured@example.com", DateTimeOffset.UtcNow));
 
         Assert.NotNull(match);

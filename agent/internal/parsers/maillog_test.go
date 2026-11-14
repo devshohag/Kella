@@ -17,11 +17,11 @@ func TestMailQueueReactivationAndRemoval(t *testing.T) {
 	if event := parser.Parse(queue, now.Add(time.Second)); event == nil || event.Attrs["sasl_username"] != "mailbox@example.test" {
 		t.Fatalf("unexpected authenticated event: %+v", event)
 	}
-	if event := parser.Parse(queue, now.Add(time.Minute)); event != nil {
+	if event := parser.Parse(queue, now.Add(15*time.Minute)); event != nil {
 		t.Fatalf("queue reactivation emitted a duplicate: %+v", event)
 	}
-	parser.Parse("postfix/qmgr[2345]: 4Sxyz91234z: removed", now.Add(2*time.Minute))
-	if event := parser.Parse(queue, now.Add(3*time.Minute)); event == nil || event.Attrs["authenticated"] != "false" {
+	parser.Parse("postfix/qmgr[2345]: 4Sxyz91234z: removed", now.Add(16*time.Minute))
+	if event := parser.Parse(queue, now.Add(17*time.Minute)); event == nil || event.Attrs["authenticated"] != "false" {
 		t.Fatalf("queue ID reused after removal should start fresh: %+v", event)
 	}
 }
@@ -90,12 +90,9 @@ func TestParseMailLine(t *testing.T) {
 			wantUser: "",
 		},
 		{
-			// Source: Official Postfix documentation sample: lost connection after AUTH
-			name:     "Postfix smtpd lost connection after AUTH",
-			line:     "Nov  8 02:14:16 mail-01 postfix/smtpd[4512]: lost connection after AUTH from unknown[198.51.100.55]",
-			wantType: model.TypeMailAuthFailed,
-			wantIP:   "198.51.100.55",
-			wantUser: "",
+			name:  "Postfix connection loss without a confirmed authentication failure",
+			line:  "Nov  8 02:14:16 mail-01 postfix/smtpd[4512]: lost connection after AUTH from unknown[198.51.100.55]",
+			isNil: true,
 		},
 		{
 			name:     "Postfix message queued",
@@ -132,6 +129,22 @@ func TestParseMailLine(t *testing.T) {
 				t.Errorf("got user %q, want %q", ev.Attrs["user"], tc.wantUser)
 			}
 		})
+	}
+}
+
+func TestMailLogDeduplicatesSaslDisconnect(t *testing.T) {
+	parser := NewMailParser()
+	now := time.Now()
+	warning := "postfix/submissions/smtpd[4512]: warning: unknown[::ffff:198.51.100.55]: SASL LOGIN authentication failed: user=<Mailbox@Example.Test>"
+	disconnected := "postfix/submissions/smtpd[4512]: disconnect from unknown[198.51.100.55] ehlo=1 auth=0/1 quit=1 commands=2/3"
+	if event := parser.Parse(warning, now); event == nil || event.SourceIP != "198.51.100.55" || event.Attrs["user"] != "mailbox@example.test" {
+		t.Fatalf("unexpected SASL failure event: %+v", event)
+	}
+	if event := parser.Parse(disconnected, now.Add(time.Second)); event != nil {
+		t.Fatalf("disconnect repeated the SASL event: %+v", event)
+	}
+	if event := parser.Parse(disconnected, now.Add(time.Minute)); event == nil || event.Type != model.TypeMailAuthFailed {
+		t.Fatalf("disconnect without prior warning should count: %+v", event)
 	}
 }
 

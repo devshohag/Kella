@@ -31,6 +31,10 @@ public sealed class SystemDnsResolver : IDnsResolver
             // NXDOMAIN -> not listed
             return Array.Empty<IPAddress>();
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch
         {
             // Transient network failure or resolver refused -> unknown

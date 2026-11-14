@@ -73,6 +73,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.runner.CheckSource = func(name string) (string, error) {
 		return detect.CheckSource(name, "/proc", a.authLog, a.mailLog)
 	}
+	a.runner.CheckSenderAccess = detect.CheckPostfixSenderAccess
+	if path := a.cfg.Actions.DovecotPasswdFile; path != "" {
+		a.runner.ResetMailbox = actuators.DovecotPasswdFileReset(path)
+	}
 	a.runner.FirewallStatePath = filepath.Join(a.cfg.StatePath, "firewall-"+a.serverID+".json")
 	a.runner.FirewallPolicy = a.api.FirewallPolicy
 	if err := a.runner.EnsureFirewall(ctx); err != nil {
@@ -102,9 +106,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	mailParser := parsers.NewMailParser()
 	start(func(ctx context.Context) { a.followLog(ctx, a.mailLog, mailParser.Parse) })
-	if a.mailLog != "" {
-		start(a.mailQueueLoop)
-	}
+	start(a.mailQueueLoop)
 
 	<-ctx.Done()
 	wg.Wait()

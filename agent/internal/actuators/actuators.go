@@ -2,12 +2,9 @@
 package actuators
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/devshohag/kella/agent/internal/model"
@@ -56,6 +54,8 @@ type Runner struct {
 	Exec              func(ctx context.Context, name string, args ...string) (string, error)
 	Now               func() time.Time
 	SenderAccessPath  string // default "/etc/postfix/sender_access"
+	CheckSenderAccess func(context.Context, string) error
+	ResetMailbox      func(context.Context, string) error
 }
 
 // NewRunner builds a runner. cloudHost is always allowlisted so the agent never cuts itself off.
@@ -145,6 +145,26 @@ func (r *Runner) Execute(ctx context.Context, c model.Command) (string, error) {
 		return r.holdSender(ctx, c.Params["sender"])
 	case "release_sender":
 		return r.releaseSender(ctx, c.Params["sender"])
+	case "reset_mailbox_password":
+		mailbox, err := validateSender(c.Params["sender"])
+		if err != nil || len(c.Params) != 1 || strings.ContainsAny(mailbox, "*?[]") {
+			return "", ErrInvalidSender
+		}
+		if r.ResetMailbox == nil {
+			return "", errors.New("mailbox credential backend is unsupported")
+		}
+		if r.DryRun {
+			return "", errors.New("dry run: mailbox access unchanged")
+		}
+		if err := r.ResetMailbox(ctx, mailbox); err != nil {
+			return "", err
+		}
+		return "mailbox password reset and sessions revoked", nil
+	case "delete_held_messages":
+		if len(c.Params) != 2 {
+			return "", errors.New("one exact held queue ID and sender are required")
+		}
+		return r.deleteHeldMessage(ctx, c.Params["sender"], c.Params["queueId"])
 	case "run_check":
 		if r.CheckSource == nil || len(c.Params) != 1 {
 			return "", ErrUnknownKind
@@ -320,8 +340,10 @@ func validateSender(sender string) (string, error) {
 func writeSenderAccessAtomically(accessPath string, content []byte) error {
 	dir := filepath.Dir(accessPath)
 	mode := os.FileMode(0644)
+	var ownership *syscall.Stat_t
 	if info, err := os.Stat(accessPath); err == nil {
 		mode = info.Mode().Perm()
+		ownership, _ = info.Sys().(*syscall.Stat_t)
 	}
 
 	tmpFile, err := os.CreateTemp(dir, "sender_access.*.tmp")
@@ -334,7 +356,14 @@ func writeSenderAccessAtomically(accessPath string, content []byte) error {
 		_ = os.Remove(tmpName)
 	}()
 
-	_ = tmpFile.Chmod(mode)
+	if err := tmpFile.Chmod(mode); err != nil {
+		return fmt.Errorf("set sender access permissions: %w", err)
+	}
+	if ownership != nil {
+		if err := tmpFile.Chown(int(ownership.Uid), int(ownership.Gid)); err != nil {
+			return fmt.Errorf("preserve file ownership: %w", err)
+		}
+	}
 
 	if _, err := tmpFile.Write(content); err != nil {
 		return fmt.Errorf("write temp file: %w", err)
@@ -353,137 +382,6 @@ func writeSenderAccessAtomically(accessPath string, content []byte) error {
 	}
 
 	return nil
-}
-
-// holdSender adds the sender to Postfix check_sender_access map with HOLD action (SPEC §8.5).
-// Idempotent: if sender already present, skips writing and re-syncing.
-func (r *Runner) holdSender(ctx context.Context, rawSender string) (string, error) {
-	sender, err := validateSender(rawSender)
-	if err != nil {
-		return "", err
-	}
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	accessPath := r.SenderAccessPath
-	if accessPath == "" {
-		accessPath = "/etc/postfix/sender_access"
-	}
-
-	// Read existing file if present
-	var lines []string
-	alreadyHeld := false
-	if data, readErr := os.ReadFile(accessPath); readErr == nil {
-		sc := bufio.NewScanner(bytes.NewReader(data))
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if line == "" || strings.HasPrefix(line, "#") {
-				lines = append(lines, sc.Text())
-				continue
-			}
-			parts := strings.Fields(line)
-			if len(parts) >= 2 && strings.EqualFold(parts[0], sender) && strings.ToUpper(parts[1]) == "HOLD" {
-				alreadyHeld = true
-			}
-			lines = append(lines, sc.Text())
-		}
-	}
-
-	if alreadyHeld {
-		return "already held", nil
-	}
-
-	lines = append(lines, fmt.Sprintf("%s HOLD", sender))
-	outContent := strings.Join(lines, "\n") + "\n"
-
-	if !r.DryRun {
-		if writeErr := writeSenderAccessAtomically(accessPath, []byte(outContent)); writeErr != nil {
-			return "", fmt.Errorf("write sender_access: %w", writeErr)
-		}
-	}
-
-	if _, err := r.run(ctx, "postmap", accessPath); err != nil {
-		return "", fmt.Errorf("postmap: %w", err)
-	}
-	if _, err := r.run(ctx, "postfix", "reload"); err != nil {
-		return "", fmt.Errorf("postfix reload: %w", err)
-	}
-
-	return "sender held", nil
-}
-
-type postqueueItem struct {
-	QueueID string `json:"queue_id"`
-	Sender  string `json:"sender"`
-}
-
-// releaseSender removes sender from check_sender_access map and releases held messages via postsuper -H (SPEC §8.5).
-func (r *Runner) releaseSender(ctx context.Context, rawSender string) (string, error) {
-	sender, err := validateSender(rawSender)
-	if err != nil {
-		return "", err
-	}
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	accessPath := r.SenderAccessPath
-	if accessPath == "" {
-		accessPath = "/etc/postfix/sender_access"
-	}
-
-	changed := false
-	var newLines []string
-	if data, readErr := os.ReadFile(accessPath); readErr == nil {
-		sc := bufio.NewScanner(bytes.NewReader(data))
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if line == "" || strings.HasPrefix(line, "#") {
-				newLines = append(newLines, sc.Text())
-				continue
-			}
-			parts := strings.Fields(line)
-			if len(parts) >= 1 && strings.EqualFold(parts[0], sender) {
-				changed = true
-				continue // remove this line
-			}
-			newLines = append(newLines, sc.Text())
-		}
-	}
-
-	if changed && !r.DryRun {
-		outContent := ""
-		if len(newLines) > 0 {
-			outContent = strings.Join(newLines, "\n") + "\n"
-		}
-		if writeErr := writeSenderAccessAtomically(accessPath, []byte(outContent)); writeErr != nil {
-			return "", fmt.Errorf("write sender_access: %w", writeErr)
-		}
-		if _, err := r.run(ctx, "postmap", accessPath); err != nil {
-			return "", fmt.Errorf("postmap: %w", err)
-		}
-		if _, err := r.run(ctx, "postfix", "reload"); err != nil {
-			return "", fmt.Errorf("postfix reload: %w", err)
-		}
-	}
-
-	// Release queued messages matching exact sender using postqueue -j
-	rawJSON, qErr := r.run(ctx, "postqueue", "-j")
-	if qErr == nil && rawJSON != "" {
-		dec := json.NewDecoder(strings.NewReader(rawJSON))
-		for dec.More() {
-			var item postqueueItem
-			if err := dec.Decode(&item); err == nil {
-				if strings.EqualFold(item.Sender, sender) && item.QueueID != "" {
-					cleanID := strings.TrimRight(item.QueueID, "*!")
-					_, _ = r.run(ctx, "postsuper", "-H", cleanID)
-				}
-			}
-		}
-	}
-
-	return "sender released", nil
 }
 
 func (r *Runner) run(ctx context.Context, name string, args ...string) (string, error) {

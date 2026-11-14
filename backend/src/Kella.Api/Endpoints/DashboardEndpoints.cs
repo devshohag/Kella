@@ -15,6 +15,8 @@ public sealed record ServerListItem(Guid Id, string Name, string? PublicIp, stri
 public sealed record EnrollmentKeyResponse(string Key, DateTimeOffset ExpiresAt, string InstallCommand, Guid Id);
 public sealed record PackageUpdateSummary(DateTimeOffset Ts, uint Total, uint Security);
 public sealed record FileChangeItem(Guid Id, DateTimeOffset Ts, string Path, string Change, string? PreviousMode, string? Mode);
+public sealed record MailActionRequest(string Kind, string? QueueId);
+public sealed record ActionConfirmation(bool ConfirmDestructive);
 
 /// <summary>Dashboard API (SPEC §14). Requires an authenticated organization on the request.</summary>
 public static class DashboardEndpoints
@@ -212,17 +214,63 @@ public static class DashboardEndpoints
                 .Select(e => new { e.Id, e.Ts, e.Module, e.Type, e.Severity, e.SourceIp, e.Attrs })
                 .ToListAsync(ct);
 
-            var actionResults = actions.Where(a => a.Kind is ActionKinds.BlockIp or ActionKinds.UnblockIp)
-                .ToDictionary(a => a.Id, a => ReadFirewallResult(a.ResultJson));
+            var actionResults = actions.Where(a => a.Kind is ActionKinds.BlockIp or ActionKinds.UnblockIp or
+                    ActionKinds.HoldSender or ActionKinds.ReleaseSender or
+                    ActionKinds.ResetMailboxPassword or ActionKinds.DeleteHeldMessages)
+                .ToDictionary(a => a.Id, a => ReadCommandResult(a.ResultJson));
             return Results.Ok(new { incident = ToListItem(inc), inc.Summary, findings, actions, actionResults, events });
         }).WithMetadata(new ScopedDashboardRead());
 
-        writes.MapPost("/actions/{id:guid}/approve", async (Guid id, KellaDbContext db, HttpContext http, CommandSigner signer, CancellationToken ct) =>
+        writes.MapPost("/actions/{id:guid}/mail-remediation", async (Guid id, MailActionRequest request,
+            KellaDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            var hold = await db.Actions.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id, ct);
+            if (hold is null) return Results.NotFound();
+            if (hold.Kind != ActionKinds.HoldSender || hold.Status != ActionStatus.Succeeded ||
+                !hold.Params.TryGetValue("sender", out var sender)) return Results.Conflict();
+            if (request.Kind is not (ActionKinds.ResetMailboxPassword or ActionKinds.DeleteHeldMessages))
+                return Results.BadRequest();
+            var parameters = new Dictionary<string, string> { ["sender"] = sender };
+            if (request.Kind == ActionKinds.DeleteHeldMessages) parameters["queueId"] = request.QueueId ?? "";
+            if (!ActionPreconditions.Allows(request.Kind, parameters)) return Results.BadRequest();
+            await using var transaction = await IpActionGate.LockServerAsync(db, hold.ServerId, ct);
+            var pending = await db.Actions.AsNoTracking().Where(a => a.IncidentId == hold.IncidentId &&
+                a.ServerId == hold.ServerId && a.Kind == request.Kind &&
+                (a.Status == ActionStatus.PendingApproval || a.Status == ActionStatus.Queued || a.Status == ActionStatus.Sent))
+                .ToListAsync(ct);
+            var existing = pending.FirstOrDefault(a => a.Params.Count == parameters.Count &&
+                parameters.All(p => a.Params.GetValueOrDefault(p.Key) == p.Value));
+            if (existing is not null) return Results.Ok(new { existing.Id });
+            var action = new KellaAction
+            {
+                OrganizationId = hold.OrganizationId, ServerId = hold.ServerId, IncidentId = hold.IncidentId,
+                Kind = request.Kind, Params = parameters, Mode = ActionMode.Approval, Status = ActionStatus.PendingApproval,
+                RequestedBy = http.User.FindFirst("sub")?.Value ?? "system", ExpiresAt = DateTimeOffset.UtcNow.AddHours(24),
+                Label = request.Kind == ActionKinds.ResetMailboxPassword
+                    ? $"Reset access for {sender}" : $"Purge held message {request.QueueId} for {sender}"
+            };
+            if (!await ActionPreconditions.CanTargetAsync(db, action, ct)) return Results.Conflict();
+            db.Actions.Add(action);
+            db.AuditLog.Add(new AuditEntry
+            {
+                OrganizationId = hold.OrganizationId, ActorType = "user", ActorId = action.RequestedBy,
+                Verb = "action.requested", Target = $"action:{action.Id}",
+            });
+            await db.SaveChangesAsync(ct);
+            if (transaction is not null) await transaction.CommitAsync(ct);
+            return Results.Ok(new { action.Id });
+        }).RequireAuthorization().AddEndpointFilter<AdminFilter>();
+
+        writes.MapPost("/actions/{id:guid}/approve", async (Guid id, ActionConfirmation? confirmation,
+            KellaDbContext db, HttpContext http, CommandSigner signer, CancellationToken ct) =>
         {
             var action = await db.Actions.FirstOrDefaultAsync(a => a.Id == id, ct);
             if (action is null) return Results.NotFound();
             if (action.Status == ActionStatus.Expired) return Results.StatusCode(410);
             if (action.Status != ActionStatus.PendingApproval) return Results.Problem("Action is not waiting for approval.", statusCode: 409);
+            if (ActionRisk.Classify(action.Kind) == ActionRiskTier.Destructive &&
+                (http.User.FindFirst("role")?.Value is not ("Owner" or "Admin") || confirmation?.ConfirmDestructive != true))
+                return Results.Problem("An Owner or Admin must explicitly confirm this action.", statusCode: 403);
             if (action.ExpiresAt <= DateTimeOffset.UtcNow) return await RejectOrExpireAsync(action, db, http, ct);
             if (!await ActionPreconditions.CanTargetAsync(db, action, ct))
                 return Results.Problem("Action preconditions are not met.", statusCode: 409);
@@ -358,7 +406,7 @@ public static class DashboardEndpoints
         return expired ? Results.StatusCode(410) : Results.NoContent();
     }
 
-    private static string? ReadFirewallResult(string? json)
+    private static string? ReadCommandResult(string? json)
     {
         if (string.IsNullOrEmpty(json)) return null;
         try

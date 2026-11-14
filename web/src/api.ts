@@ -116,9 +116,10 @@ export interface Workspace { id: string; name: string }
 export interface Asset { id: string; tenantId: string | null; workspaceId: string | null; serverId: string | null; kind: string; identifier: string }
 export interface AssetMapping { tenantId: string | null; workspaceId: string | null; serverId: string; kind: string; identifier: string }
 export interface GuardData {
-  events: IncidentEvent[]
+  events: (IncidentEvent & { serverId: string; assetId: string | null; tenantId: string | null })[]
   incidents: { id: string; number: number; title: string; severity: Severity; status: IncidentStatus }[]
   assets: Asset[]
+  customers: Pick<Tenant, 'id' | 'name'>[]
   servers: { id: string; name: string; status: string; mailSetup?: {
     detected: string[]
     postfixVersion: string | null
@@ -134,7 +135,11 @@ export interface GuardData {
     smtpBindV4: string | null
     smtpBindV6: string | null
   } | null }[]
-  reputation: { id: string; ip: string; listed: boolean; updatedAt: string }[]
+  reputation: { id: string; ip: string; listed: boolean; lastChecked: string; listedSince: string | null;
+    returnCode: string | null; incidentId: string | null }[]
+  queueHistory: { id: string; serverId: string; ts: string; attrs: Record<string, string> }[]
+  pendingActions: { id: string; incidentId: string; label: string; kind: string; createdAt: string }[]
+  restricted: boolean
   since: string
 }
 export interface AlertRoute { severity: Severity; channels: string[] }
@@ -235,7 +240,11 @@ export const api = {
     return request<IncidentListItem[]>(`/api/incidents${qs ? `?${qs}` : ''}`)
   },
   incident: (id: string) => request<IncidentDetail>(`/api/incidents/${id}`),
-  approveAction: (id: string) => request<void>(`/api/actions/${id}/approve`, { method: 'POST' }),
+  approveAction: (id: string, confirmDestructive = false) => request<void>(`/api/actions/${id}/approve`, {
+    method: 'POST', ...(confirmDestructive ? { body: JSON.stringify({ confirmDestructive }) } : {}),
+  }),
+  requestMailRemediation: (id: string, kind: string, queueId?: string) => request<{ id: string }>(
+    `/api/actions/${id}/mail-remediation`, { method: 'POST', body: JSON.stringify({ kind, queueId }) }),
   rejectAction: (id: string) => request<void>(`/api/actions/${id}/reject`, { method: 'POST' }),
   releaseAction: (id: string) => request<void>(`/api/actions/${id}/release`, { method: 'POST' }),
   revertAction: (id: string) => request<void>(`/api/actions/${id}/revert`, { method: 'POST' }),

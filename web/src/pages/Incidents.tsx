@@ -44,7 +44,13 @@ export function IncidentDetail() {
   const canAudit = ['Owner', 'Admin'].includes(session.data?.role ?? '')
   const { data, error } = useQuery({ queryKey: ['incident', id], queryFn: () => api.incident(id), refetchInterval: 5_000 })
   const approve = useMutation({
-    mutationFn: api.approveAction,
+    mutationFn: ({ actionId, destructive }: { actionId: string; destructive: boolean }) =>
+      api.approveAction(actionId, destructive),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
+  })
+  const mailRemediation = useMutation({
+    mutationFn: ({ actionId, kind, queueId }: { actionId: string; kind: string; queueId?: string }) =>
+      api.requestMailRemediation(actionId, kind, queueId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
   })
   const release = useMutation({
@@ -193,7 +199,9 @@ export function IncidentDetail() {
             {approve.error && <div className="error">{approve.error.message}</div>}
             {reject.error && <div className="error">{reject.error.message}</div>}
             {pending.length === 0 && <div className="cap">Nothing to approve.</div>}
-            {pending.map((a) => (
+            {pending.map((a) => {
+              const destructive = ['reset_mailbox_password', 'delete_held_messages'].includes(a.kind)
+              return (
               <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderBottom: '1px solid var(--line)' }}>
                 <div style={{ flex: 1 }}>
                   <div>{a.label ?? a.kind}</div>
@@ -201,15 +209,19 @@ export function IncidentDetail() {
                     <div className="cap mono">{JSON.stringify(a.params)}</div>
                   )}
                 </div>
-                <button className="btn primary" onClick={() => approve.mutate(a.id)} disabled={!canRespond || approve.isPending || reject.isPending}>Approve</button>
+                <button className="btn primary" onClick={() => {
+                  if (!destructive || window.confirm(a.label ?? a.kind)) approve.mutate({ actionId: a.id, destructive })
+                }} disabled={!(destructive ? canAudit : canRespond) || approve.isPending || reject.isPending}>Approve</button>
                 <button className="btn" onClick={() => reject.mutate(a.id)} disabled={!canRespond || approve.isPending || reject.isPending}>Reject</button>
               </div>
-            ))}
+              )
+            })}
           </section>
 
           <section className="panel">
             <h2 style={{ marginBottom: 12 }}>Automated Actions</h2>
             {release.error && <div className="error">{release.error.message}</div>}
+            {mailRemediation.error && <div className="error">{mailRemediation.error.message}</div>}
             {done.length === 0 && <div className="cap">No actions yet.</div>}
             <table>
               <tbody>
@@ -228,6 +240,14 @@ export function IncidentDetail() {
                           Release
                         </button>
                       )}
+                      {a.kind === 'hold_sender' && a.status === 'Succeeded' && canAudit && <>
+                        <button className="btn" disabled={mailRemediation.isPending}
+                          onClick={() => mailRemediation.mutate({ actionId: a.id, kind: 'reset_mailbox_password' })}>Request password reset</button>
+                        <button className="btn" disabled={mailRemediation.isPending} onClick={() => {
+                          const queueId = window.prompt('Enter the exact held Postfix queue ID')?.trim()
+                          if (queueId) mailRemediation.mutate({ actionId: a.id, kind: 'delete_held_messages', queueId })
+                        }}>Request message purge</button>
+                      </>}
                       {a.kind === 'block_ip' && a.status === 'Succeeded' && (
                         <button className="btn" onClick={() => release.mutate({ id: a.id, kind: a.kind })} disabled={!canRespond || release.isPending}>
                           Unblock IP

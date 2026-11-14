@@ -52,6 +52,10 @@ public static class DependencyInjection
         services.AddSingleton<IRule, SshBruteForceRule>();
         services.AddSingleton<IRule, ServiceAvailabilityRule>();
         services.AddSingleton<IRule, MailBruteForceIpRule>();
+        services.AddSingleton<IRule, MailBruteForceAccountRule>();
+        services.AddSingleton<IRule, MailNewCountryLoginRule>();
+        services.AddSingleton<IRule, MailQueueGrowthRule>();
+        services.AddSingleton<IMailLoginCountrySource>(_ => new MailLoginCountrySource(config["Kella:Mail:CountryNetworksFile"]));
         services.AddSingleton<IRule>(sp => new MailOutboundSpikeRule(
             baselines: sp.GetRequiredService<IBaselineProvider>(), holdTtlSeconds: holdTtlSeconds));
         services.AddSingleton<IRule>(sp => new MailAccountTakeoverRule(holdTtlSeconds: holdTtlSeconds));

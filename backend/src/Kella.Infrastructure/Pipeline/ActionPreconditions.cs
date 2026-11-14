@@ -36,6 +36,12 @@ public static partial class ActionPreconditions
                 return ValidSender(parameters) && ValidTtl(parameters);
             case ActionKinds.ReleaseSender:
                 return ValidSender(parameters);
+            case ActionKinds.ResetMailboxPassword:
+                return parameters.Count == 1 && ValidSender(parameters) &&
+                    parameters["sender"].IndexOfAny(['*', '?', '[', ']']) < 0;
+            case ActionKinds.DeleteHeldMessages:
+                return parameters.Count == 2 && ValidSender(parameters) &&
+                    parameters.TryGetValue("queueId", out var queueId) && QueueIdPattern().IsMatch(queueId);
             case ActionKinds.RunCheck:
                 return parameters.Count == 1 && parameters.TryGetValue("name", out var name) &&
                     name is "proc" or "auth-log" or "mail-log";
@@ -63,4 +69,7 @@ public static partial class ActionPreconditions
 
     [GeneratedRegex(@"\A[A-Za-z0-9.!#*+/=?^_%{}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+\z")]
     private static partial Regex SenderPattern();
+
+    [GeneratedRegex(@"\A[A-Za-z0-9]{15,64}\z")]
+    private static partial Regex QueueIdPattern();
 }

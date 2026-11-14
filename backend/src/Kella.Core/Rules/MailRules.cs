@@ -10,7 +10,6 @@ public static class MailDefaults
     /// <summary>A held sender is released automatically after four hours unless an operator releases sooner.</summary>
     public const int HoldTtlSeconds = 4 * 60 * 60;
 }
-
 /// <summary>
 /// mail.outbound_spike: messages queued by one sender / 10 min vs baseline (SPEC §9).
 /// Default threshold: > 20x baseline and > 100 messages within 10 minutes.
@@ -55,8 +54,8 @@ public sealed class MailOutboundSpikeRule : IRule
         }
 
         var senderLower = sender.ToLowerInvariant();
-        var key = $"{evt.ServerId}:{senderLower}";
-        var windowKey = $"{evt.OrganizationId}:{evt.WorkspaceId}:{evt.TenantId}:{key}";
+        var key = BaselineIdentity(evt.ServerId, evt.WorkspaceId, evt.TenantId, senderLower);
+        var windowKey = $"{evt.OrganizationId}:{key}";
         var count = _counter.Add(windowKey, evt.Ts);
 
         // Check against baselines if 24h data exist (SPEC §9)
@@ -76,7 +75,7 @@ public sealed class MailOutboundSpikeRule : IRule
         else
         {
             // Fixed threshold before 24h of data exist
-            isSpike = count >= _minSpikeCount;
+            isSpike = count > _minSpikeCount;
         }
 
         if (!isSpike)
@@ -96,7 +95,7 @@ public sealed class MailOutboundSpikeRule : IRule
             Code,
             Severity.Critical,
             $"Outbound email spike from {sender}",
-            $"{count} messages queued by {sender} in 10 minutes (exceeds threshold of {_minSpikeCount}). Note: Password reset must be done manually by the admin.",
+            $"{count} messages queued by {sender} in 10 minutes (exceeds threshold of {_minSpikeCount}).",
             evidence,
             [
                 new SuggestedAction(
@@ -110,106 +109,29 @@ public sealed class MailOutboundSpikeRule : IRule
                     $"Hold messages from {sender} (auto-release after {_holdTtlSeconds / 3600}h)")
             ]);
     }
+
+    public static string BaselineIdentity(Guid server, Guid? workspace, Guid? tenant, string sender) =>
+        workspace is null && tenant is null ? $"{server}:{sender}" : $"{server}:{workspace:N}:{tenant:N}:{sender}";
 }
-
-/// <summary>
-/// mail.account_takeover: failed logins or anomaly followed by outbound spike on same mailbox within 2h (SPEC §9).
-/// Action: auto hold_sender; approval: reset password, delete held messages.
-/// </summary>
-public sealed class MailAccountTakeoverRule : IRule
+public sealed class MailAccountTakeoverRule(int holdTtlSeconds = MailDefaults.HoldTtlSeconds) : IRule
 {
-    private readonly SlidingWindowCounter _failedLogins = new(TimeSpan.FromHours(2));
-    private readonly SlidingWindowCounter _outboundCounts = new(TimeSpan.FromMinutes(10));
-    private readonly int _minOutboundSpike;
-    private readonly int _holdTtlSeconds;
+    public const string RuleCode = "mail.account_takeover";
+    public const string SpikeRule = "mail.outbound_spike";
+    public string Code => RuleCode;
+    public IReadOnlySet<string> EventTypes { get; } = new HashSet<string> { Events.EventTypes.MailMessageQueued };
 
-    public MailAccountTakeoverRule(int minOutboundSpike = 50,
-        int holdTtlSeconds = MailDefaults.HoldTtlSeconds)
-    {
-        _minOutboundSpike = minOutboundSpike;
-        _holdTtlSeconds = holdTtlSeconds;
-    }
+    public RuleMatch? Evaluate(KellaEvent evt) => null;
 
-    public string Code => "mail.account_takeover";
-    public IReadOnlySet<string> EventTypes { get; } = new HashSet<string>
-    {
-        Events.EventTypes.MailAuthFailed,
-        Events.EventTypes.MailMessageQueued
-    };
-
-    public RuleMatch? Evaluate(KellaEvent evt)
-    {
-        if (evt.Type == Events.EventTypes.MailAuthFailed)
-        {
-            if (evt.Attrs.TryGetValue("user", out var user) && !string.IsNullOrWhiteSpace(user))
+    public RuleMatch Evaluate(string mailbox, string authRule, DateTimeOffset authAt, RuleMatch spike) =>
+        new(Code, Severity.Critical, $"Account takeover detected for {mailbox}",
+            $"{authRule} preceded an outbound email spike for {mailbox} within two hours.",
+            new Dictionary<string, string>(spike.Evidence)
             {
-                 var key = $"{evt.OrganizationId}:{evt.WorkspaceId}:{evt.TenantId}:{evt.ServerId}:{user.ToLowerInvariant()}";
-                _failedLogins.Add(key, evt.Ts);
-            }
-            return null;
-        }
-
-        if (evt.Type == Events.EventTypes.MailMessageQueued)
-        {
-            if (!evt.Attrs.TryGetValue("authenticated", out var auth) || !string.Equals(auth, "true", StringComparison.OrdinalIgnoreCase))
-                return null;
-
-            string sender;
-            if (evt.Attrs.TryGetValue("sasl_username", out var saslUser) && !string.IsNullOrWhiteSpace(saslUser))
+                ["mailbox"] = mailbox, ["priorRule"] = authRule, ["priorFindingAt"] = authAt.ToString("O")
+            },
+            [new SuggestedAction(ActionKinds.HoldSender, new Dictionary<string, string>
             {
-                sender = saslUser.Trim();
-            }
-            else if (evt.Attrs.TryGetValue("sender", out var envSender) && !string.IsNullOrWhiteSpace(envSender))
-            {
-                sender = envSender.Trim();
-            }
-            else
-            {
-                return null;
-            }
-
-             var key = $"{evt.OrganizationId}:{evt.WorkspaceId}:{evt.TenantId}:{evt.ServerId}:{sender.ToLowerInvariant()}";
-
-            // Track outbound messages without polluting the auth failure counter
-            var outboundCount = _outboundCounts.Add(key, evt.Ts);
-            if (outboundCount < _minOutboundSpike)
-                return null;
-
-            // Check if there was prior auth failure or anomaly in the 2 hour window
-            var authFailures = _failedLogins.Count(key, evt.Ts);
-            if (authFailures >= 5)
-            {
-                _failedLogins.Reset(key);
-                _outboundCounts.Reset(key);
-
-                var evidence = new Dictionary<string, string>
-                {
-                    ["mailbox"] = sender,
-                    ["recentAuthFailures"] = authFailures.ToString(),
-                    ["outboundMessages"] = outboundCount.ToString(),
-                    ["detectedAt"] = evt.Ts.ToString("O"),
-                };
-
-                return new RuleMatch(
-                    Code,
-                    Severity.Critical,
-                    $"Account takeover detected for {sender}",
-                    $"{authFailures} recent failed authentications followed by outbound spike ({outboundCount} msgs) on {sender}. Note: Password reset and message purge must be done manually by the admin.",
-                    evidence,
-                    [
-                        new SuggestedAction(
-                            ActionKinds.HoldSender,
-                            new Dictionary<string, string>
-                            {
-                                ["sender"] = sender,
-                                ["ttlSec"] = _holdTtlSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                            },
-                            ActionMode.Auto,
-                            $"Hold messages from {sender} (auto-release after {_holdTtlSeconds / 3600}h)")
-                    ]);
-            }
-        }
-
-        return null;
-    }
+                ["sender"] = mailbox,
+                ["ttlSec"] = holdTtlSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            }, ActionMode.Auto, $"Hold messages from {mailbox} (auto-release after {holdTtlSeconds / 3600}h)")]);
 }

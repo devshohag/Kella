@@ -1,6 +1,7 @@
 package parsers
 
 import (
+	"net/netip"
 	"regexp"
 	"strings"
 	"sync"
@@ -24,17 +25,17 @@ var (
 	// e.g., postfix/smtpd[1234]: warning: unknown[198.51.100.55]: SASL LOGIN authentication failed: UGFzc3dvcmQ6
 	// e.g., postfix/smtpd[1234]: warning: mail.example.com[198.51.100.55]: SASL PLAIN authentication failed: authentication failure
 	// Source: official Postfix documentation
-	postfixSaslFailed = regexp.MustCompile(`postfix/(?:submission/)?smtpd\[(\d+)\]: warning: [^\[]*\[([0-9a-fA-F.:]+)\]: SASL (?:LOGIN|PLAIN|DIGEST-MD5|CRAM-MD5) authentication failed(?::\s*(?:.*?(?:user=<([^>]+)>|username=([^\s,]+)))?)?`)
+	postfixSaslFailed = regexp.MustCompile(`postfix/(?:(?:submission|submissions|smtps)/)?smtpd\[(\d+)\]: warning: [^\[]*\[([0-9a-fA-F.:]+)\]: SASL [A-Za-z0-9_-]+ authentication failed(?::\s*(?:.*?(?:user=<([^>]+)>|username=([^\s,]+)))?)?`)
 
-	// Postfix smtpd disconnect with failed authentication or lost connection after AUTH
+	// Postfix smtpd disconnect with an explicit failed authentication count.
 	// e.g., postfix/smtpd[4512]: disconnect from unknown[198.51.100.55] ehlo=1 auth=0/1 quit=1 commands=2/3
-	// e.g., postfix/smtpd[4512]: lost connection after AUTH from unknown[198.51.100.55]
 	// Source: official Postfix documentation
-	postfixDisconnectAuthFailed = regexp.MustCompile(`postfix/(?:submission/)?smtpd\[(\d+)\]: (?:disconnect from [^\[]*\[([0-9a-fA-F.:]+)\].*?auth=0/\d+|lost connection after AUTH from [^\[]*\[([0-9a-fA-F.:]+)\])`)
+	postfixDisconnect      = regexp.MustCompile(`postfix/(?:(?:submission|submissions|smtps)/)?smtpd\[(\d+)\]: disconnect from [^\[]*\[([0-9a-fA-F.:]+)\](.*)$`)
+	postfixFailedAuthCount = regexp.MustCompile(`(?:^| )auth=0/[1-9][0-9]*(?: |$)`)
 
 	// Postfix smtpd SASL authenticated client line
 	// e.g., postfix/smtpd[4512]: 4Sxyz91234z: client=unknown[198.51.100.55], sasl_method=PLAIN, sasl_username=user@domain.com
-	postfixSmtpdSaslUser = regexp.MustCompile(`postfix/(?:submission/)?smtpd\[\d+\]: ([A-Za-z0-9]+): .*?sasl_username=([^\s,]+)`)
+	postfixSmtpdSaslUser = regexp.MustCompile(`postfix/(?:(?:submission|submissions|smtps)/)?smtpd\[\d+\]: ([A-Za-z0-9]+): client=[^\[]*\[([0-9a-fA-F.:]+)\], .*?sasl_username=([^\s,]+)`)
 
 	// Postfix qmgr queued message
 	// e.g., postfix/qmgr[2345]: 4Sxyz91234z: from=<spammer@badtenant.com>, size=4521, nrcpt=50 (queue active)
@@ -44,6 +45,7 @@ var (
 
 type queueEntry struct {
 	saslUser string
+	ip       string
 	ts       time.Time
 }
 
@@ -52,6 +54,7 @@ type MailParser struct {
 	mu         sync.Mutex
 	queueUsers map[string]queueEntry
 	queued     map[string]time.Time
+	warnings   map[string]time.Time
 }
 
 // NewMailParser creates a new MailParser instance.
@@ -59,6 +62,7 @@ func NewMailParser() *MailParser {
 	return &MailParser{
 		queueUsers: make(map[string]queueEntry),
 		queued:     make(map[string]time.Time),
+		warnings:   make(map[string]time.Time),
 	}
 }
 
@@ -94,7 +98,8 @@ func (p *MailParser) Parse(line string, now time.Time) *model.Event {
 			}
 		}
 		p.queueUsers[m[1]] = queueEntry{
-			saslUser: strings.ToLower(strings.TrimSpace(m[2])),
+			saslUser: normalizeMailUser(m[3]),
+			ip:       normalizeMailIP(m[2]),
 			ts:       now,
 		}
 		p.mu.Unlock()
@@ -107,9 +112,9 @@ func (p *MailParser) Parse(line string, now time.Time) *model.Event {
 			Module:   "mail",
 			Type:     model.TypeMailAuthFailed,
 			Severity: "info",
-			SourceIP: m[2],
+			SourceIP: normalizeMailIP(m[2]),
 			Attrs: map[string]string{
-				"user":    m[1],
+				"user":    normalizeMailUser(m[1]),
 				"service": "dovecot",
 			},
 		}
@@ -121,15 +126,22 @@ func (p *MailParser) Parse(line string, now time.Time) *model.Event {
 			Module:   "mail",
 			Type:     model.TypeMailAuthSuccess,
 			Severity: "info",
-			SourceIP: m[2],
+			SourceIP: normalizeMailIP(m[2]),
 			Attrs: map[string]string{
-				"user":    m[1],
+				"user":    normalizeMailUser(m[1]),
 				"service": "dovecot",
 			},
 		}
 	}
 
 	if m := postfixSaslFailed.FindStringSubmatch(line); m != nil {
+		ip := normalizeMailIP(m[2])
+		if ip == "" {
+			return nil
+		}
+		p.mu.Lock()
+		recordMailTime(p.warnings, m[1]+":"+ip, now)
+		p.mu.Unlock()
 		attrs := map[string]string{
 			"service": "postfix-smtpd",
 		}
@@ -140,22 +152,28 @@ func (p *MailParser) Parse(line string, now time.Time) *model.Event {
 			user = m[4]
 		}
 		if user != "" {
-			attrs["user"] = user
+			attrs["user"] = normalizeMailUser(user)
 		}
 		return &model.Event{
 			Ts:       now,
 			Module:   "mail",
 			Type:     model.TypeMailAuthFailed,
 			Severity: "info",
-			SourceIP: m[2],
+			SourceIP: ip,
 			Attrs:    attrs,
 		}
 	}
 
-	if m := postfixDisconnectAuthFailed.FindStringSubmatch(line); m != nil {
-		ip := m[2]
-		if ip == "" && len(m) > 3 {
-			ip = m[3]
+	if m := postfixDisconnect.FindStringSubmatch(line); m != nil {
+		ip := normalizeMailIP(m[2])
+		key := m[1] + ":" + ip
+		p.mu.Lock()
+		warnedAt, warned := p.warnings[key]
+		delete(p.warnings, key)
+		p.mu.Unlock()
+		if ip == "" || !postfixFailedAuthCount.MatchString(m[3]) ||
+			(warned && now.Sub(warnedAt) >= 0 && now.Sub(warnedAt) <= 10*time.Minute) {
+			return nil
 		}
 		return &model.Event{
 			Ts:       now,
@@ -177,24 +195,11 @@ func (p *MailParser) Parse(line string, now time.Time) *model.Event {
 		}
 
 		p.mu.Lock()
-		if seen, ok := p.queued[queueID]; ok && now.Sub(seen) >= 0 && now.Sub(seen) <= 10*time.Minute {
+		if _, ok := p.queued[queueID]; ok {
 			p.mu.Unlock()
 			return nil
 		}
-		if len(p.queued) >= 10_000 {
-			for id, seen := range p.queued {
-				if now.Sub(seen) > 10*time.Minute {
-					delete(p.queued, id)
-				}
-			}
-			if len(p.queued) >= 10_000 {
-				for id := range p.queued {
-					delete(p.queued, id)
-					break
-				}
-			}
-		}
-		p.queued[queueID] = now
+		recordMailTime(p.queued, queueID, now)
 		entry, found := p.queueUsers[queueID]
 		if found {
 			delete(p.queueUsers, queueID)
@@ -203,9 +208,11 @@ func (p *MailParser) Parse(line string, now time.Time) *model.Event {
 
 		authenticated := "false"
 		var saslUser string
-		if found && now.Sub(entry.ts) >= 0 && now.Sub(entry.ts) <= 10*time.Minute {
+		var sourceIP string
+		if found && entry.saslUser != "" && entry.ip != "" && now.Sub(entry.ts) >= 0 && now.Sub(entry.ts) <= 10*time.Minute {
 			authenticated = "true"
 			saslUser = entry.saslUser
+			sourceIP = entry.ip
 		}
 
 		attrs := map[string]string{
@@ -224,9 +231,39 @@ func (p *MailParser) Parse(line string, now time.Time) *model.Event {
 			Module:   "mail",
 			Type:     model.TypeMailMessageQueue,
 			Severity: "info",
+			SourceIP: sourceIP,
 			Attrs:    attrs,
 		}
 	}
 
 	return nil
+}
+
+func normalizeMailUser(user string) string {
+	return strings.ToLower(strings.TrimSpace(user))
+}
+
+func normalizeMailIP(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ""
+	}
+	return addr.Unmap().String()
+}
+
+func recordMailTime(entries map[string]time.Time, key string, now time.Time) {
+	if len(entries) >= 10_000 {
+		for id, seen := range entries {
+			if now.Sub(seen) > 10*time.Minute {
+				delete(entries, id)
+			}
+		}
+		if len(entries) >= 10_000 {
+			for id := range entries {
+				delete(entries, id)
+				break
+			}
+		}
+	}
+	entries[key] = now
 }
