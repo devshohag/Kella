@@ -171,10 +171,21 @@ public sealed class DashboardSafetyTests : IDisposable
         db.AddRange(organization, other, server, foreign,
             Heartbeat(server, now.AddMinutes(-1), "45.5"), Heartbeat(server, now.AddMinutes(-2), "0"),
             Heartbeat(server, now.AddHours(-25), "80"), Heartbeat(foreign, now.AddMinutes(-1), "99"));
+        db.Events.Add(new KellaEvent
+        {
+            OrganizationId = organization.Id, ServerId = server.Id, Ts = now.AddMinutes(-1),
+            Module = "server", Type = EventTypes.PackageUpdates,
+            Attrs = new() { ["total"] = "10", ["security"] = "3" },
+        });
         await db.SaveChangesAsync();
         await SignInAsync(client, scope.ServiceProvider, user);
 
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/servers/{foreign.Id}/metrics")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/servers/{foreign.Id}/package-updates")).StatusCode);
+        var updates = await client.GetFromJsonAsync<PackageUpdateSummary>($"/api/servers/{server.Id}/package-updates");
+        Assert.NotNull(updates);
+        Assert.Equal(10u, updates.Total);
+        Assert.Equal(3u, updates.Security);
         var metrics = await client.GetFromJsonAsync<HostMetrics[]>($"/api/servers/{server.Id}/metrics");
         Assert.NotNull(metrics);
         Assert.Collection(metrics, first => Assert.Equal(0d, first.CpuPct), second =>

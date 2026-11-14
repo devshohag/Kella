@@ -189,6 +189,8 @@ export const api = {
     `/api/servers/${id}/diagnostics/${actionId}`),
   server: (id: string) => request<ServerListItem>(`/api/servers/${id}`),
   serverMetrics: (id: string) => request<HostMetrics[]>(`/api/servers/${id}/metrics`),
+  serverPackageUpdates: async (id: string) => (await request<{ ts: string; total: number; security: number } | undefined>(
+    `/api/servers/${id}/package-updates`)) ?? null,
   createEnrollmentKey: () => request<EnrollmentKey>('/api/servers/enrollment-keys', { method: 'POST' }),
   enrollmentServer: async (id: string) => (await request<ServerListItem | undefined>(`/api/servers/enrollment-keys/${id}/server`)) ?? null,
   incidents: (status?: IncidentStatus, type?: string) => {

@@ -22,12 +22,17 @@ export function ServerMetrics({ serverId }: { serverId: string }) {
     enabled: open,
     refetchInterval: open ? 60_000 : false,
   })
+  const packageUpdates = useQuery({
+    queryKey: ['server-package-updates', serverId],
+    queryFn: () => api.serverPackageUpdates(serverId),
+    enabled: open,
+  })
   const points = query.data ?? []
   const end = query.dataUpdatedAt
   const start = end - dayMs
 
   return <details onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Metrics history</summary>
+    <summary>Host metrics and updates</summary>
     {open && query.isPending && <p role="status">Loading metrics…</p>}
     {open && query.isError && <p role="alert">Could not load metrics. <button className="btn" onClick={() => query.refetch()}>Retry</button></p>}
     {open && query.isSuccess && points.length === 0 && <p>No metrics received in the past 24 hours.</p>}
@@ -52,5 +57,11 @@ export function ServerMetrics({ serverId }: { serverId: string }) {
         })}
       </div>
     </>}
+    {open && packageUpdates.isPending && <p role="status">Loading package update counts…</p>}
+    {open && packageUpdates.isError && <p role="alert">Could not load package update counts.</p>}
+    {open && packageUpdates.isSuccess && (packageUpdates.data
+      ? <p>{packageUpdates.data.total} package updates · {packageUpdates.data.security} security<br />
+          <time className="cap" dateTime={packageUpdates.data.ts}>{new Date(packageUpdates.data.ts).toLocaleString()}</time></p>
+      : <p>No package update counts reported.</p>)}
   </details>
 }

@@ -74,6 +74,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	if len(a.cfg.MonitoredServices) > 0 {
 		start(a.serviceLoop)
 	}
+	if collect.HasPackageUpdateSource() {
+		start(a.packageUpdatesLoop)
+	}
 	start(func(ctx context.Context) { a.followLog(ctx, a.cfg.Logs.Auth, parsers.ParseAuthLine) })
 	start(func(ctx context.Context) { a.followLog(ctx, a.cfg.Logs.Mail, parsers.ParseMailLine) })
 

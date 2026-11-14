@@ -65,6 +65,7 @@ const (
 	TypeHeartbeat        = "server.heartbeat"
 	TypeServiceDown      = "server.service_down"
 	TypeServiceUp        = "server.service_up"
+	TypePackageUpdates   = "server.package_updates"
 	TypeSSHAuthFailed    = "server.ssh_auth_failed"
 	TypeSSHAuthSuccess   = "server.ssh_auth_succeeded"
 	TypeMailAuthFailed   = "mail.auth_failed"

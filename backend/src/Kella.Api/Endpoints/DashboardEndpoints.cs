@@ -13,6 +13,7 @@ public sealed record IncidentListItem(Guid Id, string Number, string Title, stri
 public sealed record ServerListItem(Guid Id, string Name, string? PublicIp, string Status, IReadOnlyList<string> Detected, IReadOnlyList<string> Guards, DateTimeOffset? LastSeenAt,
     IReadOnlyDictionary<string, string>? Capabilities = null);
 public sealed record EnrollmentKeyResponse(string Key, DateTimeOffset ExpiresAt, string InstallCommand, Guid Id);
+public sealed record PackageUpdateSummary(DateTimeOffset Ts, uint Total, uint Security);
 
 /// <summary>Dashboard API (SPEC §14). Requires an authenticated organization on the request.</summary>
 public static class DashboardEndpoints
@@ -67,6 +68,19 @@ public static class DashboardEndpoints
                 .OrderByDescending(e => e.Ts).ThenByDescending(e => e.Id).Take(1440).ToListAsync(ct);
             heartbeats.Reverse();
             return Results.Ok(heartbeats.Select(HostMetrics.FromHeartbeat));
+        });
+
+        g.MapGet("/servers/{id:guid}/package-updates", async (Guid id, KellaDbContext db, CancellationToken ct) =>
+        {
+            if (!await db.Servers.AnyAsync(s => s.Id == id, ct)) return Results.NotFound();
+            var report = await db.Events.AsNoTracking()
+                .Where(e => e.ServerId == id && e.Type == EventTypes.PackageUpdates && e.Ts <= DateTimeOffset.UtcNow)
+                .OrderByDescending(e => e.Ts).ThenByDescending(e => e.Id).FirstOrDefaultAsync(ct);
+            if (report is null || !report.Attrs.TryGetValue("total", out var rawTotal) ||
+                !report.Attrs.TryGetValue("security", out var rawSecurity) ||
+                !uint.TryParse(rawTotal, out var total) || !uint.TryParse(rawSecurity, out var security) || security > total)
+                return Results.NoContent();
+            return Results.Ok(new PackageUpdateSummary(report.Ts, total, security));
         });
 
         g.MapGet("/servers/{id:guid}/status-stream", async (Guid id, KellaDbContext db, Infrastructure.OrgContext org, HttpContext http, CancellationToken ct) =>
