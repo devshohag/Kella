@@ -110,6 +110,11 @@ func readProcessArgs(path string) ([]string, error) {
 }
 
 func explicitConfigPath(service string, args []string) string {
+	if service == "nginx" && len(args) == 1 {
+		if title, ok := strings.CutPrefix(args[0], "nginx: master process "); ok {
+			args = nginxTitleArgs(title)
+		}
+	}
 	if len(args) == 0 || filepath.Base(args[0]) != service {
 		return ""
 	}
@@ -148,4 +153,44 @@ func explicitConfigPath(service string, args []string) string {
 		return strings.TrimRight(prefix, "/") + "/" + config
 	}
 	return ""
+}
+
+// nginx joins its original arguments with spaces when setting the master title.
+// Only accept the simple form with explicit config and optional prefix flags.
+func nginxTitleArgs(title string) []string {
+	if strings.ContainsAny(title, "\t\r\n'\"\\") {
+		return nil
+	}
+	args := strings.Split(title, " ")
+	config, prefix := false, false
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if len(arg) < 2 || arg[0] != '-' {
+			return nil
+		}
+		switch arg[1] {
+		case 'c':
+			if config {
+				return nil
+			}
+			config = true
+		case 'p':
+			if prefix {
+				return nil
+			}
+			prefix = true
+		default:
+			return nil
+		}
+		if len(arg) == 2 {
+			i++
+			if i == len(args) || args[i] == "" || strings.HasPrefix(args[i], "-") {
+				return nil
+			}
+		}
+	}
+	if !config {
+		return nil
+	}
+	return args
 }

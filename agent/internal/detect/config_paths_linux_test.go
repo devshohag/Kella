@@ -60,7 +60,12 @@ func TestExplicitConfigPath(t *testing.T) {
 		{"nginx", []string{"nginx", "-c", "nginx.conf"}, ""},
 		{"nginx", []string{"nginx", "-g", "-c", "-p", "/srv/nginx"}, ""},
 		{"nginx", []string{"nginx", "-c", "/etc/nginx/nginx.conf", "-p"}, ""},
-		{"nginx", []string{"nginx: master process /usr/sbin/nginx -c /etc/nginx.conf"}, ""},
+		{"nginx", []string{"nginx: master process /usr/sbin/nginx -c /etc/nginx.conf"}, "/etc/nginx.conf"},
+		{"nginx", []string{"nginx: master process nginx -p /srv/nginx -cconf/site.conf"}, "/srv/nginx/conf/site.conf"},
+		{"nginx", []string{"nginx: master process nginx -c /srv/custom file.conf"}, ""},
+		{"nginx", []string{"nginx: master process nginx -g daemon on; -c /etc/nginx.conf"}, ""},
+		{"nginx", []string{"nginx: master process nginx -c /first -c /second"}, ""},
+		{"nginx", []string{"nginx: worker process"}, ""},
 		{"dovecot", []string{"dovecot", "-p", "-c", "/etc/mail/dovecot.conf"}, "/etc/mail/dovecot.conf"},
 		{"dovecot", []string{"dovecot", "-c", "dovecot.conf"}, ""},
 	} {
