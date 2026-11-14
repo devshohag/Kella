@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Kella.Core;
 using Kella.Core.Actions;
 using Kella.Core.Domain;
+using Kella.Core.Rules;
 using Kella.Infrastructure.Data;
 using Kella.Infrastructure.Security;
 
@@ -148,6 +149,13 @@ public sealed class RuleEngineService(
 
         var twoHoursAgo = evt.Ts.AddHours(-2);
         var family = match.RuleCode.Contains('.') ? match.RuleCode.Split('.')[0] : match.RuleCode;
+        var hostUsage = HostUsageRule.IsHostUsage(match.RuleCode);
+        if (match.IsRecovery)
+        {
+            if (hostUsage) await ResolveHostUsageAsync(db, evt, match, ct);
+            return;
+        }
+        if (hostUsage) family = match.RuleCode;
 
         // Look for open incident with same server, tenant and type family opened within the last 2 hours
         var openIncidents = await db.Incidents
@@ -155,7 +163,8 @@ public sealed class RuleEngineService(
                         i.TenantId == evt.TenantId &&
                         i.WorkspaceId == evt.WorkspaceId &&
                         i.Status != IncidentStatus.Resolved &&
-                        i.OpenedAt >= twoHoursAgo)
+                        (hostUsage ? i.Type == match.RuleCode : i.OpenedAt >= twoHoursAgo && !(
+                            i.Type == "server.cpu_high" || i.Type == "server.mem_high" || i.Type == "server.disk_high")))
             .OrderByDescending(i => i.OpenedAt)
             .ToListAsync(ct);
 
@@ -163,6 +172,7 @@ public sealed class RuleEngineService(
             i.Type == family ||
             i.Type.StartsWith(family + ".") ||
             (i.Type.Contains('.') && i.Type.Split('.')[0] == family));
+        if (hostUsage && incident is not null) return;
 
         var isNewIncident = false;
         var severityIncreased = false;
@@ -340,6 +350,28 @@ public sealed class RuleEngineService(
             try { await router.RouteAsync(incident, ct); }
             catch (Exception ex) { log.LogError(ex, "Routing alerts for INC-{Number} failed", incident.Number); }
         }
+    }
+
+    private static async Task ResolveHostUsageAsync(KellaDbContext db, KellaEvent evt, RuleMatch match, CancellationToken ct)
+    {
+        var incidents = await db.Incidents.Where(i => i.ServerId == evt.ServerId && i.WorkspaceId == evt.WorkspaceId &&
+            i.TenantId == evt.TenantId && i.Type == match.RuleCode && i.Status != IncidentStatus.Resolved &&
+            i.OpenedAt <= evt.Ts).ToListAsync(ct);
+        if (incidents.Count == 0) return;
+        foreach (var incident in incidents)
+        {
+            incident.Status = IncidentStatus.Resolved;
+            incident.ResolvedAt = evt.Ts;
+            incident.Summary = $"{incident.Summary}\n{match.Summary}".Trim();
+            incident.UpdatedAt = DateTimeOffset.UtcNow;
+            db.AuditLog.Add(new AuditEntry
+            {
+                OrganizationId = evt.OrganizationId,
+                ActorType = "system", ActorId = match.RuleCode,
+                Verb = "incident.resolved", Target = $"incident:{incident.Id}",
+            });
+        }
+        await db.SaveChangesAsync(ct);
     }
 
     private static bool ParamsEqual(IReadOnlyDictionary<string, string> a, IReadOnlyDictionary<string, string> b)

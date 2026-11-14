@@ -16,6 +16,8 @@ public sealed class HostUsageRule(
     public string Code => code;
     public IReadOnlySet<string> EventTypes { get; } = new HashSet<string> { Events.EventTypes.ServerHeartbeat };
 
+    public static bool IsHostUsage(string ruleCode) => ruleCode is "server.cpu_high" or "server.mem_high" or "server.disk_high";
+
     public RuleMatch? Evaluate(KellaEvent evt)
     {
         var key = (evt.OrganizationId, evt.ServerId);
@@ -50,7 +52,10 @@ public sealed class HostUsageRule(
             previous = sample.Time;
         }
         var average = weighted / Window.TotalSeconds;
-        if (average < threshold) return null;
+        var recovered = average < threshold;
+        if (recovered)
+            return new RuleMatch(code, Severity.Info, $"{resource} usage recovered",
+                FormattableString.Invariant($"{resource} averaged {average:0.0}% over five minutes."), new Dictionary<string, string>(), [], IsRecovery: true);
         samples.Clear();
         samples.Enqueue((evt.Ts, value));
         return new RuleMatch(

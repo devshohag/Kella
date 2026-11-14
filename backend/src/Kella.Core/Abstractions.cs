@@ -27,7 +27,8 @@ public sealed record RuleMatch(
     string Title,
     string Summary,
     IReadOnlyDictionary<string, string> Evidence,
-    IReadOnlyList<SuggestedAction> Actions);
+    IReadOnlyList<SuggestedAction> Actions,
+    bool IsRecovery = false);
 
 /// <summary>Deterministic detection rule. Must never call an LLM or do I/O.</summary>
 public interface IRule

@@ -29,6 +29,8 @@ public sealed class HostUsageRuleTests
         Assert.Equal("92.0", match.Evidence["averagePct"]);
         Assert.Empty(match.Actions);
         Assert.Null(Evaluate(6, "92"));
+        for (var minute = 7; minute < 10; minute++) Assert.Null(Evaluate(minute, "30"));
+        Assert.True(Assert.IsType<RuleMatch>(Evaluate(10, "30")).IsRecovery);
     }
 
     [Fact]

@@ -43,6 +43,35 @@ public sealed class DashboardSafetyTests : IDisposable
     }
 
     [Fact]
+    public async Task Host_usage_recovery_closes_only_the_matching_resource_incident()
+    {
+        using var client = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var organization = new Organization { Name = "Host usage recovery" };
+        db.Organizations.Add(organization);
+        await db.SaveChangesAsync();
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organization.Id);
+        var evt = new KellaEvent
+        {
+            OrganizationId = organization.Id, ServerId = Guid.NewGuid(), Ts = DateTimeOffset.UtcNow,
+            Module = "server", Type = EventTypes.ServerHeartbeat,
+        };
+        var engine = ActivatorUtilities.CreateInstance<RuleEngineService>(_factory.Services);
+        var cpu = new Kella.Core.RuleMatch("server.cpu_high", Severity.Warning, "CPU high", "", new Dictionary<string, string>(), []);
+        var disk = cpu with { RuleCode = "server.disk_high", Title = "Disk high" };
+        await engine.PersistMatchAsync(evt, cpu);
+        await engine.PersistMatchAsync(evt, disk);
+        evt.Ts = evt.Ts.AddMinutes(5);
+        await engine.PersistMatchAsync(evt, cpu with { IsRecovery = true, Summary = "CPU recovered" });
+        await engine.PersistMatchAsync(evt, cpu with { IsRecovery = true });
+        var incidents = await db.Incidents.AsNoTracking().ToDictionaryAsync(incident => incident.Type);
+        Assert.Equal(IncidentStatus.Resolved, incidents[cpu.RuleCode].Status);
+        Assert.Equal(IncidentStatus.Open, incidents[disk.RuleCode].Status);
+        Assert.Equal(1, await db.AuditLog.CountAsync(entry => entry.Verb == "incident.resolved"));
+    }
+
+    [Fact]
     public async Task Metrics_history_is_scoped_to_the_viewers_server_and_normalizes_values()
     {
         using var client = _factory.CreateClient();
