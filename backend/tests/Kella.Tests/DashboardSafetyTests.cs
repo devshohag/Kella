@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using Kella.Api.Auth;
 using Kella.Api.Endpoints;
 using Kella.Core.Domain;
+using Kella.Core.Events;
 using Kella.Infrastructure;
 using Kella.Infrastructure.Data;
 using Kella.Infrastructure.Pipeline;
@@ -39,6 +40,41 @@ public sealed class DashboardSafetyTests : IDisposable
         db.AuthSessions.Add(session);
         await db.SaveChangesAsync();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.CreateAccessToken(user, session));
+    }
+
+    [Fact]
+    public async Task Metrics_history_is_scoped_to_the_viewers_server_and_normalizes_values()
+    {
+        using var client = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var organization = new Organization { Name = "Metrics owner" };
+        var other = new Organization { Name = "Other metrics owner" };
+        var user = new User { OrganizationId = organization.Id, Name = "Viewer", Email = $"{Guid.NewGuid():N}@test.local", Role = UserRole.Viewer };
+        var server = new Server { OrganizationId = organization.Id, Name = "Owned" };
+        var foreign = new Server { OrganizationId = other.Id, Name = "Foreign" };
+        var now = DateTimeOffset.UtcNow;
+        KellaEvent Heartbeat(Server source, DateTimeOffset ts, string cpu) => new()
+        {
+            OrganizationId = source.OrganizationId, ServerId = source.Id, Ts = ts,
+            Module = "server", Type = EventTypes.ServerHeartbeat,
+            Attrs = new() { ["cpuPct"] = cpu, ["memPct"] = "NaN", ["diskPct"] = "110" },
+        };
+        db.AddRange(organization, other, server, foreign,
+            Heartbeat(server, now.AddMinutes(-1), "45.5"), Heartbeat(server, now.AddMinutes(-2), "0"),
+            Heartbeat(server, now.AddHours(-25), "80"), Heartbeat(foreign, now.AddMinutes(-1), "99"));
+        await db.SaveChangesAsync();
+        await SignInAsync(client, scope.ServiceProvider, user);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/servers/{foreign.Id}/metrics")).StatusCode);
+        var metrics = await client.GetFromJsonAsync<HostMetrics[]>($"/api/servers/{server.Id}/metrics");
+        Assert.NotNull(metrics);
+        Assert.Collection(metrics, first => Assert.Equal(0d, first.CpuPct), second =>
+        {
+            Assert.Equal(45.5d, second.CpuPct);
+            Assert.Null(second.MemPct);
+            Assert.Null(second.DiskPct);
+        });
     }
 
     [Theory]

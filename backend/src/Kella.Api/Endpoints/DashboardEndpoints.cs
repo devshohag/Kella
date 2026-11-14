@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Kella.Core.Actions;
 using Kella.Core.Domain;
+using Kella.Core.Events;
 using Kella.Infrastructure.Data;
 using Kella.Infrastructure.Pipeline;
 using Kella.Infrastructure.Security;
@@ -54,6 +55,18 @@ public static class DashboardEndpoints
         {
             var s = await db.Servers.FirstOrDefaultAsync(s => s.Id == id, ct);
             return s is null ? Results.NotFound() : Results.Ok(new ServerListItem(s.Id, s.Name, s.PublicIp, s.Status.ToString(), s.Detected, s.Guards, s.LastSeenAt, s.Capabilities));
+        });
+
+        g.MapGet("/servers/{id:guid}/metrics", async (Guid id, KellaDbContext db, CancellationToken ct) =>
+        {
+            if (!await db.Servers.AnyAsync(s => s.Id == id, ct)) return Results.NotFound();
+            var now = DateTimeOffset.UtcNow;
+            var start = now.AddHours(-24);
+            var heartbeats = await db.Events.AsNoTracking()
+                .Where(e => e.ServerId == id && e.Type == EventTypes.ServerHeartbeat && e.Ts >= start && e.Ts <= now)
+                .OrderByDescending(e => e.Ts).ThenByDescending(e => e.Id).Take(1440).ToListAsync(ct);
+            heartbeats.Reverse();
+            return Results.Ok(heartbeats.Select(HostMetrics.FromHeartbeat));
         });
 
         g.MapGet("/servers/{id:guid}/status-stream", async (Guid id, KellaDbContext db, Infrastructure.OrgContext org, HttpContext http, CancellationToken ct) =>
