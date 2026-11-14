@@ -246,7 +246,7 @@ func (r *Runner) blockIP(ctx context.Context, raw, ttl string) (string, error) {
 	expiry := r.Now().Add(time.Duration(seconds) * time.Second)
 	out, err := r.run(ctx, "nft", args...)
 	if err != nil {
-		return out, err
+		return "", fmt.Errorf("add firewall block: %w", err)
 	}
 	state[ip.String()] = expiry
 	if err := r.writeFirewallState(state); err != nil {
@@ -276,7 +276,21 @@ func (r *Runner) unblockIP(ctx context.Context, raw string) (string, error) {
 			}
 		}
 	}
-	return r.run(ctx, "nft", "delete", "element", "inet", "kella", set, fmt.Sprintf("{ %s }", ip.String()))
+	output, err := r.run(ctx, "nft", "delete", "element", "inet", "kella", set, fmt.Sprintf("{ %s }", ip.String()))
+	if err == nil {
+		return output, nil
+	}
+	// An expired or previously removed entry also satisfies the unblock.
+	check, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	listing, inspectErr := r.Exec(check, "nft", "-j", "list", "set", "inet", "kella", set)
+	if inspectErr == nil {
+		present, inspectErr := firewallSetContains(listing, set, ip)
+		if inspectErr == nil && !present {
+			return "firewall block already absent", nil
+		}
+	}
+	return "", fmt.Errorf("remove firewall block: %w", err)
 }
 
 func firewallSet(ip net.IP) string {

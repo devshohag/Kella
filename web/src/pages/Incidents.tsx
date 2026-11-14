@@ -143,7 +143,7 @@ export function IncidentDetail() {
                   badge: a.mode === 'Auto' ? 'Auto Action' : 'Action',
                   badgeClass: a.status === 'Succeeded' ? 'ok' : a.status === 'PendingApproval' ? 'warn' : 'info',
                   title: `${a.label ?? a.kind} (${a.status})`,
-                  detail: a.params ? JSON.stringify(a.params) : '',
+                  detail: [a.params ? JSON.stringify(a.params) : '', data.actionResults?.[a.id]].filter(Boolean).join(' · '),
                 })
               })
 

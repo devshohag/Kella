@@ -76,6 +76,7 @@ export interface IncidentDetail {
   summary: string
   findings: { id: string; ruleCode: string; title: string; evidence: Record<string, string>; firstSeen: string }[]
   actions: KellaAction[]
+  actionResults?: Record<string, string | null>
   events?: IncidentEvent[]
 }
 

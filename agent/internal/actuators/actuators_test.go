@@ -37,6 +37,45 @@ func newTestRunner(t *testing.T, requireSigned bool, pub string) (*Runner, *[]st
 	return r, &calls
 }
 
+func TestUnblockVerifiesAbsenceAfterDeleteFailure(t *testing.T) {
+	r, _ := newTestRunner(t, false, "")
+	r.FirewallStatePath = filepath.Join(t.TempDir(), "firewall.json")
+	ip := "2001:db8::10"
+	deleteErr := errors.New("nft delete failed")
+	for _, tc := range []struct {
+		name, elements string
+		listErr        error
+		wantOK         bool
+	}{
+		{"still present", `[{"elem":{"val":"2001:db8::10","expires":20}}]`, nil, false},
+		{"set unreadable", "", errors.New("nft list failed"), false},
+		{"already absent", `["2001:db8::11"]`, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := r.writeFirewallState(map[string]time.Time{ip: r.Now().Add(time.Hour)}); err != nil {
+				t.Fatal(err)
+			}
+			r.Exec = func(_ context.Context, _ string, args ...string) (string, error) {
+				if args[0] == "delete" {
+					return "", deleteErr
+				}
+				return fmt.Sprintf(`{"nftables":[{"set":{"family":"inet","table":"kella","name":"kella_block6","elem":%s}}]}`, tc.elements), tc.listErr
+			}
+			output, err := r.unblockIP(context.Background(), ip)
+			if tc.wantOK && (err != nil || output != "firewall block already absent") {
+				t.Fatalf("confirmed absence reported as %q, %v", output, err)
+			}
+			if !tc.wantOK && !errors.Is(err, deleteErr) {
+				t.Fatalf("unconfirmed removal reported as %q, %v", output, err)
+			}
+			state, err := r.readFirewallState()
+			if err != nil || len(state) != 0 {
+				t.Fatalf("unblock must suppress future restoration: %v, %v", state, err)
+			}
+		})
+	}
+}
+
 func TestBlockProtectsCurrentControlPlaneAddresses(t *testing.T) {
 	r, calls := newTestRunner(t, false, "")
 	r.cloudHost = "control.example"

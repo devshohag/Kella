@@ -182,7 +182,9 @@ public static class DashboardEndpoints
                 .Select(e => new { e.Id, e.Ts, e.Module, e.Type, e.Severity, e.SourceIp, e.Attrs })
                 .ToListAsync(ct);
 
-            return Results.Ok(new { incident = ToListItem(inc), inc.Summary, findings, actions, events });
+            var actionResults = actions.Where(a => a.Kind is ActionKinds.BlockIp or ActionKinds.UnblockIp)
+                .ToDictionary(a => a.Id, a => ReadFirewallResult(a.ResultJson));
+            return Results.Ok(new { incident = ToListItem(inc), inc.Summary, findings, actions, actionResults, events });
         }).WithMetadata(new ScopedDashboardRead());
 
         writes.MapPost("/actions/{id:guid}/approve", async (Guid id, KellaDbContext db, HttpContext http, CommandSigner signer, CancellationToken ct) =>
@@ -324,6 +326,20 @@ public static class DashboardEndpoints
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
         return expired ? Results.StatusCode(410) : Results.NoContent();
+    }
+
+    private static string? ReadFirewallResult(string? json)
+    {
+        if (string.IsNullOrEmpty(json)) return null;
+        try
+        {
+            var output = System.Text.Json.JsonSerializer.Deserialize<CommandAck>(json)?.Output;
+            return string.IsNullOrWhiteSpace(output) ? null : output[..Math.Min(output.Length, 512)];
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     private static IncidentListItem ToListItem(Incident i) =>
