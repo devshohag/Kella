@@ -28,13 +28,13 @@ public static class EventAttribution
             return matches.Count == 1 ? matches[0] : null;
         }
         var asset = Match(target.Item1, target.Item2);
-        if (asset is null && target.Item2 is { } identifier)
+        if (asset is null && evt.Module != "web" && target.Item2 is { } identifier)
         {
             var domain = evt.Module == "mail" && identifier.Contains('@') ? identifier[(identifier.LastIndexOf('@') + 1)..]
-                : evt.Module == "web" ? identifier : null;
+                : null;
             asset = Match(AssetKind.Domain, domain);
         }
-        asset ??= Match(AssetKind.Domain, Value("domain"));
+        if (evt.Module != "web") asset ??= Match(AssetKind.Domain, Value("domain"));
         if (asset is null) return;
         evt.TenantId = asset.TenantId;
         evt.WorkspaceId = asset.WorkspaceId;

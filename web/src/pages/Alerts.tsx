@@ -87,7 +87,9 @@ function RuleSettings() {
           onChange={event => playbook.mutate({ code: rule.code, scope,
             actions: event.target.value === 'default' ? null : event.target.value === 'allow' ? rule.availableActions : [] })}>
           <option value="default">Default</option>
-          <option value="allow">{rule.availableActions.map(action => action === 'block_ip' ? 'Block IP' : 'Hold sender').join(', ')}</option>
+          <option value="allow">{rule.availableActions.map(action => ({
+            block_ip: 'Block IP', hold_sender: 'Hold sender', cap_site_cpu: 'Limit site CPU',
+          }[action] ?? action)).join(', ')}</option>
           <option value="none">No actions</option>
         </select>}</td>
       </tr>)}</tbody>

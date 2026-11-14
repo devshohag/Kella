@@ -17,6 +17,8 @@ public static class EventTypes
     public const string MailQueueSize = "mail.queue_size";
 
     public const string WebRequestSummary = "web.request_summary";
+    public const string WebSourceStatus = "web.source_status";
+    public const string WebMalwareScan = "web.malware_scan";
 
     public const string VoiceSipAuthFailed = "voice.sip_auth_failed";
     public const string VoiceCallStarted = "voice.call_started";

@@ -27,6 +27,34 @@ public class BaselinePostgresTests : IAsyncLifetime
     public Task DisposeAsync() => _postgres.DisposeAsync().AsTask();
 
     [Fact]
+    public async Task Web_baseline_reads_only_the_same_asset_customer_and_utc_hour()
+    {
+        var options = new DbContextOptionsBuilder<KellaDbContext>().UseNpgsql(_postgres.GetConnectionString()).Options;
+        var org = new OrgContext();
+        var organizationId = Guid.NewGuid();
+        var site = Guid.NewGuid();
+        var server = Guid.NewGuid();
+        var customer = Guid.NewGuid();
+        var at = new DateTimeOffset(2026, 11, 14, 12, 10, 0, TimeSpan.Zero);
+        org.Set(organizationId);
+        await using var db = new KellaDbContext(options, org);
+        await db.Database.EnsureCreatedAsync();
+        var evt = Sample(at, site, customer, "999");
+        db.Events.AddRange(Sample(at.AddDays(-1), site, customer, "10"), Sample(at.AddDays(-7), site, customer, "20"),
+            Sample(at.AddDays(-1), Guid.NewGuid(), customer, "30"), Sample(at.AddDays(-1), site, Guid.NewGuid(), "40"),
+            Sample(at.AddDays(-1).AddHours(-1), site, customer, "50"), evt);
+        await db.SaveChangesAsync();
+        var history = await RuleEngineService.ReadWebHistoryAsync(db, evt, default);
+        Assert.Equal(new[] { 10, 20 }, history.Select(sample => sample.Requests).Order());
+
+        KellaEvent Sample(DateTimeOffset timestamp, Guid asset, Guid tenant, string rpm) => new()
+        {
+            OrganizationId = organizationId, ServerId = server, AssetId = asset, TenantId = tenant,
+            Ts = timestamp, Module = "web", Type = EventTypes.WebRequestSummary, Attrs = new() { ["rpm"] = rpm }
+        };
+    }
+
+    [Fact]
     public async Task Runtime_role_denies_unscoped_and_foreign_rows_on_reused_connections()
     {
         var ownerOptions = new DbContextOptionsBuilder<KellaDbContext>()

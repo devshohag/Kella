@@ -137,6 +137,7 @@ public static class AgentEndpoints
             !Enum.TryParse<Severity>(e.Severity, true, out var severity) || !Enum.IsDefined(severity) ||
             (e.SourceIp is not null && !System.Net.IPAddress.TryParse(e.SourceIp, out _)) ||
             (e.Type == EventTypes.FileChanged && !ValidFileChange(e.Attrs)) ||
+            (e.Module == "web" && e.SourceIp is not null) ||
             (e.Attrs is not null && (e.Attrs.Count > 64 || e.Attrs.Any(a => a.Key.Length > 128 || a.Value is null || a.Value.Length > 4096)))))
             return Results.Problem("The batch contains an invalid event.", statusCode: 400);
 
@@ -229,9 +230,11 @@ public static class AgentEndpoints
                     (c.Status == "sent" && c.FetchedAt <= retryBefore)));
             if (ActionPause.IsPaused(policy))
                 eligible = eligible.Where(c => db.Actions.Any(a => a.Id == c.ActionId &&
-                    (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp || a.Kind == ActionKinds.RunCheck)));
+                    (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp ||
+                        a.Kind == ActionKinds.RestoreSiteCpu || a.Kind == ActionKinds.RunCheck)));
             var recoveryIds = db.Actions.Where(a => a.ServerId == server.Id &&
-                (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp)).Select(a => a.Id);
+                (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp ||
+                    a.Kind == ActionKinds.RestoreSiteCpu)).Select(a => a.Id);
             var queued = await eligible.OrderByDescending(c => recoveryIds.Contains(c.ActionId))
                 .ThenBy(c => c.CreatedAt).ThenBy(c => c.Id).Take(50).ToListAsync(ct);
 
@@ -262,6 +265,16 @@ public static class AgentEndpoints
                 {
                     command.Status = "expired";
                     continue;
+                }
+                if (payload.Kind == ActionKinds.CapSiteCpu)
+                {
+                    var cap = await db.Actions.AsNoTracking().SingleOrDefaultAsync(a => a.Id == command.ActionId &&
+                        a.ServerId == server.Id && a.Kind == payload.Kind, ct);
+                    if (cap is null || !await ActionPreconditions.CanTargetAsync(db, cap, ct))
+                    {
+                        command.Status = "expired";
+                        continue;
+                    }
                 }
                 if (ActionRisk.Classify(payload.Kind) is ActionRiskTier.Disruptive or ActionRiskTier.Destructive)
                 {

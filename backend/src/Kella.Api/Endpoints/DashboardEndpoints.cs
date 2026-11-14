@@ -17,6 +17,7 @@ public sealed record PackageUpdateSummary(DateTimeOffset Ts, uint Total, uint Se
 public sealed record FileChangeItem(Guid Id, DateTimeOffset Ts, string Path, string Change, string? PreviousMode, string? Mode);
 public sealed record MailActionRequest(string Kind, string? QueueId);
 public sealed record ActionConfirmation(bool ConfirmDestructive);
+public sealed record SiteWafRequest(Guid AssetId, string Mode);
 
 /// <summary>Dashboard API (SPEC §14). Requires an authenticated organization on the request.</summary>
 public static class DashboardEndpoints
@@ -207,8 +208,11 @@ public static class DashboardEndpoints
             // Related timeline events: events matching server/tenant and time window around incident
             var since = inc.OpenedAt.AddMinutes(-30);
             var until = (inc.ResolvedAt ?? DateTimeOffset.UtcNow).AddMinutes(15);
+            var webSiteId = inc.Type.StartsWith("web.", StringComparison.Ordinal) &&
+                Guid.TryParseExact(inc.Type[(inc.Type.IndexOf(':') + 1)..], "N", out var siteId) ? siteId : (Guid?)null;
             var events = await db.Events
                 .Where(e => e.ServerId == inc.ServerId && e.TenantId == inc.TenantId && e.WorkspaceId == inc.WorkspaceId && e.Ts >= since && e.Ts <= until)
+                .Where(e => !webSiteId.HasValue || e.AssetId == webSiteId)
                 .OrderByDescending(e => e.Ts)
                 .Take(50)
                 .Select(e => new { e.Id, e.Ts, e.Module, e.Type, e.Severity, e.SourceIp, e.Attrs })
@@ -216,10 +220,64 @@ public static class DashboardEndpoints
 
             var actionResults = actions.Where(a => a.Kind is ActionKinds.BlockIp or ActionKinds.UnblockIp or
                     ActionKinds.HoldSender or ActionKinds.ReleaseSender or
-                    ActionKinds.ResetMailboxPassword or ActionKinds.DeleteHeldMessages)
+                    ActionKinds.ResetMailboxPassword or ActionKinds.DeleteHeldMessages or
+                    ActionKinds.CapSiteCpu or ActionKinds.RestoreSiteCpu or ActionKinds.EnableSiteWaf or ActionKinds.DisableSiteWaf)
                 .ToDictionary(a => a.Id, a => ReadCommandResult(a.ResultJson));
-            return Results.Ok(new { incident = ToListItem(inc), inc.Summary, findings, actions, actionResults, events });
+            return Results.Ok(new { incident = ToListItem(inc), inc.Summary, findings, actions, actionResults, events,
+                webSiteId = inc.Type.StartsWith("web.spike:", StringComparison.Ordinal) ? webSiteId : null });
         }).WithMetadata(new ScopedDashboardRead());
+
+        writes.MapPost("/incidents/{id:guid}/site-waf", async (Guid id, SiteWafRequest request,
+            KellaDbContext db, IConfiguration config, CloudflareSiteWaf waf, HttpContext http, CancellationToken ct) =>
+        {
+            var incident = await db.Incidents.AsNoTracking().SingleOrDefaultAsync(i => i.Id == id, ct);
+            if (incident is null) return Results.NotFound();
+            if (incident.Status == IncidentStatus.Resolved || incident.Type != $"web.spike:{request.AssetId:N}")
+                return Results.Conflict();
+            var findings = await db.Findings.AsNoTracking().Where(f => f.IncidentId == id && f.RuleCode == "web.spike")
+                .Select(f => f.Evidence).ToListAsync(ct);
+            if (findings.Any(f => f.GetValueOrDefault("classification") == "likely customer traffic"))
+                return Results.Conflict();
+            var asset = await db.Assets.AsNoTracking().SingleOrDefaultAsync(a => a.Id == request.AssetId &&
+                a.ServerId == incident.ServerId && a.WorkspaceId == incident.WorkspaceId && a.TenantId == incident.TenantId &&
+                a.Kind == AssetKind.Site, ct);
+            if (asset?.ServerId is not Guid serverId) return Results.NotFound();
+            var organization = await db.Organizations.AsNoTracking().SingleAsync(o => o.Id == incident.OrganizationId, ct);
+            if (ActionPause.IsPaused(organization) || RulePolicy.Resolve(organization.Settings, "web.spike",
+                asset.WorkspaceId, asset.TenantId) is not (RulePolicy.Enforce or RulePolicy.ApprovalRequired)) return Results.Conflict();
+            var target = CloudflareSiteWaf.ConfiguredTarget(config, asset, request.Mode);
+            if (target is null) return Results.Conflict();
+            await using var transaction = await IpActionGate.LockDeliveryAsync(db, incident.OrganizationId, ct);
+            var existing = await db.Actions.AsNoTracking().Where(a => a.ServerId == serverId &&
+                a.Kind == ActionKinds.EnableSiteWaf && (a.Status == ActionStatus.PendingApproval ||
+                    a.Status == ActionStatus.Queued || a.Status == ActionStatus.Succeeded)).Select(a => a.Params).ToListAsync(ct);
+            if (existing.Any(p => p.GetValueOrDefault("assetId") == asset.Id.ToString("D") &&
+                p.GetValueOrDefault("mode") == request.Mode)) return Results.Conflict();
+            try
+            {
+                if (await waf.ReadAsync(target, asset, ct)) return Results.Conflict();
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested &&
+                ex is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException or
+                    KeyNotFoundException or OperationCanceledException)
+            {
+                return Results.Problem("Cloudflare rule could not be verified.", statusCode: 502);
+            }
+            var action = new KellaAction
+            {
+                OrganizationId = incident.OrganizationId, ServerId = serverId, IncidentId = id, Kind = ActionKinds.EnableSiteWaf,
+                Mode = ActionMode.Approval, Status = ActionStatus.PendingApproval, ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(30),
+                RequestedBy = http.User.FindFirst("sub")?.Value ?? "system",
+                Label = $"Enable Cloudflare {request.Mode} for {asset.Identifier} for 15 minutes",
+                Params = new() { ["assetId"] = asset.Id.ToString("D"), ["site"] = asset.Identifier, ["mode"] = request.Mode,
+                    ["zoneId"] = target.ZoneId, ["rulesetId"] = target.RulesetId, ["ruleId"] = target.RuleId }
+            };
+            db.Actions.Add(action);
+            TenantEndpoints.Audit(db, action.OrganizationId, http, "action.requested", $"action:{action.Id}");
+            await db.SaveChangesAsync(ct);
+            if (transaction is not null) await transaction.CommitAsync(ct);
+            return Results.Ok(new { action.Id });
+        }).RequireAuthorization().AddEndpointFilter<AdminFilter>();
 
         writes.MapPost("/actions/{id:guid}/mail-remediation", async (Guid id, MailActionRequest request,
             KellaDbContext db, HttpContext http, CancellationToken ct) =>
@@ -272,6 +330,20 @@ public static class DashboardEndpoints
                 (http.User.FindFirst("role")?.Value is not ("Owner" or "Admin") || confirmation?.ConfirmDestructive != true))
                 return Results.Problem("An Owner or Admin must explicitly confirm this action.", statusCode: 403);
             if (action.ExpiresAt <= DateTimeOffset.UtcNow) return await RejectOrExpireAsync(action, db, http, ct);
+            if (action.Kind == ActionKinds.EnableSiteWaf)
+            {
+                if (http.User.FindFirst("role")?.Value is not ("Owner" or "Admin")) return Results.Forbid();
+                if (await ActionPause.IsPausedAsync(db, action.OrganizationId, ct)) return Results.Conflict();
+                if (!await db.Incidents.AnyAsync(i => i.Id == action.IncidentId && i.Status != IncidentStatus.Resolved, ct))
+                    return Results.Conflict();
+                action.Status = ActionStatus.Queued;
+                action.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(15);
+                action.ApprovedBy = http.User.FindFirst("sub")?.Value ?? "system";
+                TenantEndpoints.Audit(db, action.OrganizationId, http, "action.approved", $"action:{action.Id}");
+                try { await db.SaveChangesAsync(ct); }
+                catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+                return Results.NoContent();
+            }
             if (!await ActionPreconditions.CanTargetAsync(db, action, ct))
                 return Results.Problem("Action preconditions are not met.", statusCode: 409);
             if (!ActionPause.IsRecovery(action.Kind) && await ActionPause.IsPausedAsync(db, action.OrganizationId, ct))
@@ -323,6 +395,43 @@ public static class DashboardEndpoints
             if (action.Kind == ActionKinds.HoldSender)
                 return await releases.QueueForActionAsync(id, "user", actor, "dashboard", ct) > 0
                     ? Results.NoContent() : Results.Conflict();
+            if (action.Kind == ActionKinds.EnableSiteWaf)
+            {
+                if (http.User.FindFirst("role")?.Value is not ("Owner" or "Admin")) return Results.Forbid();
+                await using var transaction = await IpActionGate.LockDeliveryAsync(db, action.OrganizationId, ct);
+                await db.Entry(action).ReloadAsync(ct);
+                if (action.Status != ActionStatus.Succeeded) return Results.Conflict();
+                action.ExpiresAt = DateTimeOffset.UtcNow;
+                TenantEndpoints.Audit(db, action.OrganizationId, http, "action.revert_requested", $"action:{id}");
+                await db.SaveChangesAsync(ct);
+                if (transaction is not null) await transaction.CommitAsync(ct);
+                return Results.NoContent();
+            }
+            if (action.Kind == ActionKinds.CapSiteCpu)
+            {
+                await using var transaction = await IpActionGate.LockServerAsync(db, action.ServerId, ct);
+                await db.Entry(action).ReloadAsync(ct);
+                if (action.Status != ActionStatus.Succeeded) return Results.Conflict();
+                if (!ActionPreconditions.Allows(action.Kind, action.Params)) return Results.Conflict();
+                var restore = new KellaAction
+                {
+                    OrganizationId = action.OrganizationId, ServerId = action.ServerId, IncidentId = action.IncidentId,
+                    Kind = ActionKinds.RestoreSiteCpu, Status = ActionStatus.Queued, Mode = ActionMode.Approval,
+                    RequestedBy = actor, ApprovedBy = actor, Label = "Restore site CPU quota",
+                    Params = new(action.Params) { ["revertsActionId"] = id.ToString() }
+                };
+                var queued = await db.Actions.AsNoTracking().Where(a => a.ServerId == action.ServerId &&
+                    a.Kind == ActionKinds.RestoreSiteCpu && (a.Status == ActionStatus.Queued || a.Status == ActionStatus.Sent))
+                    .Select(a => a.Params).ToListAsync(ct);
+                if (queued.Any(p => p.GetValueOrDefault("revertsActionId") == id.ToString())) return Results.Conflict();
+                db.Actions.Add(restore);
+                db.AgentCommands.Add(AgentCommands.Queue(signer, restore.ServerId, restore.Id, restore.Kind,
+                    action.Params, DateTimeOffset.UtcNow.AddMinutes(10)));
+                TenantEndpoints.Audit(db, action.OrganizationId, http, "action.revert_requested", $"action:{id}");
+                await db.SaveChangesAsync(ct);
+                if (transaction is not null) await transaction.CommitAsync(ct);
+                return Results.NoContent();
+            }
             if (action.Kind != ActionKinds.BlockIp || !action.Params.TryGetValue("ip", out var ip) ||
                 !System.Net.IPAddress.TryParse(ip, out var blockedIp))
                 return Results.Conflict();

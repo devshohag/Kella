@@ -53,8 +53,12 @@ export function IncidentDetail() {
       api.requestMailRemediation(actionId, kind, queueId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
   })
+  const waf = useMutation({
+    mutationFn: ({ assetId, mode }: { assetId: string; mode: string }) => api.requestSiteWaf(id, assetId, mode),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
+  })
   const release = useMutation({
-    mutationFn: ({ id, kind }: { id: string; kind: string }) => kind === 'block_ip' ? api.revertAction(id) : api.releaseAction(id),
+    mutationFn: ({ id, kind }: { id: string; kind: string }) => kind === 'hold_sender' ? api.releaseAction(id) : api.revertAction(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
   })
   const reject = useMutation({
@@ -87,6 +91,11 @@ export function IncidentDetail() {
         </div>
         <h1>{data.incident.title}</h1>
         <div className="sub">{data.incident.number}. Opened {timeAgo(data.incident.openedAt)}. {data.summary}</div>
+        {data.webSiteId && data.incident.status !== 'Resolved' && canAudit && <div>
+          <button className="btn" disabled={waf.isPending} onClick={() => waf.mutate({ assetId: data.webSiteId!, mode: 'challenge' })}>Request Cloudflare challenge</button>
+          <button className="btn" disabled={waf.isPending} onClick={() => waf.mutate({ assetId: data.webSiteId!, mode: 'rate-limit' })}>Request Cloudflare rate limit</button>
+          {waf.error && <p role="alert">{waf.error.message}</p>}
+        </div>}
       </div>
 
       {/* Impact & Scope Highlights */}
@@ -211,7 +220,7 @@ export function IncidentDetail() {
                 </div>
                 <button className="btn primary" onClick={() => {
                   if (!destructive || window.confirm(a.label ?? a.kind)) approve.mutate({ actionId: a.id, destructive })
-                }} disabled={!(destructive ? canAudit : canRespond) || approve.isPending || reject.isPending}>Approve</button>
+                }} disabled={!(destructive || a.kind === 'enable_site_waf' ? canAudit : canRespond) || approve.isPending || reject.isPending}>Approve</button>
                 <button className="btn" onClick={() => reject.mutate(a.id)} disabled={!canRespond || approve.isPending || reject.isPending}>Reject</button>
               </div>
               )
@@ -252,6 +261,14 @@ export function IncidentDetail() {
                         <button className="btn" onClick={() => release.mutate({ id: a.id, kind: a.kind })} disabled={!canRespond || release.isPending}>
                           Unblock IP
                         </button>
+                      )}
+                      {a.kind === 'cap_site_cpu' && a.status === 'Succeeded' && (
+                        <button className="btn" onClick={() => release.mutate({ id: a.id, kind: a.kind })}
+                          disabled={!canRespond || release.isPending}>Restore CPU quota</button>
+                      )}
+                      {a.kind === 'enable_site_waf' && a.status === 'Succeeded' && canAudit && (
+                        <button className="btn" onClick={() => release.mutate({ id: a.id, kind: a.kind })}
+                          disabled={release.isPending}>Restore Cloudflare rule</button>
                       )}
                     </td>
                   </tr>

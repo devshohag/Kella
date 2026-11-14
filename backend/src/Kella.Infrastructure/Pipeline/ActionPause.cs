@@ -18,5 +18,5 @@ public static class ActionPause
         return organization is not null && IsPaused(organization);
     }
 
-    public static bool IsRecovery(string kind) => kind is ActionKinds.ReleaseSender or ActionKinds.UnblockIp;
+    public static bool IsRecovery(string kind) => ActionRisk.Classify(kind) == ActionRiskTier.Recovery;
 }

@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.RegularExpressions;
 using Kella.Core.Actions;
 using Kella.Core.Domain;
+using Kella.Core.Events;
 using Kella.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -17,8 +18,33 @@ public static partial class ActionPreconditions
             .Select(s => new { s.PublicIp }).SingleOrDefaultAsync(ct);
         if (server is null) return false;
         var organization = await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == action.OrganizationId, ct);
-        return organization is not null && Allows(action.Kind, action.Params, server.PublicIp,
-            OrganizationIpAllowlist.Read(organization.Settings));
+        if (organization is null || !Allows(action.Kind, action.Params, server.PublicIp,
+            OrganizationIpAllowlist.Read(organization.Settings))) return false;
+        if (action.Kind != ActionKinds.CapSiteCpu) return true;
+        var incident = await db.Incidents.AsNoTracking().SingleOrDefaultAsync(i => i.Id == action.IncidentId, ct);
+        return incident is not null &&
+            RulePolicy.Resolve(organization.Settings, "web.spike", incident.WorkspaceId, incident.TenantId)
+                is RulePolicy.Enforce or RulePolicy.ApprovalRequired &&
+            organization.Settings.GetValueOrDefault(RulePolicy.PlaybookKey("web.spike", null))
+                ?.Split(',').Contains(ActionKinds.CapSiteCpu) == true &&
+            RulePolicy.AllowsAction(organization.Settings, "web.spike", incident.WorkspaceId, incident.TenantId, action.Kind) &&
+            await HasSiteCpuTargetAsync(db, action.ServerId,
+            incident.WorkspaceId, incident.TenantId, action.Params["site"], ct);
+    }
+
+    public static async Task<bool> HasSiteCpuTargetAsync(KellaDbContext db, Guid serverId,
+        Guid? workspaceId, Guid? tenantId, string site, CancellationToken ct)
+    {
+        var asset = await db.Assets.AsNoTracking().Where(a => a.ServerId == serverId && a.Kind == AssetKind.Site &&
+            a.WorkspaceId == workspaceId && a.TenantId == tenantId && a.Identifier == site)
+            .Select(a => a.Id).Take(2).ToListAsync(ct);
+        if (asset.Count != 1) return false;
+        var cutoff = DateTimeOffset.UtcNow.AddMinutes(-10);
+        var latest = await db.Events.AsNoTracking().Where(e => e.ServerId == serverId && e.AssetId == asset[0] && e.Ts >= cutoff &&
+            e.WorkspaceId == workspaceId && e.TenantId == tenantId && e.Type == EventTypes.WebSourceStatus)
+            .OrderByDescending(e => e.Ts).FirstOrDefaultAsync(ct);
+        return latest?.Attrs.GetValueOrDefault("cpuConfigured") == "true" &&
+            latest.Attrs.GetValueOrDefault("status") == "enabled";
     }
 
     public static bool Allows(string kind, IReadOnlyDictionary<string, string> parameters, string? serverIp = null,
@@ -45,6 +71,11 @@ public static partial class ActionPreconditions
             case ActionKinds.RunCheck:
                 return parameters.Count == 1 && parameters.TryGetValue("name", out var name) &&
                     name is "proc" or "auth-log" or "mail-log";
+            case ActionKinds.CapSiteCpu:
+            case ActionKinds.RestoreSiteCpu:
+                return parameters.Count == 2 && parameters.TryGetValue("site", out var site) &&
+                    site.Length <= 200 && SitePattern().IsMatch(site) && parameters.TryGetValue("pct", out var pct) &&
+                    int.TryParse(pct, NumberStyles.None, CultureInfo.InvariantCulture, out var quota) && quota is >= 10 and <= 90;
             default:
                 return false;
         }
@@ -72,4 +103,7 @@ public static partial class ActionPreconditions
 
     [GeneratedRegex(@"\A[A-Za-z0-9]{15,64}\z")]
     private static partial Regex QueueIdPattern();
+
+    [GeneratedRegex(@"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\z")]
+    private static partial Regex SitePattern();
 }

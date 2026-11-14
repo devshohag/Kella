@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -22,6 +23,7 @@ type Config struct {
 	HeartbeatInterval time.Duration `yaml:"heartbeatInterval"`
 	FlushInterval     time.Duration `yaml:"flushInterval"`
 	MonitoredServices []string      `yaml:"monitoredServices"`
+	WebSites          []WebSite     `yaml:"webSites"`
 	FileIntegrity     struct {
 		Paths   []string `yaml:"paths"`
 		Exclude []string `yaml:"exclude"`
@@ -43,6 +45,15 @@ type Config struct {
 		MaxBlockedIPs     int      `yaml:"maxBlockedIps"`
 		DovecotPasswdFile string   `yaml:"dovecotPasswdFile"`
 	} `yaml:"actions"`
+}
+
+type WebSite struct {
+	Site           string `yaml:"site"`
+	Server         string `yaml:"server"`
+	AccessLog      string `yaml:"accessLog"`
+	ScanRoot       string `yaml:"scanRoot"`
+	CPUUnit        string `yaml:"cpuUnit"`
+	TrustedSignals bool   `yaml:"trustedSignals"`
 }
 
 func Load(path string) (*Config, error) {
@@ -75,6 +86,38 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("monitoredServices requires a systemd .service unit name")
 		}
 	}
+	if len(c.WebSites) > 16 {
+		return nil, fmt.Errorf("webSites accepts up to 16 sites")
+	}
+	sites, logs := map[string]bool{}, map[string]bool{}
+	units := map[string]bool{}
+	var scanRoots []string
+	for _, site := range c.WebSites {
+		if len(site.Site) > 253 || !webHostname.MatchString(site.Site) || sites[site.Site] ||
+			(site.Server != "nginx" && site.Server != "apache") || !filepath.IsAbs(site.AccessLog) ||
+			filepath.Clean(site.AccessLog) != site.AccessLog || logs[site.AccessLog] {
+			return nil, fmt.Errorf("webSites requires unique lowercase hostnames and dedicated absolute nginx or apache access logs")
+		}
+		sites[site.Site], logs[site.AccessLog] = true, true
+		if site.ScanRoot != "" && (filepath.Clean(site.ScanRoot) != site.ScanRoot ||
+			!strings.HasPrefix(filepath.ToSlash(site.ScanRoot), "/var/www/")) {
+			return nil, fmt.Errorf("webSites scanRoot requires a dedicated path below /var/www")
+		}
+		if site.ScanRoot != "" {
+			for _, root := range scanRoots {
+				if root == site.ScanRoot || strings.HasPrefix(root, site.ScanRoot+"/") || strings.HasPrefix(site.ScanRoot, root+"/") {
+					return nil, fmt.Errorf("webSites scan roots must not overlap")
+				}
+			}
+			scanRoots = append(scanRoots, site.ScanRoot)
+		}
+		if site.CPUUnit != "" {
+			if site.CPUUnit != "kella-site-"+site.Site+".service" || units[site.CPUUnit] {
+				return nil, fmt.Errorf("webSites cpuUnit requires a dedicated kella-site-<site>.service unit")
+			}
+			units[site.CPUUnit] = true
+		}
+	}
 	for _, paths := range [][]string{c.FileIntegrity.Paths, c.FileIntegrity.Exclude} {
 		if len(paths) > 32 {
 			return nil, fmt.Errorf("fileIntegrity accepts up to 32 paths or exclusions")
@@ -89,6 +132,7 @@ func Load(path string) (*Config, error) {
 }
 
 var serviceUnit = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,116}\.service$`)
+var webHostname = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
 func Default() *Config {
 	c := &Config{

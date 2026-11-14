@@ -56,6 +56,7 @@ type Runner struct {
 	SenderAccessPath  string // default "/etc/postfix/sender_access"
 	CheckSenderAccess func(context.Context, string) error
 	ResetMailbox      func(context.Context, string) error
+	SiteCPUUnits      map[string]string
 }
 
 // NewRunner builds a runner. cloudHost is always allowlisted so the agent never cuts itself off.
@@ -171,8 +172,9 @@ func (r *Runner) Execute(ctx context.Context, c model.Command) (string, error) {
 		}
 		return r.CheckSource(c.Params["name"])
 	case "cap_site_cpu":
-		// TODO(Phase 3): implement per SPEC §8.5.
-		return "", fmt.Errorf("%s not implemented yet", c.Kind)
+		return r.setSiteCPU(ctx, c.Params, false)
+	case "restore_site_cpu":
+		return r.setSiteCPU(ctx, c.Params, true)
 	default:
 		return "", ErrUnknownKind
 	}

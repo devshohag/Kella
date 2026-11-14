@@ -24,7 +24,8 @@ public static class GuardEndpoints
     {
         var g = app.MapGroup("/api").AddEndpointFilter<RequireOrgFilter>();
         if (requireAuth) g.RequireAuthorization();
-        g.MapGet("/guards/{module}", async (string module, KellaDbContext db, OrgContext org, HttpContext http, CancellationToken ct) =>
+        g.MapGet("/guards/{module}", async (string module, KellaDbContext db, OrgContext org, HttpContext http,
+            IConfiguration config, CancellationToken ct) =>
         {
             if (module is not ("mail" or "web" or "voice")) return Results.NotFound();
             var access = DashboardScope.From(http);
@@ -65,9 +66,28 @@ public static class GuardEndpoints
                     .OrderByDescending(a => a.CreatedAt).Take(50)
                     .Select(a => new { a.Id, a.IncidentId, a.Label, a.Kind, a.CreatedAt }).ToListAsync(ct)
                 : [];
-            var mailAssets = assets.Select(a => a.TenantId).Where(id => id.HasValue).Distinct().ToArray();
-            var customers = module == "mail" ? await db.Tenants.AsNoTracking().Where(t => mailAssets.Contains(t.Id))
+            var customerIds = assets.Select(a => a.TenantId).Where(id => id.HasValue).Distinct().ToArray();
+            var customers = module is "mail" or "web" ? await db.Tenants.AsNoTracking().Where(t => customerIds.Contains(t.Id))
                 .Select(t => new { t.Id, t.Name }).ToListAsync(ct) : [];
+            var webSites = new List<object>();
+            if (module == "web")
+            {
+                foreach (var site in assets.OrderBy(a => a.Identifier).Take(100))
+                {
+                    var assigned = db.Events.AsNoTracking().Where(e => e.AssetId == site.Id && e.ServerId == site.ServerId &&
+                        e.WorkspaceId == site.WorkspaceId && e.TenantId == site.TenantId);
+                    var source = await assigned.Where(e => e.Type == EventTypes.WebSourceStatus)
+                        .OrderByDescending(e => e.Ts).FirstOrDefaultAsync(ct);
+                    var scan = await assigned.Where(e => e.Type == EventTypes.WebMalwareScan)
+                        .OrderByDescending(e => e.Ts).FirstOrDefaultAsync(ct);
+                    var traffic = await assigned.Where(e => e.Type == EventTypes.WebRequestSummary && e.Ts >= since)
+                        .OrderByDescending(e => e.Ts).Take(1).Select(e => new { e.Ts, e.Attrs }).ToListAsync(ct);
+                    var wafModes = access.Restricted ? [] : new[] { "challenge", "rate-limit" }
+                        .Where(mode => CloudflareSiteWaf.ConfiguredTarget(config, site, mode) is not null)
+                        .ToArray();
+                    webSites.Add(new { site.Id, site.Identifier, site.TenantId, site.ServerId, source, scan, traffic, wafModes });
+                }
+            }
             var authEvidence = module == "mail"
                 ? events.Where(e => ((e.Type is EventTypes.MailAuthFailed or EventTypes.MailAuthSucceeded) &&
                     !string.IsNullOrWhiteSpace(e.Attrs.GetValueOrDefault("user"))) ||
@@ -75,7 +95,7 @@ public static class GuardEndpoints
                     !string.IsNullOrWhiteSpace(e.Attrs.GetValueOrDefault("sasl_username"))))
                     .ToLookup(e => e.ServerId)
                 : null;
-            return Results.Ok(new { events, incidents, assets, customers, reputation, queueHistory, pendingActions, restricted = access.Restricted,
+            return Results.Ok(new { events, incidents, assets, customers, webSites, reputation, queueHistory, pendingActions, restricted = access.Restricted,
                 servers = servers.Where(s => s.Guards.Contains(module, StringComparer.OrdinalIgnoreCase)).Select(s => new
             {
                 s.Id, s.Name, s.Status,
@@ -105,6 +125,24 @@ public static class GuardEndpoints
             return Results.Ok(new { routes, supportedChannels = new[] { "dashboard", "telegram" } });
         });
         var admin = g.MapGroup("").AddEndpointFilter<AdminFilter>();
+        admin.MapGet("/guards/web/sites/{id:guid}/waf/{mode}", async (Guid id, string mode, KellaDbContext db,
+            IConfiguration config, CloudflareSiteWaf waf, CancellationToken ct) =>
+        {
+            var site = await db.Assets.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id && a.Kind == AssetKind.Site, ct);
+            if (site is null) return Results.NotFound();
+            var target = CloudflareSiteWaf.ConfiguredTarget(config, site, mode);
+            if (target is null) return Results.Ok(new { status = "unconfigured" });
+            try
+            {
+                return Results.Ok(new { status = await waf.ReadAsync(target, site, ct) ? "enabled" : "disabled" });
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested &&
+                ex is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException or
+                    KeyNotFoundException or OperationCanceledException)
+            {
+                return Results.Problem("Cloudflare rule configuration could not be verified.", statusCode: 502);
+            }
+        }).RequireAuthorization();
         admin.MapPut("/servers/{id:guid}/mail-sending-ip", async (Guid id, MailSendingIpInput input, KellaDbContext db,
             OrgContext org, HttpContext http, CancellationToken ct) =>
         {

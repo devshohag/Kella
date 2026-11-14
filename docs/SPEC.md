@@ -174,6 +174,8 @@ Existing event contracts to retain as their collectors are completed in ROADMAP 
 | `mail.message_queued` | mail | `sender, recipients, size, queueId` |
 | `mail.queue_size` | mail | `active, deferred` |
 | `web.request_summary` | web | `site, rpm, status5xx, uniqueIps, topPaths[]` (1-minute rollups, not raw requests) |
+| `web.source_status` | web | `site, service, status, cpuConfigured` |
+| `web.malware_scan` | web | `site, scanner, status` |
 | `voice.sip_auth_failed` | voice | `user, userAgent` |
 | `voice.call_started` | voice | `trunk, destination, direction` |
 
@@ -233,6 +235,7 @@ The Linux agent records a command claim under its configured state directory bef
 | `reset_mailbox_password {sender}` | rotate one mailbox credential in an explicitly configured Dovecot passwd-file, flush the authentication cache and revoke sessions | — |
 | `delete_held_messages {sender, queueId}` | purge one exact long queue ID from the Postfix hold queue after matching its envelope sender | — |
 | `cap_site_cpu {site, pct}` | systemd slice `CPUQuota` for the site's php-fpm pool | yes |
+| `restore_site_cpu {site, pct}` | clear the approved runtime quota when the dedicated unit still has the recorded cap | — |
 | `run_check {name}` | built-in diagnostic (e.g. `postqueue -p` summary) | — |
 
 Safety rules: never block IPs in the allowlist (`/etc/kella/allowlist` + org allowlist from cloud), never block the IP the agent uses to reach the cloud, max 5,000 blocked IPs, every executed command is acked with result.
@@ -275,6 +278,14 @@ Baselines: compute per entity (mailbox, site, trunk) in the Signal Aggregator; s
 ---
 
 ## 10. Web spike classifier: "real customers or attack?"
+
+The Linux adapter uses explicit `webSites` entries with a lowercase hostname, `server: nginx` or `server: apache`, and a dedicated `accessLog` using common/combined format. Map each hostname as a Site asset on its reporting server. Optional `trustedSignals: true` enables a log suffix of `country=CC browser=1` from a trusted local proxy or application. Use `-` for unknown values. The agent emits counts without raw addresses or URL segments outside its fixed path categories. It reports unavailable services, unreadable logs and unsupported input separately. Confirm the dedicated virtual-host log assignment in the web server configuration.
+
+`KELLA__Web__MinimumRpm` and `KELLA__Web__SpikeMultiplier` configure the default floor and multiplier. The baseline uses the 95th percentile of one-minute samples from the same UTC hour on the previous seven days, with a fixed floor until 30 samples are available. Classification consumes only observed signals. Mail campaign evidence requires a campaign confirmation source. Configure `cpuUnit: kella-site-<site>.service` only for an active dedicated systemd service under `/etc/systemd/system`. The runtime limit starts from an unlimited quota and requires explicit playbook configuration and approval.
+
+For Cloudflare, provision an initially disabled, dedicated exact-host rule in each intended zone ruleset. Set `KELLA__Web__Cloudflare__<org-id-without-hyphens>__<asset-id-without-hyphens>__<mode>__<field>` with mode `challenge` or `rate-limit`, and fields `Site`, `ZoneId`, `RulesetId`, `RuleId` and `Token`. Use zone-scoped credentials. An Owner/Admin requests, approves and can revert the action. The worker verifies the provider target and records both the action and rollback. The approval gives a 15-minute window. Provider downtime can delay rollback. Keep the rule and credential in place until the corresponding action is reverted.
+
+With optional `scanRoot` below `/var/www`, the Linux agent schedules one ClamAV process at a time and reports the scanner verdict. The host supplies the scanner and maintained signatures. Files remain local. Scanner resource measurements and file quarantine/restore are pending.
 
 Deterministic score, no AI. Inputs from `web.request_summary` rollups:
 

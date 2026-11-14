@@ -75,6 +75,8 @@ public sealed class RuleEngineService(
                     MailAccountTakeoverRule takeover when outboundSpike is not null =>
                         await CorrelateMailTakeoverAsync(db, evt, takeover, outboundSpike, ct),
                     MailQueueGrowthRule queue => queue.Evaluate(evt, await ReadPreviousMailQueueAsync(db, evt, ct)),
+                    WebTrafficRule web when evt.AssetId.HasValue && WebTrafficSample.Read(evt) is not null =>
+                        web.Evaluate(evt, await ReadWebHistoryAsync(db, evt, ct)),
                     _ => Evaluate(rule, evt, organization)
                 };
                 if (match is null) continue;
@@ -118,6 +120,24 @@ public sealed class RuleEngineService(
             }
             await delivery.AcknowledgeAsync(ct);
         }
+    }
+
+
+    public static async Task<IReadOnlyList<WebTrafficSample>> ReadWebHistoryAsync(
+        KellaDbContext db, KellaEvent evt, CancellationToken ct)
+    {
+        var hour = evt.Ts.UtcDateTime.Date.AddHours(evt.Ts.UtcDateTime.Hour);
+        var hourlyQueries = Enumerable.Range(1, 7).Select(day =>
+        {
+            var start = new DateTimeOffset(hour.AddDays(-day), TimeSpan.Zero);
+            var end = start.AddHours(1);
+            return db.Events.AsNoTracking().Where(e => e.Type == EventTypes.WebRequestSummary &&
+                    e.ServerId == evt.ServerId && e.AssetId == evt.AssetId && e.TenantId == evt.TenantId &&
+                    e.WorkspaceId == evt.WorkspaceId && e.Ts >= start && e.Ts < end)
+                .OrderBy(e => e.Ts).ThenBy(e => e.Id).Take(60);
+        });
+        var samples = await hourlyQueries.Aggregate((left, right) => left.Concat(right)).ToListAsync(ct);
+        return samples.Select(WebTrafficSample.Read).OfType<WebTrafficSample>().ToArray();
     }
 
     private static async Task<int?> ReadPreviousMailQueueAsync(KellaDbContext db, KellaEvent evt, CancellationToken ct)
@@ -321,7 +341,8 @@ public sealed class RuleEngineService(
         var now = DateTimeOffset.UtcNow;
         var staleQueuedThreshold = now.AddMinutes(-10);
         var staleQueuedActions = await db.Actions
-            .Where(a => a.ServerId == evt.ServerId && a.Status == ActionStatus.Queued && a.CreatedAt <= staleQueuedThreshold)
+            .Where(a => a.ServerId == evt.ServerId && a.Status == ActionStatus.Queued && a.CreatedAt <= staleQueuedThreshold &&
+                a.Kind != ActionKinds.EnableSiteWaf && a.Kind != ActionKinds.DisableSiteWaf)
             .ToListAsync(ct);
         foreach (var sq in staleQueuedActions)
         {
@@ -352,6 +373,10 @@ public sealed class RuleEngineService(
                 ? suggestion with { Mode = ActionMode.Approval } : suggestion;
             if (targetServer is null || targetServer.Status == ServerStatus.Disabled ||
                 !ActionPreconditions.Allows(s.Kind, s.Params, targetServer.PublicIp, allowlist)) continue;
+            if (s.Kind == ActionKinds.CapSiteCpu && (policy?.Settings.GetValueOrDefault(
+                RulePolicy.PlaybookKey(match.RuleCode, null))?.Split(',').Contains(ActionKinds.CapSiteCpu) != true ||
+                !await ActionPreconditions.HasSiteCpuTargetAsync(db, evt.ServerId,
+                    evt.WorkspaceId, evt.TenantId, s.Params["site"], ct))) continue;
             if (s.Kind == ActionKinds.BlockIp && s.Params.TryGetValue("ip", out var targetIp) &&
                 await IpActionGate.HasPendingUnblockAsync(db, evt.ServerId, targetIp, ct)) continue;
             if (paused && !ActionPause.IsRecovery(s.Kind)) continue;

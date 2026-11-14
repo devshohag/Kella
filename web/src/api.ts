@@ -82,6 +82,7 @@ export interface IncidentEvent {
 }
 
 export interface IncidentDetail {
+  webSiteId?: string | null
   incident: IncidentListItem
   summary: string
   findings: { id: string; ruleCode: string; title: string; evidence: Record<string, string>; firstSeen: string }[]
@@ -120,6 +121,9 @@ export interface GuardData {
   incidents: { id: string; number: number; title: string; severity: Severity; status: IncidentStatus }[]
   assets: Asset[]
   customers: Pick<Tenant, 'id' | 'name'>[]
+  webSites: { id: string; identifier: string; tenantId: string | null; serverId: string | null;
+    source: IncidentEvent | null; scan: IncidentEvent | null;
+    traffic: Pick<IncidentEvent, 'ts' | 'attrs'>[]; wafModes: string[] }[]
   servers: { id: string; name: string; status: string; mailSetup?: {
     detected: string[]
     postfixVersion: string | null
@@ -243,6 +247,8 @@ export const api = {
   approveAction: (id: string, confirmDestructive = false) => request<void>(`/api/actions/${id}/approve`, {
     method: 'POST', ...(confirmDestructive ? { body: JSON.stringify({ confirmDestructive }) } : {}),
   }),
+  requestSiteWaf: (incidentId: string, assetId: string, mode: string) => request<{ id: string }>(
+    `/api/incidents/${incidentId}/site-waf`, { method: 'POST', body: JSON.stringify({ assetId, mode }) }),
   requestMailRemediation: (id: string, kind: string, queueId?: string) => request<{ id: string }>(
     `/api/actions/${id}/mail-remediation`, { method: 'POST', body: JSON.stringify({ kind, queueId }) }),
   rejectAction: (id: string) => request<void>(`/api/actions/${id}/reject`, { method: 'POST' }),

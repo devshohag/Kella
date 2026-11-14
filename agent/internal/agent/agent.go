@@ -52,6 +52,12 @@ func New(cfg *config.Config) (*Agent, error) {
 	}
 	runner.AllowlistPath = "/etc/kella/allowlist"
 	runner.MaxBlockedIPs = cfg.Actions.MaxBlockedIPs
+	runner.SiteCPUUnits = make(map[string]string)
+	for _, site := range cfg.WebSites {
+		if site.CPUUnit != "" {
+			runner.SiteCPUUnits[site.Site] = site.CPUUnit
+		}
+	}
 	authLog := detect.AuthLogPath(cfg.Logs.Auth, "/var/log/auth.log", "/var/log/secure")
 	q, err := queue.Open(filepath.Join(cfg.StatePath, "queue"))
 	if err != nil {
@@ -107,6 +113,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	mailParser := parsers.NewMailParser()
 	start(func(ctx context.Context) { a.followLog(ctx, a.mailLog, mailParser.Parse) })
 	start(a.mailQueueLoop)
+	for _, site := range a.cfg.WebSites {
+		start(func(ctx context.Context) { a.followWebLog(ctx, site) })
+	}
+	start(a.scanWebSites)
 
 	<-ctx.Done()
 	wg.Wait()

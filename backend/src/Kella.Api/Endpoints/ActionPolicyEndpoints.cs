@@ -19,6 +19,7 @@ public static class ActionPolicyEndpoints
     {
         "ssh.bruteforce" or "mail.bruteforce_ip" => [ActionKinds.BlockIp],
         "mail.outbound_spike" or "mail.account_takeover" => [ActionKinds.HoldSender],
+        "web.spike" => [ActionKinds.CapSiteCpu],
         _ => [],
     };
 

@@ -40,6 +40,7 @@ public static class DependencyInjection
             TimeSpan.FromSeconds(Math.Clamp(config.GetValue("Nats:AckWaitSeconds", 300), 1, 300))));
         services.AddSingleton<CommandSigner>();
         services.AddSingleton<IDnsResolver, SystemDnsResolver>();
+        services.AddSingleton(_ => new CloudflareSiteWaf(new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })));
         services.AddSingleton<DbBaselineProvider>();
         services.AddSingleton<IBaselineProvider>(sp => sp.GetRequiredService<DbBaselineProvider>());
         services.AddScoped<IAlertRouter, Alerting.AlertRouter>();
@@ -55,6 +56,10 @@ public static class DependencyInjection
         services.AddSingleton<IRule, MailBruteForceAccountRule>();
         services.AddSingleton<IRule, MailNewCountryLoginRule>();
         services.AddSingleton<IRule, MailQueueGrowthRule>();
+        services.AddSingleton<IRule, WebMalwareRule>();
+        services.AddSingleton<IRule>(new WebTrafficRule(
+            Math.Clamp(config.GetValue("Kella:Web:MinimumRpm", 300), 1, 1_000_000),
+            config.GetValue("Kella:Web:SpikeMultiplier", 5d) is >= 2 and <= 20 and var multiplier ? multiplier : 5d));
         services.AddSingleton<IMailLoginCountrySource>(_ => new MailLoginCountrySource(config["Kella:Mail:CountryNetworksFile"]));
         services.AddSingleton<IRule>(sp => new MailOutboundSpikeRule(
             baselines: sp.GetRequiredService<IBaselineProvider>(), holdTtlSeconds: holdTtlSeconds));
@@ -106,6 +111,7 @@ public static class DependencyInjection
         services.AddSingleton<HoldExpiryService>();
         services.AddHostedService(sp => sp.GetRequiredService<HoldExpiryService>());
         services.AddHostedService<PendingActionExpiryService>();
+        services.AddHostedService<WebWafActions>();
         if (services.Any(service => service.ServiceType == typeof(VictoriaHostMetrics)))
             services.AddHostedService<HostMetricsExportService>();
         if (services.Any(service => service.ServiceType == typeof(IThreatFeed)))

@@ -35,6 +35,21 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
     {query.error && <p className="error">{query.error.message}</p>}{query.isPending && <p className="cap">Loading activity…</p>}
     {data && <>
       <section className={`panel ${styles.stats}`}><div><strong>{data.servers.length}</strong>Servers with detected services</div><div><strong>{data.assets.length}</strong>Mapped assets</div><div><strong>{data.incidents.length}</strong>Active incidents</div></section>
+      {module === 'web' && <section className={`panel ${styles.scroll}`}>
+        <h2>Monitored sites</h2>
+        {!data.restricted && <Link to="/tenants">Map sites to customers</Link>}
+        {data.webSites.length === 0 ? <p className="empty">No site mappings available.</p> :
+          <table><thead><tr><th>Site</th><th>Customer</th><th>Access log</th><th>Last minute sampled</th><th>ClamAV</th><th>Cloudflare</th></tr></thead>
+            <tbody>{data.webSites.map(site => <tr key={site.id}>
+              <td>{site.identifier}</td>
+              <td>{data.customers.find(customer => customer.id === site.tenantId)?.name ?? 'Unassigned'}</td>
+              <td>{site.source ? `${site.source.attrs.service} · ${site.source.attrs.status}` : 'Awaiting agent setup'}</td>
+              <td>{site.traffic[0] ? `${site.traffic[0].attrs.rpm} requests · ${site.traffic[0].attrs.status5xx} server errors · ${timeAgo(site.traffic[0].ts)}` : 'No samples'}</td>
+              <td>{site.scan ? `${site.scan.attrs.status} · ${timeAgo(site.scan.ts)}` : 'No scan result'}</td>
+              <td>{site.wafModes.length ? site.wafModes.join(', ') : 'Unconfigured'}</td>
+            </tr>)}</tbody>
+          </table>}
+      </section>}
       {module === 'mail' && !data.restricted && <section className={`panel ${styles.scroll}`}>
         <h2>Mail setup</h2>
         <p className="cap">Configure a readable mail log and map mailboxes or domains to the correct server. Confirm the sending IP from the receiving SMTP server's connection log. Clear the field to remove the confirmation.</p>
