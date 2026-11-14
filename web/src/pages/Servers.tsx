@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { api, timeAgo, type EnrollmentKey, type ServerListItem } from '../api'
+import { ServerMetrics } from './ServerMetrics'
 import styles from './Servers.module.css'
 
 type Step = { label: string; status: 'waiting' | 'done' | 'active' }
@@ -164,7 +165,7 @@ export function Servers() {
             <tbody>
               {servers.data.map((s) => (
                 <tr key={s.id}>
-                  <td><b style={{ fontWeight: 500 }}>{s.name}</b><div className="cap mono">{s.publicIp ?? '—'}</div></td>
+                  <td><b style={{ fontWeight: 500 }}>{s.name}</b><div className="cap mono">{s.publicIp ?? '—'}</div><ServerMetrics serverId={s.id} /></td>
                   <td>{s.detected.map((d) => <span key={d} className="chip">{d}</span>)}
                     {s.capabilities && Object.keys(s.capabilities).length > 0 && <details>
                       <summary>Verified capabilities</summary>

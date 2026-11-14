@@ -33,6 +33,15 @@ export interface ServerListItem {
   lastSeenAt: string | null
 }
 
+export interface HostMetrics {
+  ts: string
+  cpuPct: number | null
+  memPct: number | null
+  diskPct: number | null
+  load1: number | null
+  uptimeSec: number | null
+}
+
 export interface EnrollmentKey {
   id: string
   key: string
@@ -179,6 +188,7 @@ export const api = {
   diagnostic: (id: string, actionId: string) => request<{ status: string; output: string | null }>(
     `/api/servers/${id}/diagnostics/${actionId}`),
   server: (id: string) => request<ServerListItem>(`/api/servers/${id}`),
+  serverMetrics: (id: string) => request<HostMetrics[]>(`/api/servers/${id}/metrics`),
   createEnrollmentKey: () => request<EnrollmentKey>('/api/servers/enrollment-keys', { method: 'POST' }),
   enrollmentServer: async (id: string) => (await request<ServerListItem | undefined>(`/api/servers/enrollment-keys/${id}/server`)) ?? null,
   incidents: (status?: IncidentStatus, type?: string) => {

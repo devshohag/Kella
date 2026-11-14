@@ -91,3 +91,32 @@
   gap: 6px;
   align-items: center;
 }
+
+.metricGrid {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 240px);
+  min-width: 150px;
+}
+
+.metricChart {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.metricChart figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.metricChart svg {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  background: var(--canvas);
+  fill: var(--info);
+}
