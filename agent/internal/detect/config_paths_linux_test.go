@@ -5,8 +5,25 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 )
+
+func TestCheckSourceRejectsSpecialFiles(t *testing.T) {
+	dir := t.TempDir()
+	pipe := filepath.Join(dir, "auth.pipe")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(dir, "auth.log")
+	if err := os.Symlink(pipe, log); err != nil {
+		t.Fatal(err)
+	}
+	status, err := CheckSource("auth-log", "/proc", log, "")
+	if err != nil || status != "unsupported" {
+		t.Fatalf("check on a symlink to a pipe returned %q, %v", status, err)
+	}
+}
 
 func TestActiveConfigStatus(t *testing.T) {
 	root := t.TempDir()

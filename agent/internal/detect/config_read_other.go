@@ -2,4 +2,6 @@
 
 package detect
 
-func readableConfig(string) string { return "unsupported" }
+import "os"
+
+func openProbeFile(path string) (*os.File, error) { return os.Open(path) }

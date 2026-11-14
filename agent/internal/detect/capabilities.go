@@ -48,26 +48,51 @@ func CheckSource(name, procRoot, authLog, mailLog string) (string, error) {
 }
 
 func readable(path string) string {
-	if path == "" {
-		return "needs-configuration"
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return fileStatus(err)
-	}
-	if !info.Mode().IsRegular() {
-		return "unsupported"
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return fileStatus(err)
+	file, status := openRegularProbeFile(path)
+	if file == nil {
+		return status
 	}
 	defer file.Close()
 	var probe [1]byte
 	if _, err := file.Read(probe[:]); err != nil && !errors.Is(err, io.EOF) {
 		return fileStatus(err)
 	}
-	return "enabled"
+	return status
+}
+
+func readableConfig(path string) string {
+	file, status := openRegularProbeFile(path)
+	if file != nil {
+		file.Close()
+	}
+	return status
+}
+
+func openRegularProbeFile(path string) (*os.File, string) {
+	if path == "" {
+		return nil, "needs-configuration"
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fileStatus(err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, "unsupported"
+	}
+	file, err := openProbeFile(path)
+	if err != nil {
+		return nil, fileStatus(err)
+	}
+	opened, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, fileStatus(err)
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		file.Close()
+		return nil, "degraded"
+	}
+	return file, "enabled"
 }
 
 func fileStatus(err error) string {
