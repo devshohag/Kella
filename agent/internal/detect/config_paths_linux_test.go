@@ -1,8 +1,10 @@
 package detect
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -37,12 +39,12 @@ func TestActiveConfigStatus(t *testing.T) {
 	addProcess("10", config)
 	facts := map[string]string{}
 	key := "service.dovecot.active_config_file"
-	activeConfigStatus(root, facts, []string{"dovecot"})
+	activeConfigStatus(root, facts, []string{"dovecot"}, nil)
 	if len(facts) != 1 || facts[key] != "enabled" {
 		t.Fatalf("unexpected facts: %v", facts)
 	}
 	addProcess("20", filepath.Join(root, "other.conf"))
-	activeConfigStatus(root, facts, []string{"dovecot"})
+	activeConfigStatus(root, facts, []string{"dovecot"}, nil)
 	if facts[key] != "degraded" {
 		t.Fatalf("conflicting paths reported as %q", facts[key])
 	}
@@ -114,20 +116,48 @@ func TestPostfixActiveConfig(t *testing.T) {
 	detected, _ := Run(root)
 	facts := map[string]string{}
 	key := "service.postfix.active_config_file"
-	activeConfigStatus(root, facts, detected)
+	unexpectedDefault := func(string) string {
+		t.Fatal("explicit config should not query defaults")
+		return ""
+	}
+	activeConfigStatus(root, facts, detected, unexpectedDefault)
 	if len(facts) != 1 || facts[key] != "enabled" {
 		t.Fatalf("unexpected facts: %v", facts)
 	}
 	write(filepath.Join(root, "10", "cmdline"), "master\x00-wc\x00"+config+"\x00")
 	write(filepath.Join(root, "10", "environ"), "MAIL_CONFIG=/another-instance\x00")
-	activeConfigStatus(root, facts, detected)
+	activeConfigStatus(root, facts, detected, unexpectedDefault)
 	if facts[key] != "enabled" {
 		t.Fatalf("explicit config should override the environment, got %q", facts[key])
 	}
 	addMaster("30", "/usr/libexec/postfix/master", "-c/another-instance\x00", "")
-	activeConfigStatus(root, facts, detected)
+	activeConfigStatus(root, facts, detected, unexpectedDefault)
 	if facts[key] != "degraded" {
 		t.Fatalf("conflicting instances reported as %q", facts[key])
+	}
+
+	daemon := filepath.Join(root, "postfix", "sbin")
+	master := filepath.Join(daemon, "master")
+	write(master, "")
+	addMaster("40", master, "-w\x00", "")
+	defaultConfig := postfixDefaultConfig(context.Background(), func(_ context.Context, binary string, args ...string) (string, string) {
+		if binary != "postconf" || !slices.Equal(args, []string{"-d", "-h", "config_directory", "daemon_directory"}) {
+			t.Fatalf("unexpected default probe: %s %v", binary, args)
+		}
+		return config + "\n" + daemon + "\n", "available"
+	})
+	for _, pid := range []string{"10", "30"} {
+		write(filepath.Join(root, pid, "comm"), "exited\n")
+	}
+	activeConfigStatus(root, facts, detected, defaultConfig)
+	if facts[key] != "enabled" {
+		t.Fatalf("verified default directory reported as %q", facts[key])
+	}
+	write(filepath.Join(root, "40", "comm"), "exited\n")
+	addMaster("50", "/opt/postfix/sbin/master", "-w\x00", "")
+	activeConfigStatus(root, facts, detected, defaultConfig)
+	if facts[key] != "unsupported" {
+		t.Fatalf("unmatched installation reported as %q", facts[key])
 	}
 }
 

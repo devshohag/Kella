@@ -2,12 +2,34 @@ package detect
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
+
+// Query compiled defaults only when an inspected master has no override.
+func postfixDefaultConfig(ctx context.Context, probe func(context.Context, string, ...string) (string, string)) func(string) string {
+	defaults := sync.OnceValues(func() (string, string) {
+		output, status := probe(ctx, "postconf", "-d", "-h", "config_directory", "daemon_directory")
+		config, daemon, ok := strings.Cut(strings.TrimSuffix(output, "\n"), "\n")
+		if status != "available" || !ok || !strings.HasSuffix(output, "\n") || strings.ContainsAny(output, "\r\x00") ||
+			strings.Contains(daemon, "\n") || !filepath.IsAbs(config) || !filepath.IsAbs(daemon) {
+			return "", ""
+		}
+		return config, strings.TrimRight(daemon, "/") + "/master"
+	})
+	return func(processDir string) string {
+		config, master := defaults()
+		if config != "" && sameFileStatus(filepath.Join(processDir, "exe"), master) == "available" {
+			return config
+		}
+		return ""
+	}
+}
 
 func isPostfixMaster(processDir string) bool {
 	exe, err := os.Readlink(filepath.Join(processDir, "exe"))

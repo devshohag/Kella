@@ -24,7 +24,7 @@ func Capabilities(ctx context.Context, detected []string, procRoot, authLog, mai
 		"executor.sender": senderCapability(senderAccessPath, dryRun, signingKeyReady),
 	}
 	addServiceCapabilities(ctx, facts, detected, probeVersion)
-	activeConfigStatus(procRoot, facts, detected)
+	activeConfigStatus(procRoot, facts, detected, postfixDefaultConfig(ctx, runProbe))
 	return facts
 }
 

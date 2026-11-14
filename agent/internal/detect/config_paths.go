@@ -8,9 +8,9 @@ import (
 	"strings"
 )
 
-// activeConfigStatus checks explicitly selected files in the agent's filesystem.
+// activeConfigStatus checks active configuration files in the agent's filesystem.
 // Process arguments are hints and are never passed to a service executable.
-func activeConfigStatus(procRoot string, facts map[string]string, detected []string) {
+func activeConfigStatus(procRoot string, facts map[string]string, detected []string, postfixDefault func(string) string) {
 	services := make(map[string]string)
 	for _, name := range detected {
 		if name == "nginx" || name == "dovecot" || name == "postfix" {
@@ -67,10 +67,7 @@ func activeConfigStatus(procRoot string, facts map[string]string, detected []str
 			services[service] = fileStatus(err)
 			continue
 		}
-		if path == "" {
-			if service == "postfix" {
-				postfixDirectoryUnknown = true
-			}
+		if path == "" && service != "postfix" {
 			continue
 		}
 		// Do not interpret paths from a different mount namespace or root.
@@ -82,6 +79,13 @@ func activeConfigStatus(procRoot string, facts map[string]string, detected []str
 		}
 		if services[service] != "unsupported" {
 			continue
+		}
+		if path == "" {
+			path = postfixDefault(dir)
+			if path == "" {
+				postfixDirectoryUnknown = true
+				continue
+			}
 		}
 		if previous, found := paths[service]; found && previous != path {
 			services[service] = "degraded"
