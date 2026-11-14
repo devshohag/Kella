@@ -361,6 +361,9 @@ namespace Kella.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("EventTs")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("MetricsExportedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Platform")
                         .HasColumnType("text");
 
@@ -377,6 +380,8 @@ namespace Kella.Infrastructure.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("OrganizationId", "Id");
+
+                    b.HasIndex("OrganizationId", "MetricsExportedAt", "EventTs");
 
                     b.HasIndex("OrganizationId", "PublishedAt", "ReceivedAt");
 

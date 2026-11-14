@@ -43,6 +43,47 @@ public sealed class DashboardSafetyTests : IDisposable
     }
 
     [Fact]
+    public async Task Host_metrics_export_retries_the_receipt_and_uses_trusted_series_labels()
+    {
+        using var client = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var org = new Organization { Name = "Metrics export" };
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(org.Id);
+        var evt = new KellaEvent
+        {
+            OrganizationId = org.Id, ServerId = Guid.NewGuid(), Ts = DateTimeOffset.UtcNow,
+            Module = "server", Type = EventTypes.ServerHeartbeat,
+            Attrs = new() { ["cpuPct"] = "40", ["memPct"] = "NaN", ["organization_id"] = "ignored" },
+        };
+        var receipt = new EventReceipt { Id = evt.Id, OrganizationId = org.Id, EventTs = evt.Ts, ReceivedAt = evt.Ts };
+        db.AddRange(org, evt, receipt);
+        await db.SaveChangesAsync();
+        var attempts = 0;
+        using var target = new VictoriaHostMetrics(new HttpClient(new TestHttpMessageHandler(request =>
+        {
+            attempts++;
+            Assert.Equal("/api/v1/import", request.RequestUri?.AbsolutePath);
+            var body = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            using var sample = System.Text.Json.JsonDocument.Parse(body);
+            var labels = sample.RootElement.GetProperty("metric");
+            Assert.Equal(org.Id.ToString("N"), labels.GetProperty("organization_id").GetString());
+            Assert.Equal(evt.ServerId.ToString("N"), labels.GetProperty("server_id").GetString());
+            Assert.Equal("kella_host_cpu_pct", labels.GetProperty("__name__").GetString());
+            if (attempts == 1) throw new HttpRequestException("Metrics store unavailable");
+        })) { BaseAddress = new Uri("http://metrics.test/") });
+        var exporter = ActivatorUtilities.CreateInstance<HostMetricsExportService>(_factory.Services, target);
+        await Assert.ThrowsAsync<HttpRequestException>(() => exporter.ExportPendingAsync(CancellationToken.None));
+        await db.Entry(receipt).ReloadAsync();
+        Assert.Null(receipt.MetricsExportedAt);
+        await exporter.ExportPendingAsync(CancellationToken.None);
+        await exporter.ExportPendingAsync(CancellationToken.None);
+        await db.Entry(receipt).ReloadAsync();
+        Assert.NotNull(receipt.MetricsExportedAt);
+        Assert.Equal(2, attempts);
+    }
+
+    [Fact]
     public async Task Host_usage_recovery_closes_only_the_matching_resource_incident()
     {
         using var client = _factory.CreateClient();

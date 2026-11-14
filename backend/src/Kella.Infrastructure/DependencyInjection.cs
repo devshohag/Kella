@@ -62,6 +62,17 @@ public static class DependencyInjection
             Math.Clamp(config.GetValue("Kella:HostMetrics:DiskThresholdPct", 85d), 1, 100)));
 
         services.AddScoped<SenderReleaseService>();
+        if (config["Kella:HostMetrics:VictoriaMetricsUrl"] is { Length: > 0 } metricsUrl)
+        {
+            var address = new Uri(metricsUrl.TrimEnd('/') + "/", UriKind.Absolute);
+            if (address.Scheme is not ("http" or "https") || address.Query.Length > 0 || address.Fragment.Length > 0)
+                throw new InvalidOperationException("VictoriaMetricsUrl must be an HTTP or HTTPS base URL.");
+            services.AddSingleton(_ => new VictoriaHostMetrics(new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+            {
+                BaseAddress = address,
+                Timeout = TimeSpan.FromSeconds(5),
+            }));
+        }
         return services;
     }
 
@@ -79,6 +90,8 @@ public static class DependencyInjection
         services.AddSingleton<HoldExpiryService>();
         services.AddHostedService(sp => sp.GetRequiredService<HoldExpiryService>());
         services.AddHostedService<PendingActionExpiryService>();
+        if (services.Any(service => service.ServiceType == typeof(VictoriaHostMetrics)))
+            services.AddHostedService<HostMetricsExportService>();
         return services;
     }
 }

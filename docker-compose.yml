@@ -23,8 +23,8 @@ services:
 
   victoriametrics:
     image: victoriametrics/victoria-metrics:v1.106.1
-    command: ["-retentionPeriod=30d"]
-    ports: ["8428:8428"]
+    command: ["-retentionPeriod=30d", "-dedup.minScrapeInterval=1ms"]
+    ports: ["127.0.0.1:8428:8428"]
     volumes: [vmdata:/victoria-metrics-data]
 
   api:
@@ -58,6 +58,7 @@ services:
       Kella__Commands__PrivateKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
       ConnectionStrings__Postgres: Host=postgres;Database=kella;Username=kella;Password=kella-dev-password
       Nats__Url: nats://nats:4222
+      Kella__HostMetrics__VictoriaMetricsUrl: http://victoriametrics:8428
     depends_on:
       postgres: { condition: service_healthy }
 

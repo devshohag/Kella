@@ -10,4 +10,5 @@ public sealed class EventReceipt : IOrgScoped
     public string? Platform { get; init; }
     public DateTimeOffset? PublishedAt { get; set; }
     public DateTimeOffset? ProcessedAt { get; set; }
+    public DateTimeOffset? MetricsExportedAt { get; set; }
 }

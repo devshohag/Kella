@@ -214,7 +214,7 @@ Report as `PUT /api/agent/facts` → `servers.detected`, `servers.guards`.
 The table maps discovery candidates, not verified protection. ROADMAP 2.1 adds configuration/version/source/permission checks and explicit capability states; process-name detection alone must not establish that a Guard is operational.
 
 ### 8.4 Collectors
-- `/proc` metrics every 15 s → `server.heartbeat` every 60 s (avg) and remote-write to VictoriaMetrics via cloud proxy.
+- `/proc` metrics every 15 s → `server.heartbeat` every 60 s (avg). The authenticated cloud ingest stores the heartbeat and receipt. A worker exports host metrics to VictoriaMetrics through its JSON lines import endpoint and retries unexported receipts within the 30-day retention window. The dashboard reads scoped heartbeat history from the event store.
 - Log tailers (inotify, handle rotation): `/var/log/auth.log` or journald, `/var/log/mail.log`, nginx access log (rollups), Asterisk `full` log.
 - Parsers live in `agent/internal/parsers/<name>.go` with table-driven tests using real log samples in `testdata/`.
 

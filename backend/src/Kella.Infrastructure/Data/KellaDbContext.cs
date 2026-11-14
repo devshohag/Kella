@@ -86,6 +86,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
         b.Entity<KellaEvent>().ToTable("events").HasKey(x => new { x.Id, x.Ts });
         b.Entity<EventReceipt>().ToTable("event_receipts").HasKey(x => new { x.OrganizationId, x.Id });
         b.Entity<EventReceipt>().HasIndex(x => new { x.OrganizationId, x.PublishedAt, x.ReceivedAt });
+        b.Entity<EventReceipt>().HasIndex(x => new { x.OrganizationId, x.MetricsExportedAt, x.EventTs });
         b.Entity<KellaEvent>().HasIndex(x => new { x.OrganizationId, x.Ts });
         b.Entity<KellaEvent>().Property(x => x.Attrs).HasJsonConversion().HasColumnType("jsonb");
 
