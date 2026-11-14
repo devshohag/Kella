@@ -71,6 +71,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	start(a.flushLoop)
 	start(a.commandLoop)
 	start(a.factsLoop)
+	if len(a.cfg.MonitoredServices) > 0 {
+		start(a.serviceLoop)
+	}
 	start(func(ctx context.Context) { a.followLog(ctx, a.cfg.Logs.Auth, parsers.ParseAuthLine) })
 	start(func(ctx context.Context) { a.followLog(ctx, a.cfg.Logs.Mail, parsers.ParseMailLine) })
 
@@ -188,13 +191,15 @@ func (a *Agent) followLog(ctx context.Context, path string, parse func(string, t
 	}
 }
 
-func (a *Agent) push(ev model.Event) {
+func (a *Agent) push(ev model.Event) bool {
 	if ev.ID == "" {
 		ev.ID = newID()
 	}
 	if err := a.queue.Push(ev); err != nil {
 		slog.Error("persist event", "err", err)
+		return false
 	}
+	return true
 }
 func (a *Agent) flushLoop(ctx context.Context) {
 	t := time.NewTicker(a.cfg.FlushInterval)

@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -19,6 +20,7 @@ type Config struct {
 
 	HeartbeatInterval time.Duration `yaml:"heartbeatInterval"`
 	FlushInterval     time.Duration `yaml:"flushInterval"`
+	MonitoredServices []string      `yaml:"monitoredServices"`
 
 	Logs struct {
 		Auth string `yaml:"auth"`
@@ -52,8 +54,18 @@ func Load(path string) (*Config, error) {
 	if c.HeartbeatInterval <= 0 {
 		return nil, fmt.Errorf("heartbeatInterval must be positive")
 	}
+	if len(c.MonitoredServices) > 32 {
+		return nil, fmt.Errorf("monitoredServices accepts up to 32 systemd units")
+	}
+	for _, unit := range c.MonitoredServices {
+		if !serviceUnit.MatchString(unit) {
+			return nil, fmt.Errorf("monitoredServices requires a systemd .service unit name")
+		}
+	}
 	return c, nil
 }
+
+var serviceUnit = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,116}\.service$`)
 
 func Default() *Config {
 	c := &Config{
