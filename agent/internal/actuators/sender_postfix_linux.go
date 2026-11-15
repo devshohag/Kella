@@ -39,7 +39,9 @@ func (r *Runner) applySenderHold(ctx context.Context, rawSender string, hold boo
 	if path == "" {
 		return "", errors.New("Postfix sender access map is not configured")
 	}
-	if r.CheckSenderAccess != nil {
+	// Only a new hold depends on containment being enforceable; releasing must
+	// still work if the Postfix configuration has changed since the hold.
+	if hold && r.CheckSenderAccess != nil {
 		if err := r.CheckSenderAccess(ctx, path); err != nil {
 			return "", err
 		}
@@ -66,18 +68,25 @@ func (r *Runner) applySenderHold(ctx context.Context, rawSender string, hold boo
 		managed = true
 	}
 	if !hold && !managed {
+		// A previous release may have removed the map entry and then failed while
+		// releasing queued mail; finish that work so retries are safe.
+		released, err := r.releaseQueue(ctx, sender)
+		if err != nil {
+			return "", err
+		}
+		if released > 0 {
+			return fmt.Sprintf("sender released; %d held messages released", released), nil
+		}
 		return "sender already released", nil
 	}
 	if hold && managed {
 		if err := r.syncSenderAccess(ctx, path); err != nil {
 			return "", err
 		}
-		return "already held", nil
+		return "already held" + r.holdQueuedSuffix(ctx, sender), nil
 	}
 	if hold {
 		next = append(lines, sender+" "+managedHold)
-	} else if err := r.releaseQueue(ctx, sender); err != nil {
-		return "", err
 	}
 
 	content := strings.Join(next, "\n")
@@ -104,9 +113,46 @@ func (r *Runner) applySenderHold(ctx context.Context, rawSender string, hold boo
 		return "", err
 	}
 	if hold {
-		return "sender held", nil
+		return "sender held" + r.holdQueuedSuffix(ctx, sender), nil
+	}
+	// Release queued mail only after Postfix stops holding new mail from the sender;
+	// otherwise messages accepted between the two steps would stay held.
+	released, err := r.releaseQueue(ctx, sender)
+	if err != nil {
+		return "", fmt.Errorf("sender access released but held mail was not: %w", err)
+	}
+	if released > 0 {
+		return fmt.Sprintf("sender released; %d held messages released", released), nil
 	}
 	return "sender released", nil
+}
+
+// holdQueuedSuffix moves mail that Postfix had already accepted from the sender
+// into the hold queue, so a hold also stops messages waiting for delivery.
+// The access map is already enforced, so failures here are reported, not fatal.
+func (r *Runner) holdQueuedSuffix(ctx context.Context, sender string) string {
+	raw, err := r.run(ctx, "postqueue", "-j")
+	if err != nil {
+		return "; queued messages could not be listed"
+	}
+	ids, err := senderQueueIDs(strings.NewReader(raw), sender, false)
+	if err != nil {
+		return "; queued messages could not be read"
+	}
+	failed := 0
+	for _, id := range ids {
+		if _, err := r.run(ctx, "postsuper", "-h", id); err != nil {
+			failed++
+		}
+	}
+	switch {
+	case len(ids) == 0:
+		return ""
+	case failed > 0:
+		return fmt.Sprintf("; %d of %d queued messages held", len(ids)-failed, len(ids))
+	default:
+		return fmt.Sprintf("; %d queued messages held", len(ids))
+	}
 }
 
 func readSenderAccess(path string) ([]byte, bool, error) {
@@ -140,21 +186,21 @@ func (r *Runner) syncSenderAccess(ctx context.Context, path string) error {
 	return nil
 }
 
-func (r *Runner) releaseQueue(ctx context.Context, sender string) error {
+func (r *Runner) releaseQueue(ctx context.Context, sender string) (int, error) {
 	raw, err := r.run(ctx, "postqueue", "-j")
 	if err != nil {
-		return fmt.Errorf("list held Postfix messages: %w", err)
+		return 0, fmt.Errorf("list held Postfix messages: %w", err)
 	}
 	ids, err := heldQueueIDs(strings.NewReader(raw), sender)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	for _, id := range ids {
+	for i, id := range ids {
 		if _, err := r.run(ctx, "postsuper", "-H", id); err != nil {
-			return fmt.Errorf("release Postfix message %s: %w", id, err)
+			return i, fmt.Errorf("release Postfix message %s: %w", id, err)
 		}
 	}
-	return nil
+	return len(ids), nil
 }
 
 func (r *Runner) deleteHeldMessage(ctx context.Context, rawSender, id string) (string, error) {
@@ -202,6 +248,12 @@ func (r *Runner) deleteHeldMessage(ctx context.Context, rawSender, id string) (s
 }
 
 func heldQueueIDs(input io.Reader, sender string) ([]string, error) {
+	return senderQueueIDs(input, sender, true)
+}
+
+// senderQueueIDs lists the sender's queue IDs from postqueue -j output: held
+// messages when held is true, otherwise messages still waiting for delivery.
+func senderQueueIDs(input io.Reader, sender string, held bool) ([]string, error) {
 	reader := &io.LimitedReader{R: input, N: 32*1024*1024 + 1}
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 4096), 256*1024)
@@ -216,7 +268,7 @@ func heldQueueIDs(input io.Reader, sender string) ([]string, error) {
 		if err := json.Unmarshal(scanner.Bytes(), &item); err != nil || !postfixQueueID.MatchString(item.ID) || item.Queue == "" {
 			return nil, errors.New("invalid Postfix queue listing")
 		}
-		if item.Queue == "hold" && strings.EqualFold(item.Sender, sender) && !seen[item.ID] {
+		if (item.Queue == "hold") == held && strings.EqualFold(item.Sender, sender) && !seen[item.ID] {
 			ids = append(ids, item.ID)
 			seen[item.ID] = true
 		}

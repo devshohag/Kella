@@ -571,3 +571,92 @@ func TestHoldSenderConcurrent50(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseSenderUpdatesMapBeforeReleasingQueue(t *testing.T) {
+	r, calls := newTestRunner(t, false, "")
+	r.SenderAccessPath = filepath.Join(t.TempDir(), "sender_access")
+	if err := os.WriteFile(r.SenderAccessPath, []byte("target@example.com HOLD Kella managed\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	failRelease := true
+	mapAtRelease := ""
+	r.Exec = func(_ context.Context, name string, args ...string) (string, error) {
+		*calls = append(*calls, name+" "+strings.Join(args, " "))
+		switch {
+		case name == "postqueue":
+			return `{"queue_id":"4Sxyz91234z","queue_name":"hold","sender":"target@example.com"}`, nil
+		case name == "postsuper" && args[0] == "-H":
+			content, _ := os.ReadFile(r.SenderAccessPath)
+			mapAtRelease = string(content)
+			if failRelease {
+				return "", errors.New("postsuper failed")
+			}
+		}
+		return "", nil
+	}
+	if _, err := r.releaseSender(context.Background(), "target@example.com"); err == nil {
+		t.Fatal("expected the queue release failure to be reported")
+	}
+	if strings.Contains(mapAtRelease, "target@example.com") {
+		t.Fatalf("held mail was released while the sender was still held: %q", mapAtRelease)
+	}
+	order := strings.Join(*calls, "|")
+	if strings.Index(order, "postfix reload") > strings.Index(order, "postsuper -H") {
+		t.Fatalf("postfix reload must run before postsuper -H: %v", *calls)
+	}
+
+	// A retry finds the map already clean and still releases the held message.
+	failRelease = false
+	*calls = nil
+	result, err := r.releaseSender(context.Background(), "target@example.com")
+	if err != nil || !strings.Contains(result, "1 held messages released") {
+		t.Fatalf("retry did not finish the release: %q, %v", result, err)
+	}
+}
+
+func TestHoldSenderHoldsAlreadyQueuedMail(t *testing.T) {
+	r, calls := newTestRunner(t, false, "")
+	r.SenderAccessPath = filepath.Join(t.TempDir(), "sender_access")
+	r.Exec = func(_ context.Context, name string, args ...string) (string, error) {
+		*calls = append(*calls, name+" "+strings.Join(args, " "))
+		if name == "postqueue" {
+			return `{"queue_id":"4Sxyz11111z","queue_name":"deferred","sender":"Target@Example.com"}
+{"queue_id":"4Sxyz22222z","queue_name":"active","sender":"target@example.com"}
+{"queue_id":"4Sxyz33333z","queue_name":"hold","sender":"target@example.com"}
+{"queue_id":"4Sxyz44444z","queue_name":"deferred","sender":"other@example.com"}`, nil
+		}
+		return "", nil
+	}
+	result, err := r.holdSender(context.Background(), "target@example.com")
+	if err != nil || result != "sender held; 2 queued messages held" {
+		t.Fatalf("unexpected hold result: %q, %v", result, err)
+	}
+	held := []string{}
+	for _, call := range *calls {
+		if strings.HasPrefix(call, "postsuper -h ") {
+			held = append(held, strings.TrimPrefix(call, "postsuper -h "))
+		}
+	}
+	if strings.Join(held, ",") != "4Sxyz11111z,4Sxyz22222z" {
+		t.Fatalf("unexpected queued messages held: %v", held)
+	}
+}
+
+func TestReleaseSenderWorksWhenContainmentIsNoLongerEnforceable(t *testing.T) {
+	r, _ := newTestRunner(t, false, "")
+	r.SenderAccessPath = filepath.Join(t.TempDir(), "sender_access")
+	if err := os.WriteFile(r.SenderAccessPath, []byte("target@example.com HOLD Kella managed\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r.CheckSenderAccess = func(context.Context, string) error { return errors.New("login mismatch check missing") }
+	if _, err := r.holdSender(context.Background(), "new@example.com"); err == nil {
+		t.Fatal("hold must fail closed when containment cannot be enforced")
+	}
+	if _, err := r.releaseSender(context.Background(), "target@example.com"); err != nil {
+		t.Fatalf("release must not depend on containment checks: %v", err)
+	}
+	content, _ := os.ReadFile(r.SenderAccessPath)
+	if strings.Contains(string(content), "target@example.com") {
+		t.Fatalf("sender still held: %q", content)
+	}
+}
