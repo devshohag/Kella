@@ -306,3 +306,48 @@ public sealed class IpReputation : Entity, IOrgScoped
     public DateTimeOffset? ListedSince { get; set; }
     public DateTimeOffset LastChecked { get; set; } = DateTimeOffset.UtcNow;
 }
+
+/// <summary>A Risk Map node. Natural key is unique per organization and type.</summary>
+public sealed class GraphNode : Entity, IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public required string Type { get; set; }
+    public required string Key { get; set; }
+    /// <summary>"inventory" for nodes rebuilt from tables, "events" for nodes learned from telemetry.</summary>
+    public required string Origin { get; set; }
+    public Guid? TenantId { get; set; }
+    public Guid? WorkspaceId { get; set; }
+    public Dictionary<string, string> Properties { get; set; } = [];
+    public DateTimeOffset FirstSeen { get; set; }
+    public DateTimeOffset LastSeen { get; set; }
+    /// <summary>Set when the underlying asset is disabled or deleted; the node stays for incident history.</summary>
+    public DateTimeOffset? RemovedAt { get; set; }
+}
+
+/// <summary>A Risk Map relationship with aggregates instead of one row per event.</summary>
+public sealed class GraphEdge : Entity, IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public required string Type { get; set; }
+    public Guid FromId { get; set; }
+    public Guid ToId { get; set; }
+    public required string Origin { get; set; }
+    public Guid? TenantId { get; set; }
+    public Guid? WorkspaceId { get; set; }
+    public long Count { get; set; } = 1;
+    public DateTimeOffset FirstSeen { get; set; }
+    public DateTimeOffset LastSeen { get; set; }
+    public Dictionary<string, string> Properties { get; set; } = [];
+}
+
+/// <summary>Per-organization graph bookkeeping: backfill, reconciliation and limits.</summary>
+public sealed class GraphState : IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public DateTimeOffset? BackfilledAt { get; set; }
+    public DateTimeOffset? ReconciledAt { get; set; }
+    public int NodeCount { get; set; }
+    public int EdgeCount { get; set; }
+    public string? LimitReached { get; set; }
+    public DateTimeOffset? LimitReachedAt { get; set; }
+}

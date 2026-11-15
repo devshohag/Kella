@@ -36,6 +36,9 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     public DbSet<TelegramUpdate> TelegramUpdates => Set<TelegramUpdate>();
     public DbSet<IpReputation> IpReputations => Set<IpReputation>();
     public DbSet<IpReputationCheck> IpReputationChecks => Set<IpReputationCheck>();
+    public DbSet<GraphNode> GraphNodes => Set<GraphNode>();
+    public DbSet<GraphEdge> GraphEdges => Set<GraphEdge>();
+    public DbSet<GraphState> GraphStates => Set<GraphState>();
     public DbSet<MailboxCountry> MailboxCountries => Set<MailboxCountry>();
 
     public Task<bool> IsOrganizationActiveAsync(Guid id, CancellationToken ct) =>
@@ -143,6 +146,22 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
 
         b.Entity<IpReputation>().ToTable("ip_reputation").HasIndex(x => new { x.OrganizationId, x.Ip }).IsUnique();
         b.Entity<IpReputationCheck>().ToTable("ip_reputation_checks").HasIndex(x => new { x.OrganizationId, x.Ip, x.Source, x.LastSeenAt });
+        b.Entity<GraphNode>(e =>
+        {
+            e.ToTable("graph_nodes", "graph");
+            e.Property(x => x.Properties).HasJsonConversion().HasColumnType("jsonb");
+            e.HasIndex(x => new { x.OrganizationId, x.Type, x.Key }).IsUnique();
+            e.HasIndex(x => new { x.OrganizationId, x.Type, x.LastSeen });
+        });
+        b.Entity<GraphEdge>(e =>
+        {
+            e.ToTable("graph_edges", "graph");
+            e.Property(x => x.Properties).HasJsonConversion().HasColumnType("jsonb");
+            e.HasIndex(x => new { x.OrganizationId, x.Type, x.FromId, x.ToId }).IsUnique();
+            e.HasIndex(x => new { x.OrganizationId, x.FromId });
+            e.HasIndex(x => new { x.OrganizationId, x.ToId });
+        });
+        b.Entity<GraphState>(e => { e.ToTable("graph_state", "graph"); e.HasKey(x => x.OrganizationId); });
         b.Entity<MailboxCountry>().ToTable("mailbox_countries")
             .HasKey(x => new { x.OrganizationId, x.ServerId, x.Scope, x.Mailbox, x.Country });
         b.Entity<MailboxCountry>().HasIndex(x => new { x.OrganizationId, x.LastSeenAt });

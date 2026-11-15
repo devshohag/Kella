@@ -1,0 +1,81 @@
+using System.Text.Json;
+using Kella.Core.Domain;
+using Kella.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Kella.Infrastructure.Graph;
+
+/// <summary>
+/// Reconciles the graph of every organization with the Risk Map enabled every ten minutes, and
+/// deletes graph data of disabled organizations (G1.5, G1.6). Changes are audited.
+/// </summary>
+public sealed class GraphMaintenanceService(IServiceScopeFactory scopes, GraphInventory inventory,
+    ILogger<GraphMaintenanceService> log) : BackgroundService
+{
+    public static readonly TimeSpan Interval = TimeSpan.FromMinutes(10);
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try { await RunOnceAsync(ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogError(ex, "Graph reconciliation failed"); }
+            try { await Task.Delay(Interval, ct); } catch (OperationCanceledException) { break; }
+        }
+    }
+
+    public async Task RunOnceAsync(CancellationToken ct)
+    {
+        List<(Guid Id, bool Enabled, bool Disabled)> organizations;
+        using (var discovery = scopes.CreateScope())
+        {
+            var db = discovery.ServiceProvider.GetRequiredService<KellaDbContext>();
+            organizations = (await db.Organizations.IgnoreQueryFilters().AsNoTracking()
+                    .Select(o => new { o.Id, o.Settings, o.DisabledAt }).ToListAsync(ct))
+                .Select(o => (o.Id, GraphOptions.Enabled(o.Settings), o.DisabledAt.HasValue)).ToList();
+        }
+        foreach (var organization in organizations)
+        {
+            if (organization.Disabled) await PurgeAsync(organization.Id, ct);
+            else if (organization.Enabled) await ReconcileAsync(organization.Id, "system", "graph-maintenance", ct);
+        }
+    }
+
+    /// <summary>Backfills or repairs one organization's graph and audits any change.</summary>
+    public async Task<GraphInventory.Result> ReconcileAsync(Guid organizationId, string actorType, string actorId, CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope();
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var firstRun = !await db.GraphStates.IgnoreQueryFilters().AnyAsync(s => s.OrganizationId == organizationId && s.BackfilledAt != null, ct);
+        var result = await inventory.ReconcileAsync(db, organizationId, DateTimeOffset.UtcNow, ct);
+        if (firstRun || result.Changed)
+            db.AuditLog.Add(new AuditEntry
+            {
+                OrganizationId = organizationId, ActorType = actorType, ActorId = actorId,
+                Verb = firstRun ? "graph.backfilled" : "graph.reconciled", Target = $"organization:{organizationId}",
+                DataJson = JsonSerializer.Serialize(result),
+            });
+        await db.SaveChangesAsync(ct);
+        return result;
+    }
+
+    private async Task PurgeAsync(Guid organizationId, CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope();
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var deleted = await GraphInventory.DeleteAsync(db, organizationId, ct);
+        if (deleted == 0) return;
+        db.AuditLog.Add(new AuditEntry
+        {
+            OrganizationId = organizationId, ActorType = "system", ActorId = "graph-maintenance",
+            Verb = "graph.purged", Target = $"organization:{organizationId}",
+            DataJson = JsonSerializer.Serialize(new { deleted }),
+        });
+        await db.SaveChangesAsync(ct);
+    }
+}

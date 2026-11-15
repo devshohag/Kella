@@ -10,6 +10,8 @@ using Kella.Core.Rules;
 using Kella.Infrastructure.Data;
 using Kella.Infrastructure.Security;
 
+using Kella.Infrastructure.Graph;
+
 namespace Kella.Infrastructure.Pipeline;
 
 /// <summary>
@@ -21,7 +23,8 @@ public sealed class RuleEngineService(
     IEventBus bus,
     IEnumerable<IRule> rules,
     IServiceScopeFactory scopes,
-    ILogger<RuleEngineService> log) : BackgroundService
+    ILogger<RuleEngineService> log,
+    GraphEventProjector graph) : BackgroundService
 {
     private readonly IRule[] _rules = rules.ToArray();
 
@@ -110,6 +113,7 @@ public sealed class RuleEngineService(
                     if (stored is not null) stored.Attrs["country"] = login.Country;
                 }
             }
+            if (organization is not null) await graph.ProjectAsync(db, evt, organization, ct);
             while (true)
             {
                 try { await db.SaveChangesAsync(ct); break; }
@@ -117,6 +121,9 @@ public sealed class RuleEngineService(
                 {
                     log.LogError(ex, "Recording processed event {EventId} failed; retrying", evt.Id);
                     await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                    // Another worker may have created the same graph node or edge; read it again.
+                    if (organization is not null && GraphEventProjector.DiscardPending(db))
+                        await graph.ProjectAsync(db, evt, organization, ct);
                 }
             }
             await delivery.AcknowledgeAsync(ct);

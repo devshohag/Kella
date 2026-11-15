@@ -204,6 +204,7 @@ app.MapProcessingEndpoints();
 app.MapAgentCredentialEndpoints();
 app.MapActionPolicyEndpoints();
 app.MapDiagnosticEndpoints();
+app.MapGraphEndpoints();
 
 app.Run();
 

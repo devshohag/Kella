@@ -1,3 +1,4 @@
+using Kella.Infrastructure.Graph;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -94,6 +95,17 @@ public static class DependencyInjection
         services.AddSingleton<IRule>(new HostUsageRule("server.disk_high", "disk", metrics => metrics.DiskPct,
             Math.Clamp(config.GetValue("Kella:HostMetrics:DiskThresholdPct", 85d), 1, 100)));
 
+        var graphOptions = new GraphOptions(
+            Math.Clamp(config.GetValue("Kella:Graph:MaxNodes", 100_000), 100, 10_000_000),
+            Math.Clamp(config.GetValue("Kella:Graph:MaxEdges", 500_000), 100, 50_000_000),
+            Math.Clamp(config.GetValue("Kella:Graph:MaxAttackers", 10_000), 10, 1_000_000),
+            Math.Clamp(config.GetValue("Kella:Graph:AttackerTtlDays", 30), 1, 365),
+            Math.Clamp(config.GetValue("Kella:Graph:LoginTtlDays", 90), 1, 730));
+        services.AddSingleton(graphOptions);
+        services.AddSingleton<GraphEventProjector>();
+        services.AddSingleton<GraphInventory>();
+        services.AddSingleton<GraphMaintenanceService>();
+        services.AddScoped<GraphQueryService>();
         services.AddScoped<SenderReleaseService>();
         if (config["Kella:ThreatIntelligence:Endpoint"] is { Length: > 0 } threatEndpoint)
         {
@@ -123,6 +135,7 @@ public static class DependencyInjection
     /// <summary>Workers that consume the event bus. Hosted by Kella.Worker, or by the API in single-process dev mode.</summary>
     public static IServiceCollection AddKellaPipeline(this IServiceCollection services)
     {
+        services.AddHostedService(sp => sp.GetRequiredService<GraphMaintenanceService>());
         services.AddSingleton<RuleEngineService>();
         services.AddHostedService(sp => sp.GetRequiredService<RuleEngineService>());
         services.AddSingleton<IpReputationService>();
