@@ -135,6 +135,9 @@ export function IncidentDetail() {
         <h1>{data.incident.title}</h1>
         <div className="sub">{data.incident.number}. Opened {timeAgo(data.incident.openedAt)}. {data.summary}</div>
         {data.incident.acknowledgedAt && <p className="cap">Acknowledged {timeAgo(data.incident.acknowledgedAt)}</p>}
+        {data.graph && (data.graph.impact || data.graph.focus) && <p className="cap">
+          {data.graph.impact}{data.graph.focus && <> · <Link to={`/risk-map?node=${data.graph.focus}${data.graph.highlight.length
+            ? `&highlight=${data.graph.highlight.join(',')}` : ''}`}>Open in Risk Map</Link></>}</p>}
         {data.scope && <ul>
           {data.scope.serverId && <li><Link to={`/servers?serverId=${data.scope.serverId}`}>Affected server and capabilities</Link></li>}
           {data.scope.workspaceId && <li>Workspace {data.scope.workspaceId}</li>}

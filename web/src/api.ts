@@ -96,6 +96,7 @@ export interface IncidentEvent {
 }
 
 export interface IncidentDetail {
+  graph?: { impact: string | null; focus: string | null; highlight: string[] } | null
   webSiteId?: string | null
   voiceTrunkId?: string | null
   incident: IncidentListItem
@@ -213,7 +214,36 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.status === 204 ? (undefined as T) : res.json()
 }
 
+export interface GraphNode { id: string; type: string; key: string; properties: Record<string, string>;
+  tenantId: string | null; workspaceId: string | null; firstSeen: string; lastSeen: string }
+export interface GraphEdge { id: string; type: string; from: string; to: string; count: number; firstSeen: string;
+  lastSeen: string; properties: Record<string, string> }
+export interface GraphStatus { enabled: boolean; nodes: number; edges: number; backfilledAt: string | null;
+  reconciledAt: string | null; limitReached: string | null }
+export interface GraphPage<T> { computedAt: string | null; durationMs: number | null; total: number; items: T[] }
+export interface PathStep { edge: string; from: string; to: string }
+export interface Impact { nodeId: string; type: string; key: string; name: string | null; tenantId: string | null; path: PathStep[] }
+export interface BlastRadius { startId: string; startType: string; startKey: string; depth: number; tenants: Impact[];
+  assets: Impact[]; sharedSendingIps: { nodeId: string; ip: string; tenants: number; otherTenants: string[] }[]; truncated: boolean }
+export interface ExposureRow { serverNodeId: string; serverId: string; server: string; publicIps: string[];
+  services: { name: string; version: string | null; ports: string; exposure: string }[]; tenants: string[]; tenantIds: string[] }
+export interface RiskRow { nodeId: string; type: string; key: string; name: string; tenantId: string | null; score: number;
+  contributions: { factor: string; value: number; reason: string; edges: string[] }[] }
+export interface CampaignRow { attackerId: string; ip: string; tenants: number; guards: number; servers: number; attempts: number;
+  firstSeen: string; lastSeen: string; targets: { nodeId: string; type: string; key: string; guard: string | null; count: number }[] }
+
 export const api = {
+  graphStatus: () => request<GraphStatus>('/api/graph/status'),
+  setGraph: (enabled: boolean) => request<void>('/api/settings/graph', { method: 'PUT', body: JSON.stringify({ enabled }) }),
+  refreshGraph: () => request<void>('/api/graph/refresh', { method: 'POST' }),
+  graphNodes: (type: string, search: string) => request<GraphNode[]>(
+    `/api/graph/nodes?type=${encodeURIComponent(type)}&search=${encodeURIComponent(search)}`),
+  graphNeighborhood: (id: string, depth = 2) => request<{ nodes: { node: GraphNode; depth: number }[]; edges: GraphEdge[];
+    truncated: boolean }>(`/api/graph/nodes/${id}/neighborhood?depth=${depth}`),
+  blastRadius: (id: string) => request<BlastRadius>(`/api/graph/nodes/${id}/blast-radius?depth=4`),
+  graphExposure: () => request<GraphPage<ExposureRow>>('/api/graph/exposure?limit=200'),
+  graphRisk: () => request<GraphPage<RiskRow>>('/api/graph/risk?limit=200'),
+  graphCampaigns: () => request<GraphPage<CampaignRow>>('/api/graph/campaigns?limit=50'),
   processing: () => request<{ unpublished: number; awaitingProcessing: number; oldestPendingSeconds: number }>('/api/processing'),
   audit: (offset: number, incidentId?: string) => request<{ entries: AuditEntry[]; hasMore: boolean }>(
     `/api/audit?offset=${offset}${incidentId ? `&incidentId=${encodeURIComponent(incidentId)}` : ''}`),

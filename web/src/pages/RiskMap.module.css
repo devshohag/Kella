@@ -1,0 +1,33 @@
+.toolbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.toolbar input { flex: 1; min-width: 240px; height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius-btn); }
+.toolbar select, .filters select { height: 36px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-btn); background: var(--surface); }
+.results { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }
+.results button { border: 0; cursor: pointer; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
+@media (max-width: 1100px) { .layout { grid-template-columns: 1fr; } }
+.filters { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.filters label { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 12.5px; }
+.map { width: 100%; height: auto; background: var(--canvas); border-radius: 8px; }
+.side { display: flex; flex-direction: column; gap: 16px; }
+.list { list-style: none; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.evidence { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.edge { stroke: #B8C2CE; stroke-width: 1.2; }
+.edge.attack { stroke: var(--crit); stroke-dasharray: 4 3; }
+.edge.marked { stroke: var(--warn-ink); stroke-width: 3; }
+.node { cursor: pointer; }
+.node circle { fill: #7C8B9C; stroke: #fff; stroke-width: 2; }
+.node text { font-size: 10.5px; fill: var(--ink); pointer-events: none; }
+.node .score { font-weight: 600; fill: var(--muted); }
+.Tenant circle { fill: #5B6CD8; }
+.Workspace circle { fill: #8C6CD8; }
+.Mailbox circle, .Domain circle, .Site circle, .SipTrunk circle { fill: #2F9E8F; }
+.Server circle, .CloudInstance circle { fill: #26364A; }
+.IpAddress circle, .LoadBalancer circle { fill: #D19A2A; }
+.Service circle, .Container circle, .Port circle { fill: #6F8296; }
+.AttackerIp circle { fill: #C2410C; }
+.Vulnerability circle { fill: #9F1239; }
+.SecurityGroup circle, .IamRole circle { fill: #A16207; }
+.focus circle { stroke: var(--ink); stroke-width: 3; }
+.affected circle { fill: var(--crit); }
+.marked circle { stroke: var(--warn-ink); stroke-width: 4; }
+.selected circle { stroke: var(--info); stroke-width: 4; }

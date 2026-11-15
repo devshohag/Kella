@@ -13,6 +13,7 @@ import { Guard } from './pages/Guard'
 import { Alerts } from './pages/Alerts'
 import { Audit } from './pages/Audit'
 import { Infrastructure } from './pages/Infrastructure'
+import { RiskMap } from './pages/RiskMap'
 
 function DashboardHome() {
   const session = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: 30_000 })
@@ -35,6 +36,7 @@ export default function App() {
         <Route path="incidents/:id" element={<IncidentDetail />} />
         <Route path="servers" element={<Servers />} />
         <Route path="tenants" element={<Tenants />} />
+        <Route path="risk-map" element={<RiskMap />} />
         <Route path="mail" element={<Guard module="mail" />} />
         <Route path="web" element={<Guard module="web" />} />
         <Route path="voice" element={<Guard module="voice" />} />

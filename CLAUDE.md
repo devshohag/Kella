@@ -33,7 +33,7 @@ cd web && npm install && npm run dev                       # web on :5173
 ```bash
 cd backend && dotnet build -warnaserror && dotnet test
 cd agent && gofmt -l . && go vet ./... && go test ./...
-cd web && npm run build && npm run lint
+cd web && npm run build && npm run lint && npm test
 ```
 Never commit with failing builds or tests. Never delete or skip a test to make it pass.
 

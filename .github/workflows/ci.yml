@@ -37,6 +37,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+      - run: npm test
 
   agent-windows:
     runs-on: windows-2025
