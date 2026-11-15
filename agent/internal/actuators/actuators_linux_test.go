@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -658,5 +659,19 @@ func TestReleaseSenderWorksWhenContainmentIsNoLongerEnforceable(t *testing.T) {
 	content, _ := os.ReadFile(r.SenderAccessPath)
 	if strings.Contains(string(content), "target@example.com") {
 		t.Fatalf("sender still held: %q", content)
+	}
+}
+
+func TestDoveadmKickWithoutSessionsSucceeds(t *testing.T) {
+	noUsers := exec.Command("sh", "-c", "exit 68").Run()
+	otherFailure := exec.Command("sh", "-c", "exit 75").Run()
+	if !doveadmSucceeded([]string{"kick", "a@example.test"}, noUsers) {
+		t.Fatal("kick with no open sessions must count as revoked")
+	}
+	if doveadmSucceeded([]string{"auth", "cache", "flush", "a@example.test"}, noUsers) {
+		t.Fatal("exit 68 only means success for kick")
+	}
+	if doveadmSucceeded([]string{"kick", "a@example.test"}, otherFailure) {
+		t.Fatal("other kick failures must be reported")
 	}
 }

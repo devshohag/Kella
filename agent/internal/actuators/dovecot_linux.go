@@ -137,8 +137,21 @@ func runDoveadm(ctx context.Context, args ...string) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/doveadm", args...)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("doveadm: %w", err)
+	err := cmd.Run()
+	if doveadmSucceeded(args, err) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("doveadm: %w", err)
+}
+
+// doveadmNoUsersKicked is doveadm's EX_NOUSER exit status. "doveadm kick" returns
+// it when the mailbox has no open sessions, which is the outcome revocation wants.
+const doveadmNoUsersKicked = 68
+
+func doveadmSucceeded(args []string, err error) bool {
+	if err == nil {
+		return true
+	}
+	var exit *exec.ExitError
+	return len(args) > 0 && args[0] == "kick" && errors.As(err, &exit) && exit.ExitCode() == doveadmNoUsersKicked
 }

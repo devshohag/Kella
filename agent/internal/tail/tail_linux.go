@@ -1,4 +1,5 @@
-// Package tail follows a log file like `tail -F`: starts at the end, survives rotation and truncation.
+// Package tail follows a log file like `tail -F`: starts at the end (or at a saved
+// position), survives rotation and truncation.
 package tail
 
 import (
@@ -17,12 +18,57 @@ func Follow(ctx context.Context, path string, out chan<- string) {
 }
 
 func FollowWithOpen(ctx context.Context, path string, out chan<- string, openFile func() (*os.File, error)) {
+	lines := make(chan Line)
+	go func() {
+		defer close(lines)
+		followFrom(ctx, path, lines, openFile, nil)
+	}()
+	for line := range lines {
+		select {
+		case out <- line.Text:
+		case <-ctx.Done():
+			for range lines {
+			}
+			return
+		}
+	}
+}
+
+// Position identifies how far a file has been read.
+type Position struct {
+	Dev    uint64 `json:"dev"`
+	Ino    uint64 `json:"ino"`
+	Offset int64  `json:"offset"`
+}
+
+// Line is one complete line and the position just after it.
+type Line struct {
+	Text string
+	Pos  Position
+}
+
+// FollowFrom resumes at start when it still names the same file and is within its
+// size; a file replaced while the agent was stopped is read from its beginning.
+// With no saved position it starts at the end, like Follow.
+func FollowFrom(ctx context.Context, path string, out chan<- Line, start *Position) {
+	followFrom(ctx, path, out, func() (*os.File, error) { return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) }, start)
+}
+
+func identity(info os.FileInfo) (uint64, uint64) {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return uint64(st.Dev), st.Ino
+	}
+	return 0, 0
+}
+
+func followFrom(ctx context.Context, path string, out chan<- Line, openFile func() (*os.File, error), start *Position) {
 	var (
 		f      *os.File
 		r      *bufio.Reader
 		info   os.FileInfo
 		offset int64
 	)
+	var dev, ino uint64
 	open := func(seekEnd bool) bool {
 		nf, err := openFile()
 		if err != nil {
@@ -33,7 +79,22 @@ func FollowWithOpen(ctx context.Context, path string, out chan<- string, openFil
 			nf.Close()
 			return false
 		}
-		if seekEnd {
+		resume := int64(-1)
+		if start != nil {
+			if d, i := identity(next); d == start.Dev && i == start.Ino && start.Offset <= next.Size() {
+				resume = start.Offset
+			} else {
+				resume = 0
+			}
+			start = nil
+		}
+		if resume >= 0 {
+			if _, err := nf.Seek(resume, io.SeekStart); err != nil {
+				nf.Close()
+				return false
+			}
+			offset = resume
+		} else if seekEnd {
 			end, err := nf.Seek(0, io.SeekEnd)
 			if err != nil {
 				nf.Close()
@@ -47,6 +108,7 @@ func FollowWithOpen(ctx context.Context, path string, out chan<- string, openFil
 			f.Close()
 		}
 		f, r, info = nf, bufio.NewReader(nf), next
+		dev, ino = identity(next)
 		return true
 	}
 	defer func() {
@@ -84,7 +146,7 @@ func FollowWithOpen(ctx context.Context, path string, out chan<- string, openFil
 				}
 				if !discard {
 					select {
-					case out <- string(partial[:len(partial)-1]):
+					case out <- Line{Text: string(partial[:len(partial)-1]), Pos: Position{Dev: dev, Ino: ino, Offset: offset}}:
 					case <-ctx.Done():
 						return
 					}

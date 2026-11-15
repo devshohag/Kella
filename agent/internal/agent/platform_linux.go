@@ -154,16 +154,32 @@ func (a *Agent) followLog(ctx context.Context, path string, parse func(string, t
 	if path == "" {
 		return
 	}
-	lines := make(chan string, 1024)
-	go tail.Follow(ctx, path, lines)
+	checkpoint := logCheckpoint{path: filepath.Join(a.cfg.StatePath, "tail-"+checkpointName(path)+".json")}
+	lines := make(chan tail.Line, 1024)
+	go tail.FollowFrom(ctx, path, lines, checkpoint.load())
+	save := time.NewTicker(time.Second)
+	defer save.Stop()
+	var last *tail.Position
+	defer func() {
+		if last != nil {
+			checkpoint.save(*last)
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case line := <-lines:
-			if ev := parse(line, time.Now().UTC()); ev != nil {
-				a.push(*ev)
+		case <-save.C:
+			if last != nil {
+				checkpoint.save(*last)
 			}
+		case line := <-lines:
+			if ev := parse(line.Text, time.Now().UTC()); ev != nil && !a.push(*ev) {
+				// Leave the position unchanged so the line is read again after a restart.
+				continue
+			}
+			pos := line.Pos
+			last = &pos
 		}
 	}
 }
