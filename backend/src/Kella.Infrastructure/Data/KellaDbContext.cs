@@ -39,6 +39,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     public DbSet<GraphNode> GraphNodes => Set<GraphNode>();
     public DbSet<GraphEdge> GraphEdges => Set<GraphEdge>();
     public DbSet<GraphState> GraphStates => Set<GraphState>();
+    public DbSet<GraphRollup> GraphRollups => Set<GraphRollup>();
     public DbSet<MailboxCountry> MailboxCountries => Set<MailboxCountry>();
 
     public Task<bool> IsOrganizationActiveAsync(Guid id, CancellationToken ct) =>
@@ -162,6 +163,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
             e.HasIndex(x => new { x.OrganizationId, x.ToId });
         });
         b.Entity<GraphState>(e => { e.ToTable("graph_state", "graph"); e.HasKey(x => x.OrganizationId); });
+        b.Entity<GraphRollup>(e => { e.ToTable("graph_rollups", "graph"); e.HasKey(x => new { x.OrganizationId, x.Kind }); });
         b.Entity<MailboxCountry>().ToTable("mailbox_countries")
             .HasKey(x => new { x.OrganizationId, x.ServerId, x.Scope, x.Mailbox, x.Country });
         b.Entity<MailboxCountry>().HasIndex(x => new { x.OrganizationId, x.LastSeenAt });

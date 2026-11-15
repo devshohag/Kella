@@ -1,0 +1,20 @@
+using Kella.Core.Domain;
+
+namespace Kella.Core.Rules;
+
+/// <summary>
+/// Rules evaluated over the Risk Map graph by the graph maintenance job rather than per event
+/// (docs/GRAPH-ROADMAP.md G2.4, G2.6). They are registered so the existing per-scope rule policy
+/// can disable them; they never suggest actions.
+/// </summary>
+public sealed class GraphRule(string code) : IRule
+{
+    public const string Campaign = "graph.campaign";
+    public const string SipExposedUnderAttack = "graph.sip_exposed_under_attack";
+    public const string SharedIpMailboxAttack = "graph.shared_ip_mailbox_attack";
+    public static readonly string[] Codes = [Campaign, SipExposedUnderAttack, SharedIpMailboxAttack];
+
+    public string Code => code;
+    public IReadOnlySet<string> EventTypes { get; } = new HashSet<string>();
+    public RuleMatch? Evaluate(KellaEvent evt) => null;
+}

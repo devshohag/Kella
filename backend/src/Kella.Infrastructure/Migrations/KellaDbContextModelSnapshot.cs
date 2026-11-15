@@ -601,6 +601,29 @@ namespace Kella.Infrastructure.Migrations
                     b.ToTable("graph_nodes", "graph");
                 });
 
+            modelBuilder.Entity("Kella.Core.Domain.GraphRollup", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("ComputedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("DurationMs")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Json")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("OrganizationId", "Kind");
+
+                    b.ToTable("graph_rollups", "graph");
+                });
+
             modelBuilder.Entity("Kella.Core.Domain.GraphState", b =>
                 {
                     b.Property<Guid>("OrganizationId")

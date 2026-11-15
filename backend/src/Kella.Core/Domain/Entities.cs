@@ -351,3 +351,13 @@ public sealed class GraphState : IOrgScoped
     public string? LimitReached { get; set; }
     public DateTimeOffset? LimitReachedAt { get; set; }
 }
+
+/// <summary>A materialized graph analysis result (exposure, shared resources, risk scores, campaigns).</summary>
+public sealed class GraphRollup : IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public required string Kind { get; set; }
+    public required string Json { get; set; }
+    public DateTimeOffset ComputedAt { get; set; }
+    public int DurationMs { get; set; }
+}

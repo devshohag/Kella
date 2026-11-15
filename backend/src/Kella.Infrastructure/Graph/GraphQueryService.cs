@@ -23,7 +23,22 @@ public sealed class GraphQueryService(KellaDbContext db, int maxRows = GraphQuer
     }
 
     public sealed record Traversal(IReadOnlyList<GraphNode> Nodes, IReadOnlyList<GraphEdge> Edges,
-        IReadOnlyDictionary<Guid, int> Depth, bool Truncated);
+        IReadOnlyDictionary<Guid, int> Depth, bool Truncated, IReadOnlyDictionary<Guid, GraphEdge> Parent)
+    {
+        /// <summary>Edges from the start node to <paramref name="nodeId"/> along the walk (evidence path).</summary>
+        public IReadOnlyList<GraphEdge> PathTo(Guid nodeId)
+        {
+            var path = new List<GraphEdge>();
+            var current = nodeId;
+            while (Parent.TryGetValue(current, out var edge))
+            {
+                path.Add(edge);
+                current = edge.FromId == current ? edge.ToId : edge.FromId;
+            }
+            path.Reverse();
+            return path;
+        }
+    }
 
     public IQueryable<GraphNode> VisibleNodes(Scope scope)
     {
@@ -54,6 +69,8 @@ public sealed class GraphQueryService(KellaDbContext db, int maxRows = GraphQuer
         var nodes = new Dictionary<Guid, GraphNode> { [start.Id] = start };
         var depths = new Dictionary<Guid, int> { [start.Id] = 0 };
         var edges = new Dictionary<Guid, GraphEdge>();
+        var parents = new Dictionary<Guid, GraphEdge>();
+        var pendingParent = new Dictionary<Guid, GraphEdge>();
         var frontier = new List<Guid> { start.Id };
         var truncated = false;
         var edgeQuery = VisibleEdges(scope);
@@ -72,7 +89,7 @@ public sealed class GraphQueryService(KellaDbContext db, int maxRows = GraphQuer
             {
                 if (!edges.TryAdd(edge.Id, edge)) continue;
                 foreach (var id in new[] { edge.FromId, edge.ToId })
-                    if (!depths.ContainsKey(id)) nextIds.Add(id);
+                    if (!depths.ContainsKey(id) && nextIds.Add(id)) pendingParent[id] = edge;
             }
             if (nextIds.Count == 0) break;
             var ids = nextIds.ToList();
@@ -85,12 +102,13 @@ public sealed class GraphQueryService(KellaDbContext db, int maxRows = GraphQuer
                 if (nodes.Count + edges.Count >= maxRows) { truncated = true; break; }
                 nodes[node.Id] = node;
                 depths[node.Id] = level;
+                parents[node.Id] = pendingParent[node.Id];
                 frontier.Add(node.Id);
             }
         }
         // Edges whose far end was not loaded (removed node or row cap) are not returned.
         var kept = edges.Values.Where(e => nodes.ContainsKey(e.FromId) && nodes.ContainsKey(e.ToId)).ToList();
-        return new Traversal(nodes.Values.ToList(), kept, depths, truncated);
+        return new Traversal(nodes.Values.ToList(), kept, depths, truncated, parents);
     }
 
     private static async Task<T> WithTimeout<T>(Func<CancellationToken, Task<T>> query, CancellationToken ct)

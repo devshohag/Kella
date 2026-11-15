@@ -13,7 +13,7 @@ namespace Kella.Infrastructure.Graph;
 /// deletes graph data of disabled organizations (G1.5, G1.6). Changes are audited.
 /// </summary>
 public sealed class GraphMaintenanceService(IServiceScopeFactory scopes, GraphInventory inventory,
-    ILogger<GraphMaintenanceService> log) : BackgroundService
+    ILogger<GraphMaintenanceService> log, IServiceProvider services) : BackgroundService
 {
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(10);
 
@@ -60,7 +60,20 @@ public sealed class GraphMaintenanceService(IServiceScopeFactory scopes, GraphIn
                 DataJson = JsonSerializer.Serialize(result),
             });
         await db.SaveChangesAsync(ct);
+        await AnalyseAsync(db, organizationId, ct);
         return result;
+    }
+
+    /// <summary>Recomputes the materialized analysis and persists new graph-rule findings.</summary>
+    private async Task AnalyseAsync(KellaDbContext db, Guid organizationId, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await GraphRollups.ComputeAsync(db, organizationId, now, ct);
+        var organization = await db.Organizations.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == organizationId, ct);
+        var engine = services.GetService<Pipeline.RuleEngineService>();
+        var findings = engine is null ? [] : await GraphRollups.EvaluateRulesAsync(db, organization, now, ct);
+        await db.SaveChangesAsync(ct);
+        foreach (var finding in findings) await engine!.PersistMatchAsync(finding.Event, finding.Match, ct);
     }
 
     private async Task PurgeAsync(Guid organizationId, CancellationToken ct)

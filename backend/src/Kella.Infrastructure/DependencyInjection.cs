@@ -103,6 +103,8 @@ public static class DependencyInjection
             Math.Clamp(config.GetValue("Kella:Graph:LoginTtlDays", 90), 1, 730));
         services.AddSingleton(graphOptions);
         services.AddSingleton<GraphEventProjector>();
+        services.AddSingleton<GraphBudget>();
+        foreach (var code in GraphRule.Codes) services.AddSingleton<IRule>(new GraphRule(code));
         services.AddSingleton<GraphInventory>();
         services.AddSingleton<GraphMaintenanceService>();
         services.AddScoped<GraphQueryService>();

@@ -271,7 +271,18 @@ public static class DashboardEndpoints
             var reversibleActions = actions.Where(a => a.Kind is ActionKinds.HoldSender or ActionKinds.BlockIp or
                 ActionKinds.CapSiteCpu or ActionKinds.EnableSiteWaf or ActionKinds.QuarantineSiteFile or
                 ActionKinds.RestrictVoiceTrunk or ActionKinds.PauseContainer or ActionKinds.PauseRollout).Select(a => a.Id).ToArray();
+            // Risk Map context (GRAPH-ROADMAP G2.3, G3.4): tenant-impact line and the graph node to open.
+            var graphEnabled = Kella.Infrastructure.Graph.GraphOptions.Enabled(await db.Organizations.AsNoTracking()
+                .Where(o => o.Id == inc.OrganizationId).Select(o => o.Settings).SingleAsync(ct));
+            var graphImpact = graphEnabled ? await new Kella.Infrastructure.Graph.GraphAnalysis(db).ImpactLineAsync(inc, ct) : null;
+            var graphFocus = graphEnabled && inc.ServerId is Guid focusServer
+                ? await db.GraphNodes.AsNoTracking().Where(n => n.Type == Kella.Core.Graph.GraphTypes.Nodes.Server &&
+                    n.Key == focusServer.ToString("D")).Select(n => (Guid?)n.Id).FirstOrDefaultAsync(ct)
+                : null;
+            var graphSubgraph = findings.Select(f => f.Evidence.GetValueOrDefault("subgraph") ?? f.Evidence.GetValueOrDefault("attackerNode"))
+                .Where(v => v is not null).SelectMany(v => v!.Split(',')).Distinct().ToArray();
             return Results.Ok(new { incident = ToListItem(inc), inc.Summary, findings, actions, actionResults, events, history, notifications, actionRisks, reversibleActions, adminApprovalActions,
+                graph = graphEnabled ? new { impact = graphImpact, focus = graphFocus, highlight = graphSubgraph } : null,
                 scope = new { inc.ServerId, inc.WorkspaceId, inc.TenantId, assetId = incidentAsset },
                 webSiteId = inc.Type.StartsWith("web.spike:", StringComparison.Ordinal) ? webSiteId : null,
                 voiceTrunkId = inc.Type.StartsWith("voice.toll_fraud:", StringComparison.Ordinal) ? voiceTrunkId : null });

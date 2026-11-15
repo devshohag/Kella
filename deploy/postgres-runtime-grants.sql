@@ -17,5 +17,5 @@ GRANT SELECT, INSERT, UPDATE ON event_receipts TO kella_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON mailbox_countries TO kella_runtime;
 GRANT SELECT, INSERT, UPDATE ON ip_reputation_checks TO kella_runtime;
 GRANT USAGE ON SCHEMA graph TO kella_runtime;
-GRANT SELECT, INSERT, UPDATE, DELETE ON graph.graph_nodes, graph.graph_edges, graph.graph_state TO kella_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON graph.graph_nodes, graph.graph_edges, graph.graph_state, graph.graph_rollups TO kella_runtime;
 COMMIT;
