@@ -1,0 +1,18 @@
+# Store text with LF in the repository; each checkout uses its platform's line endings.
+* text=auto
+
+# Files executed inside Linux hosts and containers must keep LF even on Windows checkouts.
+*.sh text eol=lf
+*.service text eol=lf
+Dockerfile text eol=lf
+*.Dockerfile text eol=lf
+
+# PowerShell scripts run on Windows.
+*.ps1 text eol=crlf
+
+# Binary assets.
+*.woff2 binary
+*.pdf binary
+*.png binary
+*.jpg binary
+*.ico binary
