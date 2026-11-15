@@ -9,8 +9,33 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
+
+func AddVoiceCapabilities(facts map[string]string, detected []string, provider, securityLog, callLog string, socketConfigured, restrictConfigured bool) {
+	if len(detected) == 0 {
+		return
+	}
+	if provider == "freeswitch" && slices.Contains(detected, "freeswitch") {
+		facts["source.voice_event_socket"] = "needs-configuration"
+		if socketConfigured {
+			facts["source.voice_event_socket"] = "available"
+		}
+		facts["executor.voice_trunk"] = "unsupported"
+	} else if slices.Contains(detected, "asterisk") {
+		facts["source.voice_security"] = readable(securityLog)
+		facts["source.voice_calls"] = readable(callLog)
+		facts["executor.voice_trunk"] = "needs-configuration"
+		if restrictConfigured {
+			facts["executor.voice_trunk"] = "available"
+		}
+	} else if slices.Contains(detected, "freeswitch") || slices.Contains(detected, "kamailio") {
+		facts["source.voice_security"] = "unsupported"
+		facts["source.voice_calls"] = "unsupported"
+		facts["executor.voice_trunk"] = "unsupported"
+	}
+}
 
 // Capabilities reports only what the agent can verify without changing host state.
 func Capabilities(ctx context.Context, detected []string, procRoot, authLog, mailLog, senderAccessPath string, dryRun, signingKeyReady bool) map[string]string {

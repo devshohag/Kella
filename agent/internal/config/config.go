@@ -24,6 +24,7 @@ type Config struct {
 	FlushInterval     time.Duration `yaml:"flushInterval"`
 	MonitoredServices []string      `yaml:"monitoredServices"`
 	WebSites          []WebSite     `yaml:"webSites"`
+	Voice             VoiceConfig   `yaml:"voice"`
 	FileIntegrity     struct {
 		Paths   []string `yaml:"paths"`
 		Exclude []string `yaml:"exclude"`
@@ -54,6 +55,17 @@ type WebSite struct {
 	ScanRoot       string `yaml:"scanRoot"`
 	CPUUnit        string `yaml:"cpuUnit"`
 	TrustedSignals bool   `yaml:"trustedSignals"`
+}
+
+type VoiceConfig struct {
+	Provider        string            `yaml:"provider"`
+	EventSocketPort uint16            `yaml:"eventSocketPort"`
+	SecurityLog     string            `yaml:"securityLog"`
+	CallLog         string            `yaml:"callLog"`
+	Timezone        string            `yaml:"timezone"`
+	Accounts        map[string]string `yaml:"accounts"`
+	Trunks          []string          `yaml:"trunks"`
+	RestrictTrunks  []string          `yaml:"restrictTrunks"`
 }
 
 func Load(path string) (*Config, error) {
@@ -88,6 +100,42 @@ func Load(path string) (*Config, error) {
 	}
 	if len(c.WebSites) > 16 {
 		return nil, fmt.Errorf("webSites accepts up to 16 sites")
+	}
+	if len(c.Voice.Trunks) > 128 || len(c.Voice.Accounts) > 256 ||
+		(c.Voice.SecurityLog != "" && c.Voice.SecurityLog == c.Voice.CallLog) {
+		return nil, fmt.Errorf("voice requires separate log files and bounded trunk and account mappings")
+	}
+	if (c.Voice.Provider != "asterisk" && c.Voice.Provider != "freeswitch") ||
+		(c.Voice.Provider == "asterisk" && c.Voice.EventSocketPort != 0) ||
+		(c.Voice.Provider == "freeswitch" && (c.Voice.SecurityLog != "" || c.Voice.CallLog != "" || len(c.Voice.RestrictTrunks) > 0)) {
+		return nil, fmt.Errorf("voice requires Asterisk file sources or a read-only FreeSWITCH event socket")
+	}
+	for _, path := range []string{c.Voice.SecurityLog, c.Voice.CallLog} {
+		if path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/") {
+			return nil, fmt.Errorf("voice log paths must be absolute and clean")
+		}
+	}
+	trunks := map[string]bool{}
+	for _, trunk := range c.Voice.Trunks {
+		if !VoiceTrunkPattern.MatchString(trunk) || trunks[trunk] {
+			return nil, fmt.Errorf("voice requires unique lowercase trunk keys")
+		}
+		trunks[trunk] = true
+	}
+	for account, trunk := range c.Voice.Accounts {
+		if !VoiceTrunkPattern.MatchString(account) || !trunks[trunk] {
+			return nil, fmt.Errorf("voice account mappings require an explicitly configured trunk")
+		}
+	}
+	for _, trunk := range c.Voice.RestrictTrunks {
+		if !trunks[trunk] {
+			return nil, fmt.Errorf("voice restrictions require an explicitly configured trunk")
+		}
+	}
+	if c.Voice.Timezone != "" {
+		if _, err := time.LoadLocation(c.Voice.Timezone); err != nil {
+			return nil, fmt.Errorf("invalid voice timezone: %w", err)
+		}
 	}
 	sites, logs := map[string]bool{}, map[string]bool{}
 	units := map[string]bool{}
@@ -132,6 +180,7 @@ func Load(path string) (*Config, error) {
 }
 
 var serviceUnit = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,116}\.service$`)
+var VoiceTrunkPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 var webHostname = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
 func Default() *Config {
@@ -143,6 +192,7 @@ func Default() *Config {
 	}
 	c.Logs.Auth = "auto"
 	c.Logs.Mail = "auto"
+	c.Voice.Provider = "asterisk"
 	c.Actions.DryRun = true
 	c.Actions.RequireSigned = true
 	c.Actions.MaxBlockedIPs = 5000

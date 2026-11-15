@@ -77,6 +77,7 @@ public sealed class RuleEngineService(
                     MailQueueGrowthRule queue => queue.Evaluate(evt, await ReadPreviousMailQueueAsync(db, evt, ct)),
                     WebTrafficRule web when evt.AssetId.HasValue && WebTrafficSample.Read(evt) is not null =>
                         web.Evaluate(evt, await ReadWebHistoryAsync(db, evt, ct), await HasMailCampaignAsync(db, evt, ct)),
+                    TollFraudRule toll => await EvaluateTollFraudAsync(db, evt, organization, toll, ct),
                     _ => Evaluate(rule, evt, organization)
                 };
                 if (match is null) continue;
@@ -120,6 +121,40 @@ public sealed class RuleEngineService(
             }
             await delivery.AcknowledgeAsync(ct);
         }
+    }
+
+    private static async Task<RuleMatch?> EvaluateTollFraudAsync(KellaDbContext db, KellaEvent evt,
+        Organization organization, TollFraudRule rule, CancellationToken ct)
+    {
+        if (evt.AssetId is not Guid asset || evt.Attrs.GetValueOrDefault("direction") != "outbound" ||
+            !evt.Attrs.TryGetValue("trunk", out _) || evt.Attrs.GetValueOrDefault("destination") is not { } destination) return null;
+        var prefix = $"voice.trunk:{asset:N}:";
+        bool Matches(string key) => (organization.Settings.GetValueOrDefault(prefix + key) ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Any(candidate => destination.StartsWith(candidate, StringComparison.Ordinal));
+        if (Matches("allowed-prefixes")) return null;
+        if (Matches("high-risk-prefixes")) return rule.Evaluate(evt, destination, 1, null, true);
+        if (!organization.Settings.ContainsKey(prefix + "allowed-prefixes")) return null;
+
+        var current = evt.Ts;
+        var priorDaySlots = Enumerable.Range(1, 7).Select(day => current.AddDays(-day)).ToArray();
+        var scoped = db.Events.AsNoTracking().Where(e => e.ServerId == evt.ServerId && e.AssetId == asset &&
+            e.TenantId == evt.TenantId && e.WorkspaceId == evt.WorkspaceId && e.Type == EventTypes.VoiceCallStarted);
+        async Task<int?> SlotCount(DateTimeOffset end)
+        {
+            var events = await scoped.Where(e => e.Ts > end.AddMinutes(-15) && e.Ts <= end && e.Id != evt.Id)
+                .Select(e => e.Attrs).Take(2001).ToListAsync(ct);
+            if (events.Count > 2000) return null;
+            return events.Count(attrs => attrs.GetValueOrDefault("direction") == "outbound" &&
+                attrs.GetValueOrDefault("destination") == destination);
+        }
+        var previous = new List<int>(7);
+        foreach (var end in priorDaySlots)
+        {
+            var count = await SlotCount(end);
+            if (count is > 0) previous.Add(count.Value);
+        }
+        if (previous.Count < 3 || await SlotCount(current) is not int recent) return null;
+        return rule.Evaluate(evt, destination, recent + 1, previous.Max(), false);
     }
 
 
@@ -235,8 +270,13 @@ public sealed class RuleEngineService(
         }
     }
 
-    private static RuleMatch? Evaluate(IRule rule, KellaEvent evt, Organization organization) =>
-        rule is SshBruteForceRule ssh ? ssh.Evaluate(evt, RulePolicy.SshParameters(organization.Settings)) : rule.Evaluate(evt);
+    private static RuleMatch? Evaluate(IRule rule, KellaEvent evt, Organization organization)
+    {
+        if (rule is SipBruteForceRule && System.Net.IPAddress.TryParse(evt.SourceIp, out var source)
+            && OrganizationIpAllowlist.Contains(OrganizationIpAllowlist.Read(organization.Settings), source)) return null;
+        return rule is SshBruteForceRule ssh
+            ? ssh.Evaluate(evt, RulePolicy.SshParameters(organization.Settings)) : rule.Evaluate(evt);
+    }
 
     public Task PersistMatchAsync(KellaEvent evt, RuleMatch match, CancellationToken ct = default) =>
         PersistAsync(evt, match, ct);

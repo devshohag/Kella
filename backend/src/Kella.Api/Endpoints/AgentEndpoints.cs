@@ -137,6 +137,7 @@ public static class AgentEndpoints
             !Enum.TryParse<Severity>(e.Severity, true, out var severity) || !Enum.IsDefined(severity) ||
             (e.SourceIp is not null && !System.Net.IPAddress.TryParse(e.SourceIp, out _)) ||
             (e.Type == EventTypes.FileChanged && !ValidFileChange(e.Attrs)) ||
+            (e.Module == Modules.Voice && !ValidVoiceEvent(e)) ||
             (e.Module == "web" && e.SourceIp is not null) ||
             (e.Attrs is not null && (e.Attrs.Count > 64 || e.Attrs.Any(a => a.Key.Length > 128 || a.Value is null || a.Value.Length > 4096)))))
             return Results.Problem("The batch contains an invalid event.", statusCode: 400);
@@ -201,6 +202,30 @@ public static class AgentEndpoints
         attrs.GetValueOrDefault("previousMode") is { Length: > 0 and <= 32 } &&
         attrs.GetValueOrDefault("mode") is { Length: > 0 and <= 32 };
 
+    private static bool ValidVoiceEvent(AgentEventDto value)
+    {
+        if (value.Attrs is not { } attrs || attrs.Values.Any(v => v is null)) return false;
+        bool Identifier(string key) => attrs.GetValueOrDefault(key) is { Length: > 0 and <= 64 } id &&
+            char.IsAsciiLetterOrDigit(id[0]) && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
+        if (attrs.ContainsKey("trunk") && !Identifier("trunk")) return false;
+        if (value.Type is EventTypes.VoiceSipAuthFailed or EventTypes.VoiceSipAuthSucceeded)
+            return value.SourceIp is not null && (!attrs.ContainsKey("user") || Identifier("user")) &&
+                attrs.All(a => a.Key is "trunk" or "user" || a.Key == "service" && a.Value is "asterisk-pjsip" or "freeswitch-sofia" ||
+                    a.Key == "userAgent" && a.Value.Length <= 128 && !a.Value.Any(char.IsControl));
+        if (value.SourceIp is not null || !Identifier("trunk") ||
+            (attrs.TryGetValue("callId", out var callId) && (callId.Length != 64 || !callId.All(char.IsAsciiHexDigit))) ||
+            attrs.GetValueOrDefault("direction") is not ("inbound" or "outbound")) return false;
+        return value.Type switch
+        {
+            EventTypes.VoiceCallStarted => attrs.All(a => a.Key is "trunk" or "callId" or "direction" ||
+                a.Key == "destination" && VoiceEndpoints.DestinationPrefix().IsMatch(a.Value)),
+            EventTypes.VoiceCallEnded => attrs.ContainsKey("callId") &&
+                attrs.All(a => a.Key is "trunk" or "callId" or "direction" ||
+                    a.Key == "outcome" && a.Value is "answered" or "busy" or "failed" or "no-answer" or "unknown"),
+            _ => false
+        };
+    }
+
     // Wire IDs can be ULIDs or agent-generated hex. Preserve their identity across retried batches.
     private static Guid EventIdentity(Guid serverId, string id)
     {
@@ -231,10 +256,10 @@ public static class AgentEndpoints
             if (ActionPause.IsPaused(policy))
                 eligible = eligible.Where(c => db.Actions.Any(a => a.Id == c.ActionId &&
                     (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp ||
-                        a.Kind == ActionKinds.RestoreSiteCpu || a.Kind == ActionKinds.RunCheck)));
+                        a.Kind == ActionKinds.RestoreSiteCpu || a.Kind == ActionKinds.RestoreVoiceTrunk || a.Kind == ActionKinds.RunCheck)));
             var recoveryIds = db.Actions.Where(a => a.ServerId == server.Id &&
                 (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp ||
-                    a.Kind == ActionKinds.RestoreSiteCpu)).Select(a => a.Id);
+                    a.Kind == ActionKinds.RestoreSiteCpu || a.Kind == ActionKinds.RestoreVoiceTrunk)).Select(a => a.Id);
             var queued = await eligible.OrderByDescending(c => recoveryIds.Contains(c.ActionId))
                 .ThenBy(c => c.CreatedAt).ThenBy(c => c.Id).Take(50).ToListAsync(ct);
 
@@ -266,7 +291,8 @@ public static class AgentEndpoints
                     command.Status = "expired";
                     continue;
                 }
-                if (payload.Kind is ActionKinds.CapSiteCpu or ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile)
+                if (payload.Kind is ActionKinds.CapSiteCpu or ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile or
+                    ActionKinds.RestrictVoiceTrunk or ActionKinds.RestoreVoiceTrunk)
                 {
                     var action = await db.Actions.AsNoTracking().SingleOrDefaultAsync(a => a.Id == command.ActionId &&
                         a.ServerId == server.Id && a.Kind == payload.Kind, ct);

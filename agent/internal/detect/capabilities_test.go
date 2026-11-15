@@ -38,7 +38,7 @@ func TestNftCapabilityChecksBothSetsAndClassifiesFailures(t *testing.T) {
 func TestServiceCapabilitiesReportsVersionAndUnsupportedProbes(t *testing.T) {
 	facts := map[string]string{}
 	calls := 0
-	addServiceCapabilities(context.Background(), facts, []string{"nginx", "asterisk"}, func(_ context.Context, spec serviceProbe) (string, string) {
+	addServiceCapabilities(context.Background(), facts, []string{"nginx", "kamailio"}, func(_ context.Context, spec serviceProbe) (string, string) {
 		calls++
 		if spec.binary != "nginx" || len(spec.args) != 1 || spec.args[0] != "-v" {
 			t.Fatalf("unexpected probe: %+v", spec)
@@ -46,8 +46,20 @@ func TestServiceCapabilitiesReportsVersionAndUnsupportedProbes(t *testing.T) {
 		return "1.26.3", "available"
 	})
 	if calls != 1 || facts["version.nginx"] != "1.26.3" || facts["service.nginx.version_probe"] != "available" ||
-		facts["service.asterisk.version_probe"] != "unsupported" || facts["service.asterisk.config_file"] != "unsupported" {
+		facts["service.kamailio.version_probe"] != "unsupported" || facts["service.kamailio.config_file"] != "unsupported" {
 		t.Fatalf("unexpected capability report: %v", facts)
+	}
+}
+
+func TestVoiceVersionProbeOutput(t *testing.T) {
+	for output, want := range map[string]string{
+		"Asterisk 20.21.0\n": "20.21.0",
+		"FreeSWITCH version: 1.11.3-release-33213556856-ef32e20529~64bit (-release 64bit)\n": "1.11.3-release-33213556856-ef32e20529~64bit",
+	} {
+		version, status := parseProbeVersion(output)
+		if version != want || status != "available" {
+			t.Errorf("got %q, %s, want %q, available", version, status, want)
+		}
 	}
 }
 

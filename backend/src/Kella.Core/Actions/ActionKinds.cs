@@ -13,6 +13,8 @@ public static class ActionKinds
     public const string RestoreSiteCpu = "restore_site_cpu";
     public const string QuarantineSiteFile = "quarantine_site_file";
     public const string RestoreSiteFile = "restore_site_file";
+    public const string RestrictVoiceTrunk = "restrict_voice_trunk";
+    public const string RestoreVoiceTrunk = "restore_voice_trunk";
     public const string EnableSiteWaf = "enable_site_waf";
     public const string DisableSiteWaf = "disable_site_waf";
     public const string RunCheck = "run_check";
@@ -20,6 +22,6 @@ public static class ActionKinds
     public static readonly IReadOnlySet<string> All = new HashSet<string>
     {
         BlockIp, UnblockIp, HoldSender, ReleaseSender, ResetMailboxPassword, DeleteHeldMessages, CapSiteCpu, RestoreSiteCpu,
-        QuarantineSiteFile, RestoreSiteFile, RunCheck,
+        QuarantineSiteFile, RestoreSiteFile, RestrictVoiceTrunk, RestoreVoiceTrunk, RunCheck,
     };
 }

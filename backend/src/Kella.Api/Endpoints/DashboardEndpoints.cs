@@ -209,11 +209,14 @@ public static class DashboardEndpoints
             // Related timeline events: events matching server/tenant and time window around incident
             var since = inc.OpenedAt.AddMinutes(-30);
             var until = (inc.ResolvedAt ?? DateTimeOffset.UtcNow).AddMinutes(15);
-            var webSiteId = ActionPreconditions.TryWebSiteId(inc.Type, WebTrafficRule.RuleCode, out var siteId) ||
-                ActionPreconditions.TryWebSiteId(inc.Type, WebMalwareRule.RuleCode, out siteId) ? siteId : (Guid?)null;
+            var webSiteId = ActionPreconditions.TryIncidentAssetId(inc.Type, WebTrafficRule.RuleCode, out var siteId) ||
+                ActionPreconditions.TryIncidentAssetId(inc.Type, WebMalwareRule.RuleCode, out siteId) ? siteId : (Guid?)null;
+            var voiceTrunkId = ActionPreconditions.TryIncidentAssetId(inc.Type, TollFraudRule.RuleCode, out var trunkId) ||
+                ActionPreconditions.TryIncidentAssetId(inc.Type, SipBruteForceRule.RuleCode, out trunkId) ? trunkId : (Guid?)null;
+            var incidentAsset = webSiteId ?? voiceTrunkId;
             var events = await db.Events
                 .Where(e => e.ServerId == inc.ServerId && e.TenantId == inc.TenantId && e.WorkspaceId == inc.WorkspaceId && e.Ts >= since && e.Ts <= until)
-                .Where(e => !webSiteId.HasValue || e.AssetId == webSiteId)
+                .Where(e => !incidentAsset.HasValue || e.AssetId == incidentAsset)
                 .OrderByDescending(e => e.Ts)
                 .Take(50)
                 .Select(e => new { e.Id, e.Ts, e.Module, e.Type, e.Severity, e.SourceIp, e.Attrs })
@@ -223,10 +226,12 @@ public static class DashboardEndpoints
                     ActionKinds.HoldSender or ActionKinds.ReleaseSender or
                     ActionKinds.ResetMailboxPassword or ActionKinds.DeleteHeldMessages or
                     ActionKinds.CapSiteCpu or ActionKinds.RestoreSiteCpu or ActionKinds.EnableSiteWaf or ActionKinds.DisableSiteWaf or
-                    ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile)
+                    ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile or ActionKinds.RestrictVoiceTrunk or
+                    ActionKinds.RestoreVoiceTrunk)
                 .ToDictionary(a => a.Id, a => ReadCommandResult(a.ResultJson));
             return Results.Ok(new { incident = ToListItem(inc), inc.Summary, findings, actions, actionResults, events,
-                webSiteId = inc.Type.StartsWith("web.spike:", StringComparison.Ordinal) ? webSiteId : null });
+                webSiteId = inc.Type.StartsWith("web.spike:", StringComparison.Ordinal) ? webSiteId : null,
+                voiceTrunkId = inc.Type.StartsWith("voice.toll_fraud:", StringComparison.Ordinal) ? voiceTrunkId : null });
         }).WithMetadata(new ScopedDashboardRead());
 
         writes.MapPost("/incidents/{id:guid}/site-waf", async (Guid id, SiteWafRequest request,

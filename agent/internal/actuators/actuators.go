@@ -57,6 +57,7 @@ type Runner struct {
 	CheckSenderAccess func(context.Context, string) error
 	ResetMailbox      func(context.Context, string) error
 	SiteCPUUnits      map[string]string
+	VoiceTrunks       map[string]bool
 	SiteScanRoots     map[string]string
 	StateDir          string
 }
@@ -181,6 +182,10 @@ func (r *Runner) Execute(ctx context.Context, c model.Command) (string, error) {
 		return r.moveSiteFile(ctx, c.Params, false)
 	case "restore_site_file":
 		return r.moveSiteFile(ctx, c.Params, true)
+	case "restrict_voice_trunk":
+		return r.changeVoiceTrunk(ctx, c.Params, false)
+	case "restore_voice_trunk":
+		return r.changeVoiceTrunk(ctx, c.Params, true)
 	default:
 		return "", ErrUnknownKind
 	}

@@ -53,6 +53,10 @@ func New(cfg *config.Config) (*Agent, error) {
 	runner.AllowlistPath = "/etc/kella/allowlist"
 	runner.MaxBlockedIPs = cfg.Actions.MaxBlockedIPs
 	runner.SiteCPUUnits = make(map[string]string)
+	runner.VoiceTrunks = make(map[string]bool)
+	for _, trunk := range cfg.Voice.RestrictTrunks {
+		runner.VoiceTrunks[trunk] = true
+	}
 	runner.SiteScanRoots = make(map[string]string)
 	runner.StateDir = cfg.StatePath
 	for _, site := range cfg.WebSites {
@@ -122,6 +126,30 @@ func (a *Agent) Run(ctx context.Context) error {
 		start(func(ctx context.Context) { a.followWebLog(ctx, site) })
 	}
 	start(a.scanWebSites)
+	location := time.Local
+	if a.cfg.Voice.Timezone != "" {
+		if zone, err := time.LoadLocation(a.cfg.Voice.Timezone); err == nil {
+			location = zone
+		}
+	}
+	trunks := make(map[string]bool, len(a.cfg.Voice.Trunks))
+	for _, trunk := range a.cfg.Voice.Trunks {
+		trunks[trunk] = true
+	}
+	if a.cfg.Voice.Provider == "freeswitch" {
+		start(func(ctx context.Context) { a.followFreeSwitch(ctx, trunks) })
+	} else {
+		start(func(ctx context.Context) {
+			a.followLog(ctx, a.cfg.Voice.SecurityLog, func(line string, _ time.Time) *model.Event {
+				return parsers.ParseAsteriskSecurity(line, location, a.cfg.Voice.Accounts)
+			})
+		})
+		start(func(ctx context.Context) {
+			a.followLog(ctx, a.cfg.Voice.CallLog, func(line string, _ time.Time) *model.Event {
+				return parsers.ParseAsteriskCEL(line, location, trunks)
+			})
+		})
+	}
 
 	<-ctx.Done()
 	wg.Wait()
@@ -173,6 +201,8 @@ func (a *Agent) ensureEnrolled(ctx context.Context) error {
 func (a *Agent) reportFacts(ctx context.Context) {
 	d, g := detect.Run("/proc")
 	capabilities := detect.Capabilities(ctx, d, "/proc", a.authLog, a.mailLog, a.runner.SenderAccessPath, a.cfg.Actions.DryRun, len(a.runner.PublicKey) != 0)
+	detect.AddVoiceCapabilities(capabilities, d, a.cfg.Voice.Provider, a.cfg.Voice.SecurityLog, a.cfg.Voice.CallLog,
+		a.cfg.Voice.EventSocketPort != 0, len(a.runner.VoiceTrunks) > 0 && !a.runner.DryRun && len(a.runner.PublicKey) != 0)
 	if err := a.api.PutFacts(ctx, model.Facts{Detected: d, Guards: g, Capabilities: capabilities}); err != nil {
 		slog.Warn("report facts", "err", err)
 		return

@@ -196,6 +196,7 @@ app.MapDashboardEndpoints(requireAuth: !devBypass);
 app.MapTenantEndpoints(requireAuth: !devBypass);
 app.MapOwnershipEndpoints(requireAuth: !devBypass);
 app.MapGuardEndpoints(requireAuth: !devBypass);
+app.MapVoiceEndpoints();
 app.MapWebhookEndpoints();
 app.MapProcessingEndpoints();
 app.MapAgentCredentialEndpoints();

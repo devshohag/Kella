@@ -177,8 +177,10 @@ Existing event contracts to retain as their collectors are completed in ROADMAP 
 | `web.request_summary` | web | `site, rpm, status5xx, uniqueIps, topPaths[]` (1-minute rollups, not raw requests) |
 | `web.source_status` | web | `site, service, status, cpuConfigured` |
 | `web.malware_scan` | web | `site, scanner, status, path?, sha256?` |
-| `voice.sip_auth_failed` | voice | `user, userAgent` |
-| `voice.call_started` | voice | `trunk, destination, direction` |
+| `voice.sip_auth_failed` | voice | `user?, userAgent?, trunk?, service?` |
+| `voice.sip_auth_succeeded` | voice | `user?, trunk?, service` |
+| `voice.call_started` | voice | `trunk, destination?, direction, callId?` |
+| `voice.call_ended` | voice | `trunk, direction, callId, outcome?` |
 
 Raw logs never leave the server in this scope. The agent parses locally and sends normalized events or bounded rollups.
 
@@ -237,6 +239,8 @@ The Linux agent records a command claim under its configured state directory bef
 | `delete_held_messages {sender, queueId}` | purge one exact long queue ID from the Postfix hold queue after matching its envelope sender | — |
 | `cap_site_cpu {site, pct}` | systemd slice `CPUQuota` for the site's php-fpm pool | yes |
 | `restore_site_cpu {site, pct}` | clear the approved runtime quota when the dedicated unit still has the recorded cap | — |
+| `restrict_voice_trunk {trunk, controlId}` | set one Asterisk AstDB key used by an opt-in outbound dialplan guard | yes |
+| `restore_voice_trunk {trunk, controlId}` | clear that exact key if it still belongs to the original restriction | — |
 | `quarantine_site_file {site, path, sha256}` | reconfirm and move a file from the configured scan root to local quarantine | yes |
 | `restore_site_file {site, path, sha256}` | restore a quarantined file to its original path after explicit approval | — |
 | `run_check {name}` | built-in diagnostic (e.g. `postqueue -p` summary) | — |
@@ -273,8 +277,18 @@ Rules are C# classes implementing `IRule` in `Kella.Core/Rules`. Params are over
 | `server.down` | no heartbeat | 3 min | down | alert all channels |
 | `server.service_down` | service stopped | 1 min | critical | alert |
 | `web.spike` | site rpm vs. 7-day same-hour baseline | > 5× | warning | run classifier (§10) |
-| `voice.sip_bruteforce` | `voice.sip_auth_failed` per IP / 5 min | ≥ 20 | warning | auto `block_ip 24h` |
+| `voice.sip_bruteforce` | `voice.sip_auth_failed` per server, trunk and IP / 5 min | ≥ 20 | warning | approval: `block_ip 24h` for mapped trunks |
 | `voice.toll_fraud` | international calls per trunk / 15 min vs. baseline, or destination in high-risk prefix list | > 10× or any high-risk | critical | approval: block trunk outbound |
+
+### 9.1 Voice Guard setup and evidence
+
+Map each trunk as a `SipTrunk` asset on its reporting server. Agent YAML uses `voice.provider`, `voice.trunks`, and optional `voice.accounts` to map known authentication accounts to exact trunk keys.
+
+- For Asterisk, use `provider: asterisk`, `securityLog` for a dedicated PJSIP SECURITY log, `callLog` for dedicated CEL CSV, and `timezone` if timestamps lack offsets. In `cel_custom.conf` use five CSV-quoted fields in order: event type, user-defined type, event time, `CHANNEL(uniqueid)`, and event-extra JSON. Enable the CEL `USER_DEFINED` event. Emit `KELLA_START` and `KELLA_END` on the same channel for this trunk. The extra string is `trunk|inbound-or-outbound|prefix-or-unknown` on start and `trunk|direction|outcome` on end. Outcomes are `answered`, `busy`, `no-answer`, `failed`, or `unknown`. The checked-in Asterisk fixture shows the exact CSV mapping and guard pattern.
+- For FreeSWITCH, configure `provider: freeswitch` and `eventSocketPort` with an Event Socket listener bound to IPv4 loopback. Set `KELLA_FREESWITCH_EVENT_PASSWORD` in the agent service environment. The agent subscribes to bridge execution, hangup completion and Sofia registration failures. Explicit dialplan variables `kella_trunk`, `kella_direction` and optional `kella_destination_prefix` identify the tracked channel. Registration successes require positive authentication evidence before Kella can record them. FreeSWITCH trunk mutations are unsupported. Kamailio reports an unsupported source.
+- Call events carry an opaque call ID and optional configured destination prefix of up to four digits after `+`. Use country or region prefixes only. The collector projects approved fields and keeps full numbers, audio, SIP credentials and raw log lines local. Peak concurrency is measured from matched call intervals in the displayed sample.
+- Owners/Admins set allowed and high-risk prefixes on each trunk. Allowed prefixes take precedence. The volume branch compares the preceding 15 minutes with the corresponding windows from the prior seven days, with at least three nonempty historical intervals and five recent calls. The worker respects the organization IP allowlist before evaluating SIP abuse. The default SIP threshold and window can be configured through `KELLA__Voice__SipFailureThreshold` and `KELLA__Voice__SipWindowMinutes`.
+- Asterisk restriction uses `voice.restrictTrunks` as an explicit opt-in. Load a `kella-guard-<trunk>` context with extension `s` as in the fixture and invoke it before dialing that trunk. Agent-side control verifies the active context, applies the AstDB key and confirms the result. This gates new outbound calls through that context. Restore verifies the original control ID and leaves other trunk keys intact. Validate routing on the actual PBX before enabling production restrictions.
 
 Baselines: compute per entity (mailbox, site, trunk) in the Signal Aggregator; store rolling hourly percentiles in Postgres table `baselines(entity_kind, entity_id, hour_of_week, p50, p95, updated_at)`. Until 24 h of data exist, use fixed thresholds only.
 

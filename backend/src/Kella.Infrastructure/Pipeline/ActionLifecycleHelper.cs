@@ -15,6 +15,12 @@ public static class ActionLifecycleHelper
     {
         action.Status = ActionStatus.Succeeded;
         action.ExecutedAt = DateTimeOffset.UtcNow;
+        if (action.Kind == ActionKinds.RestoreVoiceTrunk && Guid.TryParse(action.Params.GetValueOrDefault("controlId"), out var restriction))
+        {
+            var previous = await db.Actions.SingleOrDefaultAsync(a => a.Id == restriction && a.IncidentId == action.IncidentId &&
+                a.ServerId == action.ServerId && a.Kind == ActionKinds.RestrictVoiceTrunk && a.Status == ActionStatus.Succeeded, ct);
+            if (previous is not null) previous.Status = ActionStatus.Reverted;
+        }
 
         if (action.Kind is ActionKinds.UnblockIp or ActionKinds.RestoreSiteCpu or ActionKinds.RestoreSiteFile &&
             action.Params.TryGetValue("revertsActionId", out var raw) &&

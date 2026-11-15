@@ -57,6 +57,10 @@ export function IncidentDetail() {
     mutationFn: ({ assetId, mode }: { assetId: string; mode: string }) => api.requestSiteWaf(id, assetId, mode),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
   })
+  const voice = useMutation({
+    mutationFn: (actionId?: string) => actionId ? api.requestVoiceRestore(actionId) : api.requestVoiceRestriction(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
+  })
   const siteFile = useMutation({
     mutationFn: ({ target, restore }: { target: string; restore: boolean }) => api.requestSiteFileAction(target, restore),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
@@ -100,6 +104,9 @@ export function IncidentDetail() {
           <button className="btn" disabled={waf.isPending} onClick={() => waf.mutate({ assetId: data.webSiteId!, mode: 'rate-limit' })}>Request Cloudflare rate limit</button>
           {waf.error && <p role="alert">{waf.error.message}</p>}
         </div>}
+        {data.voiceTrunkId && data.incident.status !== 'Resolved' && canAudit &&
+          <button className="btn" disabled={voice.isPending} onClick={() => voice.mutate(undefined)}>Request outbound restriction</button>}
+        {voice.error && <p role="alert">{voice.error.message}</p>}
       </div>
 
       {/* Impact & Scope Highlights */}
@@ -277,6 +284,8 @@ export function IncidentDetail() {
                         <button className="btn" onClick={() => release.mutate({ id: a.id, kind: a.kind })}
                           disabled={!canRespond || release.isPending}>Restore CPU quota</button>
                       )}
+                      {a.kind === 'restrict_voice_trunk' && a.status === 'Succeeded' && canAudit &&
+                        <button className="btn" disabled={voice.isPending} onClick={() => voice.mutate(a.id)}>Request trunk restore</button>}
                       {a.kind === 'quarantine_site_file' && a.status === 'Succeeded' && canAudit && (
                         <button className="btn" disabled={siteFile.isPending}
                           onClick={() => siteFile.mutate({ target: a.id, restore: true })}>Request file restore</button>

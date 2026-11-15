@@ -4,6 +4,30 @@ import { Link } from 'react-router-dom'
 import { api, severityClass, timeAgo } from '../api'
 import styles from './Management.module.css'
 
+function VoicePrefixes({ id }: { id: string }) {
+  const client = useQueryClient()
+  const query = useQuery({ queryKey: ['voicePrefixes', id], queryFn: () => api.voicePrefixes(id) })
+  const [allowed, setAllowed] = useState<string | null>(null)
+  const [highRisk, setHighRisk] = useState<string | null>(null)
+  const parse = (value: string) => value.split(/[\s,]+/).filter(Boolean)
+  const save = useMutation({
+    mutationFn: () => api.saveVoicePrefixes(id, parse(allowed ?? query.data?.allowed.join(', ') ?? ''),
+      parse(highRisk ?? query.data?.highRisk.join(', ') ?? '')),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['voicePrefixes', id] })
+      setAllowed(null)
+      setHighRisk(null)
+    },
+  })
+  return <form onSubmit={event => { event.preventDefault(); save.mutate() }}>
+    <label>Allowed prefixes <input disabled={!query.data} value={allowed ?? query.data?.allowed.join(', ') ?? ''}
+      onChange={event => setAllowed(event.target.value)} placeholder="+880" /></label>
+    <label>High-risk prefixes <input disabled={!query.data} value={highRisk ?? query.data?.highRisk.join(', ') ?? ''}
+      onChange={event => setHighRisk(event.target.value)} /></label>
+    <button className="btn" disabled={!query.data || save.isPending}>Save prefix policy</button>
+    {(query.error ?? save.error) && <p role="alert">{(query.error ?? save.error)?.message}</p>}
+  </form>
+}
 function ConfirmMailCampaign() {
   const workspaces = useQuery({ queryKey: ['workspaces'], queryFn: api.workspaces })
   const tenants = useQuery({ queryKey: ['tenants'], queryFn: api.tenants })
@@ -52,7 +76,7 @@ function MailSendingIp({ id, address, canEdit }: { id: string; address?: string 
 
 export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
   const query = useQuery({ queryKey: ['guard', module], queryFn: () => api.guard(module), refetchInterval: 15_000 })
-  const session = useQuery({ queryKey: ['me'], queryFn: api.me, enabled: module === 'mail' })
+  const session = useQuery({ queryKey: ['me'], queryFn: api.me, enabled: module === 'mail' || module === 'voice' })
   const canEditMail = session.data?.role === 'Owner' || session.data?.role === 'Admin'
   const title = { mail: 'Mail Guard', web: 'Web Guard', voice: 'Voice Guard' }[module]
   const data = query.data
@@ -62,6 +86,38 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
     {query.error && <p className="error">{query.error.message}</p>}{query.isPending && <p className="cap">Loading activity…</p>}
     {data && <>
       <section className={`panel ${styles.stats}`}><div><strong>{data.servers.length}</strong>Servers with detected services</div><div><strong>{data.assets.length}</strong>Mapped assets</div><div><strong>{data.incidents.length}</strong>Active incidents</div></section>
+      {module === 'voice' && <>
+        {!data.restricted && <section className="panel"><h2>PBX sources</h2>
+          {!data.servers.length && <p className="empty">No reporting PBX servers.</p>}
+          <table><thead><tr><th>Server</th><th>PBX</th><th>SIP security log</th><th>Call event log</th>
+            <th>Event socket configuration</th><th>Trunk control</th></tr></thead>
+            <tbody>{data.servers.map(server => <tr key={server.id}>
+              <td>{server.name}</td><td>{server.voiceSetup?.detected.filter(name => ['asterisk', 'freeswitch', 'kamailio'].includes(name)).join(', ') || '—'}
+                {server.voiceSetup?.version ? ` · ${server.voiceSetup.version}` : ''}</td>
+              <td>{server.voiceSetup?.securityLog ?? 'Unverified'}</td><td>{server.voiceSetup?.callLog ?? 'Unverified'}</td>
+              <td>{server.voiceSetup?.eventSocket ?? '—'}</td>
+              <td>{server.voiceSetup?.trunkControl ?? 'Unverified'}</td>
+            </tr>)}</tbody>
+          </table>
+        </section>}
+        <section className={`panel ${styles.scroll}`}><h2>Trunk activity</h2>
+          {!data.restricted && <Link to="/tenants">Map trunks to customers</Link>}
+          {!data.voiceTrunks.length && <p className="empty">No mapped trunks.</p>}
+          <table><thead><tr><th>Trunk</th><th>Customer</th><th>Observed starts</th><th>Observed ends</th><th>Starts without an observed end</th>
+            <th>Peak concurrency from matched calls</th><th>Last call event</th><th>Recorded restriction</th></tr></thead>
+            <tbody>{data.voiceTrunks.map(trunk => <tr key={trunk.id}>
+              <td>{trunk.identifier}</td><td>{data.customers.find(customer => customer.id === trunk.tenantId)?.name ?? 'Unassigned'}</td>
+              <td>{trunk.observedStarts}</td><td>{trunk.observedEnds}</td><td>{trunk.unmatchedStarts}</td><td>{trunk.peakMatchedConcurrency}</td>
+              <td>{trunk.lastActivity ? timeAgo(trunk.lastActivity) : 'No observations'}</td>
+              <td>{trunk.hasRecordedRestriction ? 'Active' : 'None recorded'}</td>
+            </tr>)}</tbody>
+          </table>
+          {data.voiceTrunks.some(trunk => trunk.capped) && <p className="cap">Activity shows the latest 2,000 call events.</p>}
+          {canEditMail && data.voiceTrunks.map(trunk => <details key={trunk.id}>
+            <summary>Destination policy for {trunk.identifier}</summary><VoicePrefixes id={trunk.id} />
+          </details>)}
+        </section>
+      </>}
       {module === 'web' && <section className={`panel ${styles.scroll}`}>
         <h2>Monitored sites</h2>
         {!data.restricted && <Link to="/tenants">Map sites to customers</Link>}
@@ -109,7 +165,7 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
       </section>
       <section className="panel"><h2>Active incidents</h2>{!data.incidents.length && <p className="empty">No active incidents.</p>}<table><tbody>{data.incidents.map(i => <tr key={i.id}><td><Link to={`/incidents/${i.id}`}>INC-{i.number}</Link></td><td>{i.title}</td><td><span className={`pill ${severityClass[i.severity]}`}>{i.severity}</span></td><td>{i.status}</td></tr>)}</tbody></table></section>
       {module === 'mail' && canEditMail && !data.restricted && <ConfirmMailCampaign />}
-      {module === 'mail' && data.pendingActions.length > 0 && <section className="panel">
+      {(module === 'mail' || module === 'voice') && data.pendingActions.length > 0 && <section className="panel">
         <h2>Pending approvals</h2>
         <table><thead><tr><th>Action</th><th>Requested</th></tr></thead><tbody>
           {data.pendingActions.map(action => <tr key={action.id}>

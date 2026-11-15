@@ -15,7 +15,7 @@ public static class EventAttribution
         {
             "mail" => (AssetKind.Mailbox, Value("sasl_username", "user", "sender", "mailbox")),
             "web" => (AssetKind.Site, Value("site")),
-            "voice" => (AssetKind.SipTrunk, Value("trunk", "user")),
+            "voice" => (AssetKind.SipTrunk, Value("trunk")),
             "database" => (AssetKind.Database, Value("database")),
             "container" => (AssetKind.Container, Value("container")),
             _ => (AssetKind.Domain, (string?)null),
@@ -28,13 +28,13 @@ public static class EventAttribution
             return matches.Count == 1 ? matches[0] : null;
         }
         var asset = Match(target.Item1, target.Item2);
-        if (asset is null && evt.Module != "web" && target.Item2 is { } identifier)
+        if (asset is null && evt.Module == "mail" && target.Item2 is { } identifier)
         {
             var domain = evt.Module == "mail" && identifier.Contains('@') ? identifier[(identifier.LastIndexOf('@') + 1)..]
                 : null;
             asset = Match(AssetKind.Domain, domain);
         }
-        if (evt.Module != "web") asset ??= Match(AssetKind.Domain, Value("domain"));
+        if (evt.Module is not ("web" or "voice")) asset ??= Match(AssetKind.Domain, Value("domain"));
         if (asset is null) return;
         evt.TenantId = asset.TenantId;
         evt.WorkspaceId = asset.WorkspaceId;

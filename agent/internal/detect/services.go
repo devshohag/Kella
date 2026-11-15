@@ -17,12 +17,14 @@ type serviceProbe struct {
 }
 
 var serviceProbes = map[string]serviceProbe{
-	"postfix": {"postconf", []string{"-h", "mail_version"}, "/etc/postfix/main.cf"},
-	"dovecot": {"dovecot", []string{"--version"}, "/etc/dovecot/dovecot.conf"},
-	"nginx":   {"nginx", []string{"-v"}, "/etc/nginx/nginx.conf"},
+	"postfix":    {"postconf", []string{"-h", "mail_version"}, "/etc/postfix/main.cf"},
+	"dovecot":    {"dovecot", []string{"--version"}, "/etc/dovecot/dovecot.conf"},
+	"nginx":      {"nginx", []string{"-v"}, "/etc/nginx/nginx.conf"},
+	"asterisk":   {"asterisk", []string{"-V"}, "/etc/asterisk/asterisk.conf"},
+	"freeswitch": {"freeswitch", []string{"-version"}, "/etc/freeswitch/freeswitch.xml"},
 }
 
-var versionPattern = regexp.MustCompile(`(?m)^(?:nginx version: nginx/)?([0-9]+\.[0-9]+(?:\.[0-9]+)?[A-Za-z0-9._+~-]*)(?:[ \t]|\r?$)`)
+var versionPattern = regexp.MustCompile(`(?m)^(?:nginx version: nginx/|Asterisk |FreeSWITCH version: )?([0-9]+\.[0-9]+(?:\.[0-9]+)?[A-Za-z0-9._+~-]*)(?:[ \t]|\r?$)`)
 
 func addServiceCapabilities(ctx context.Context, facts map[string]string, detected []string, probe func(context.Context, serviceProbe) (string, string)) {
 	for _, service := range detected {

@@ -83,6 +83,7 @@ export interface IncidentEvent {
 
 export interface IncidentDetail {
   webSiteId?: string | null
+  voiceTrunkId?: string | null
   incident: IncidentListItem
   summary: string
   findings: { id: string; ruleCode: string; title: string; evidence: Record<string, string>; firstSeen: string }[]
@@ -121,6 +122,9 @@ export interface GuardData {
   incidents: { id: string; number: number; title: string; severity: Severity; status: IncidentStatus }[]
   assets: Asset[]
   customers: Pick<Tenant, 'id' | 'name'>[]
+  voiceTrunks: { id: string; identifier: string; tenantId: string | null; serverId: string | null;
+    observedStarts: number; observedEnds: number; unmatchedStarts: number; peakMatchedConcurrency: number;
+    capped: boolean; lastActivity: string | null; hasRecordedRestriction: boolean }[]
   webSites: { id: string; identifier: string; tenantId: string | null; serverId: string | null;
     source: IncidentEvent | null; scan: IncidentEvent | null;
     traffic: Pick<IncidentEvent, 'ts' | 'attrs'>[]; wafModes: string[] }[]
@@ -138,7 +142,8 @@ export interface GuardData {
     smtpSendingIp?: string | null
     smtpBindV4: string | null
     smtpBindV6: string | null
-  } | null }[]
+  } | null; voiceSetup?: { detected: string[]; version: string | null; securityLog: string | null; callLog: string | null;
+    eventSocket: string | null; trunkControl: string | null } | null }[]
   reputation: { id: string; ip: string; listed: boolean; lastChecked: string; listedSince: string | null;
     returnCode: string | null; incidentId: string | null }[]
   queueHistory: { id: string; serverId: string; ts: string; attrs: Record<string, string> }[]
@@ -201,6 +206,13 @@ export const api = {
   createTenant: (input: { name: string; contactEmail: string }) => request<Tenant>('/api/tenants', { method: 'POST', body: JSON.stringify(input) }),
   addAsset: (input: { tenantId: string; serverId: string; kind: string; identifier: string }) => request<Asset>(`/api/tenants/${input.tenantId}/assets`, { method: 'POST', body: JSON.stringify(input) }),
   guard: (module: string) => request<GuardData>(`/api/guards/${module}`),
+  voicePrefixes: (id: string) => request<{ allowed: string[]; highRisk: string[] }>(`/api/guards/voice/trunks/${id}/prefixes`),
+  saveVoicePrefixes: (id: string, allowed: string[], highRisk: string[]) =>
+    request<void>(`/api/guards/voice/trunks/${id}/prefixes`, {
+      method: 'PUT', body: JSON.stringify({ allowed, highRisk }),
+    }),
+  requestVoiceRestriction: (id: string) => request<{ id: string }>(`/api/guards/voice/incidents/${id}/restrict`, { method: 'POST' }),
+  requestVoiceRestore: (id: string) => request<{ id: string }>(`/api/guards/voice/actions/${id}/request-restore`, { method: 'POST' }),
   alertSettings: () => request<AlertSettings>('/api/settings/alerts'),
   actionPolicy: () => request<{ paused: boolean }>('/api/settings/actions'),
   ipAllowlist: () => request<{ entries: string[] }>('/api/settings/actions/ip-allowlist'),

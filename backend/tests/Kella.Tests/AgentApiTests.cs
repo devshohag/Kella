@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Kella.Api;
+using Kella.Api.Auth;
 using Kella.Api.Endpoints;
 using Kella.Core.Domain;
 using Kella.Core.Actions;
@@ -42,6 +43,82 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", enrolled.AgentToken);
         client.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
         return (client, enrolled);
+    }
+
+    [Fact]
+    public async Task Voice_events_reach_exact_trunk_incidents_and_approved_restore()
+    {
+        var (agent, enrolled) = await EnrollAsync();
+        using var dashboard = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var orgId = await db.Servers.IgnoreQueryFilters().Where(s => s.Id == enrolled.ServerId)
+            .Select(s => s.OrganizationId).SingleAsync();
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(orgId);
+        var trunk = new Asset { OrganizationId = orgId, ServerId = enrolled.ServerId, Kind = AssetKind.SipTrunk, Identifier = "fixture" };
+        var otherTrunk = new Asset { OrganizationId = orgId, ServerId = enrolled.ServerId, Kind = AssetKind.SipTrunk, Identifier = "other" };
+        var user = new User { OrganizationId = orgId, Email = $"voice-{Guid.NewGuid():N}@example.test", Name = "Voice admin", Role = UserRole.Admin };
+        var tokens = scope.ServiceProvider.GetRequiredService<AuthTokens>();
+        var session = tokens.CreateSession(user);
+        db.AddRange(trunk, otherTrunk, user, session);
+        await db.SaveChangesAsync();
+        dashboard.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.CreateAccessToken(user, session));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var ct = timeout.Token;
+        using var policy = await dashboard.PutAsJsonAsync($"/api/guards/voice/trunks/{trunk.Id}/prefixes",
+            new VoicePrefixInput(["+880"], ["+999"]), ct);
+        Assert.Equal(HttpStatusCode.NoContent, policy.StatusCode);
+        var at = DateTimeOffset.UtcNow.AddSeconds(-5);
+        using var facts = await agent.PutAsJsonAsync("/api/agent/facts", new FactsRequest(["asterisk"], ["voice"],
+            new() { ["executor.voice_trunk"] = "available" }), ct);
+        facts.EnsureSuccessStatusCode();
+        var call = new string('a', 64);
+        var allowed = new string('b', 64);
+        var suspicious = Start("risky", trunk.Identifier, call, "+999");
+        List<AgentEventDto> events =
+        [
+            Start("allowed", trunk.Identifier, allowed, "+880"),
+            Start("other", otherTrunk.Identifier, allowed, "+999"),
+            suspicious, suspicious,
+            new("ended", at.AddSeconds(1), Modules.Voice, EventTypes.VoiceCallEnded, "info", null,
+                new() { ["trunk"] = trunk.Identifier, ["callId"] = call, ["direction"] = "outbound", ["outcome"] = "no-answer" })
+        ];
+        using var upload = await agent.PostAsJsonAsync("/api/agent/events", new EventBatch("test", enrolled.ServerId, at, events), ct);
+        upload.EnsureSuccessStatusCode();
+        while (!await db.Incidents.AnyAsync(i => i.ServerId == enrolled.ServerId && i.Subtype == TollFraudRule.RuleCode, ct))
+            await Task.Delay(25, ct);
+        var incident = await db.Incidents.AsNoTracking().SingleAsync(i => i.ServerId == enrolled.ServerId && i.Subtype == TollFraudRule.RuleCode, ct);
+        Assert.EndsWith(trunk.Id.ToString("N"), incident.Type);
+        var guard = await dashboard.GetFromJsonAsync<JsonElement>("/api/guards/voice", ct);
+        var activity = Assert.Single(guard.GetProperty("voiceTrunks").EnumerateArray(), item => item.GetProperty("id").GetGuid() == trunk.Id);
+        Assert.Equal(2, activity.GetProperty("observedStarts").GetInt32());
+        Assert.Equal(1, activity.GetProperty("observedEnds").GetInt32());
+        await Apply($"/api/guards/voice/incidents/{incident.Id}/restrict", ActionKinds.RestrictVoiceTrunk);
+        var restriction = await db.Actions.AsNoTracking().SingleAsync(a => a.IncidentId == incident.Id &&
+            a.Kind == ActionKinds.RestrictVoiceTrunk, ct);
+        await Apply($"/api/guards/voice/actions/{restriction.Id}/request-restore", ActionKinds.RestoreVoiceTrunk);
+        Assert.Equal(ActionStatus.Reverted, (await db.Actions.AsNoTracking().SingleAsync(a => a.Id == restriction.Id, ct)).Status);
+        var timeline = await dashboard.GetFromJsonAsync<JsonElement>($"/api/incidents/{incident.Id}", ct);
+        Assert.Contains("restore_voice_trunk complete", timeline.GetProperty("actionResults").GetRawText());
+        Assert.DoesNotContain(otherTrunk.Identifier, timeline.GetProperty("events").GetRawText());
+
+        AgentEventDto Start(string id, string identifier, string callId, string prefix) =>
+            new(id, at, Modules.Voice, EventTypes.VoiceCallStarted, "info", null,
+                new() { ["trunk"] = identifier, ["callId"] = callId, ["direction"] = "outbound", ["destination"] = prefix });
+        async Task Apply(string endpoint, string kind)
+        {
+            using var request = await dashboard.PostAsync(endpoint, null, ct);
+            request.EnsureSuccessStatusCode();
+            var actionId = (await request.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct)).GetProperty("id").GetGuid();
+            Assert.Empty((await agent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands", ct))!);
+            using var approved = await dashboard.PostAsync($"/api/actions/{actionId}/approve", null, ct);
+            Assert.Equal(HttpStatusCode.NoContent, approved.StatusCode);
+            var command = Assert.Single((await agent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands", ct))!);
+            Assert.Equal(kind, command.Kind);
+            Assert.Equal(trunk.Identifier, command.Params["trunk"]);
+            using var ack = await agent.PostAsJsonAsync($"/api/agent/commands/{command.Id}/ack", new CommandAck(true, $"{kind} complete"), ct);
+            Assert.Equal(HttpStatusCode.NoContent, ack.StatusCode);
+        }
     }
 
     [Fact]

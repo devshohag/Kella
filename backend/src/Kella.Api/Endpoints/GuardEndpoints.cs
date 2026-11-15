@@ -61,16 +61,16 @@ public static class GuardEndpoints
                     .OrderByDescending(e => e.Ts).Take(500)
                     .Select(e => new { e.Id, e.ServerId, e.Ts, e.Attrs }).ToListAsync(ct)
                 : [];
-            var pendingActions = module == "mail"
+            var pendingActions = module is "mail" or "voice"
                 ? await db.Actions.AsNoTracking().Where(a => a.Status == ActionStatus.PendingApproval &&
-                        db.Incidents.Any(i => i.Id == a.IncidentId && (i.Type == "mail" || i.Type.StartsWith("mail.")) &&
+                        db.Incidents.Any(i => i.Id == a.IncidentId && (i.Type == module || i.Type.StartsWith(module + ".")) &&
                             (!access.WorkspaceId.HasValue || i.WorkspaceId == access.WorkspaceId) &&
                             (!access.TenantId.HasValue || i.TenantId == access.TenantId)))
                     .OrderByDescending(a => a.CreatedAt).Take(50)
                     .Select(a => new { a.Id, a.IncidentId, a.Label, a.Kind, a.CreatedAt }).ToListAsync(ct)
                 : [];
             var customerIds = assets.Select(a => a.TenantId).Where(id => id.HasValue).Distinct().ToArray();
-            var customers = module is "mail" or "web" ? await db.Tenants.AsNoTracking().Where(t => customerIds.Contains(t.Id))
+            var customers = module is "mail" or "web" or "voice" ? await db.Tenants.AsNoTracking().Where(t => customerIds.Contains(t.Id))
                 .Select(t => new { t.Id, t.Name }).ToListAsync(ct) : [];
             var webSites = new List<object>();
             if (module == "web")
@@ -91,6 +91,46 @@ public static class GuardEndpoints
                     webSites.Add(new { site.Id, site.Identifier, site.TenantId, site.ServerId, source, scan, traffic, wafModes });
                 }
             }
+            var voiceTrunks = new List<object>();
+            if (module == "voice")
+            {
+                var assetIds = assets.Select(asset => asset.Id).ToArray();
+                var restrictions = await db.Actions.AsNoTracking().Where(a => a.Kind == ActionKinds.RestrictVoiceTrunk &&
+                    a.Status == ActionStatus.Succeeded && db.Incidents.Any(i => i.Id == a.IncidentId &&
+                        (!access.WorkspaceId.HasValue || i.WorkspaceId == access.WorkspaceId) &&
+                        (!access.TenantId.HasValue || i.TenantId == access.TenantId)))
+                    .Select(a => new { a.ServerId, a.Params }).ToListAsync(ct);
+                var restrictedTrunks = restrictions.Select(row => (row.ServerId, row.Params.GetValueOrDefault("trunk"))).ToHashSet();
+                var callRows = await db.Events.AsNoTracking().Where(e => e.AssetId != null && assetIds.Contains(e.AssetId.Value) &&
+                    (!access.WorkspaceId.HasValue || e.WorkspaceId == access.WorkspaceId) &&
+                    (!access.TenantId.HasValue || e.TenantId == access.TenantId) && e.Ts >= since &&
+                    (e.Type == EventTypes.VoiceCallStarted || e.Type == EventTypes.VoiceCallEnded))
+                    .OrderByDescending(e => e.Ts).Take(2001).ToListAsync(ct);
+                var perTrunk = callRows.Take(2000).ToLookup(e => e.AssetId);
+                foreach (var trunk in assets.OrderBy(a => a.Identifier).Take(100))
+                {
+                    var calls = perTrunk[trunk.Id].Where(e => e.ServerId == trunk.ServerId && e.WorkspaceId == trunk.WorkspaceId &&
+                        e.TenantId == trunk.TenantId).ToArray();
+                    var ended = calls.Where(e => e.Type == EventTypes.VoiceCallEnded)
+                        .Where(e => e.Attrs.ContainsKey("callId")).ToLookup(e => e.Attrs["callId"]);
+                    var started = calls.Where(e => e.Type == EventTypes.VoiceCallStarted).ToArray();
+                    var boundaries = started.Select(start => (Start: start.Ts,
+                            End: ended[start.Attrs.GetValueOrDefault("callId") ?? ""].Where(e => e.Ts >= start.Ts)
+                                .Select(e => (DateTimeOffset?)e.Ts).Min()))
+                        .Where(call => call.End > call.Start)
+                        .SelectMany(call => new[] { (At: call.Start, Change: 1), (At: call.End!.Value, Change: -1) });
+                    var peak = 0;
+                    var current = 0;
+                    foreach (var boundary in boundaries.OrderBy(b => b.At).ThenBy(b => b.Change))
+                        peak = Math.Max(peak, current += boundary.Change);
+                    voiceTrunks.Add(new { trunk.Id, trunk.Identifier, trunk.TenantId, trunk.ServerId,
+                        observedStarts = started.Length, observedEnds = ended.Count,
+                        unmatchedStarts = started.Count(e => e.Attrs.GetValueOrDefault("callId") is { } call && !ended.Contains(call)),
+                        peakMatchedConcurrency = peak,
+                        hasRecordedRestriction = trunk.ServerId is Guid serverId && restrictedTrunks.Contains((serverId, trunk.Identifier)),
+                        capped = callRows.Count > 2000, lastActivity = calls.FirstOrDefault()?.Ts });
+                }
+            }
             var authEvidence = module == "mail"
                 ? events.Where(e => ((e.Type is EventTypes.MailAuthFailed or EventTypes.MailAuthSucceeded) &&
                     !string.IsNullOrWhiteSpace(e.Attrs.GetValueOrDefault("user"))) ||
@@ -98,10 +138,18 @@ public static class GuardEndpoints
                     !string.IsNullOrWhiteSpace(e.Attrs.GetValueOrDefault("sasl_username"))))
                     .ToLookup(e => e.ServerId)
                 : null;
-            return Results.Ok(new { events, incidents, assets, customers, webSites, reputation, queueHistory, pendingActions, restricted = access.Restricted,
+            return Results.Ok(new { events, incidents, assets, customers, webSites, voiceTrunks, reputation, queueHistory, pendingActions, restricted = access.Restricted,
                 servers = servers.Where(s => s.Guards.Contains(module, StringComparer.OrdinalIgnoreCase)).Select(s => new
             {
                 s.Id, s.Name, s.Status,
+                voiceSetup = module == "voice" ? new
+                {
+                    s.Detected, version = s.Capabilities.GetValueOrDefault("version.asterisk") ?? s.Capabilities.GetValueOrDefault("version.freeswitch"),
+                    securityLog = s.Capabilities.GetValueOrDefault("source.voice_security"),
+                    callLog = s.Capabilities.GetValueOrDefault("source.voice_calls"),
+                    eventSocket = s.Capabilities.GetValueOrDefault("source.voice_event_socket"),
+                    trunkControl = s.Capabilities.GetValueOrDefault("executor.voice_trunk")
+                } : null,
                 mailSetup = module == "mail" ? new
                 {
                     s.Detected,

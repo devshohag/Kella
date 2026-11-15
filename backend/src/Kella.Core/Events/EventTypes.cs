@@ -22,7 +22,9 @@ public static class EventTypes
     public const string WebMalwareScan = "web.malware_scan";
 
     public const string VoiceSipAuthFailed = "voice.sip_auth_failed";
+    public const string VoiceSipAuthSucceeded = "voice.sip_auth_succeeded";
     public const string VoiceCallStarted = "voice.call_started";
+    public const string VoiceCallEnded = "voice.call_ended";
 }
 
 public static class Modules

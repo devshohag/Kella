@@ -57,6 +57,10 @@ public static class DependencyInjection
         services.AddSingleton<IRule, MailNewCountryLoginRule>();
         services.AddSingleton<IRule, MailQueueGrowthRule>();
         services.AddSingleton<IRule, WebMalwareRule>();
+        services.AddSingleton<IRule>(new SipBruteForceRule(
+            Math.Clamp(config.GetValue("Kella:Voice:SipFailureThreshold", 20), 1, 4096),
+            Math.Clamp(config.GetValue("Kella:Voice:SipWindowMinutes", 5), 1, 60)));
+        services.AddSingleton<IRule, TollFraudRule>();
         services.AddSingleton<IRule>(new WebTrafficRule(
             Math.Clamp(config.GetValue("Kella:Web:MinimumRpm", 300), 1, 1_000_000),
             config.GetValue("Kella:Web:SpikeMultiplier", 5d) is >= 2 and <= 20 and var multiplier ? multiplier : 5d));

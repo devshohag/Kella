@@ -16,15 +16,32 @@ public static partial class ActionPreconditions
     {
         var server = await db.Servers.AsNoTracking()
             .Where(s => s.Id == action.ServerId && s.Status != ServerStatus.Disabled)
-            .Select(s => new { s.PublicIp }).SingleOrDefaultAsync(ct);
+            .Select(s => new { s.PublicIp, s.Capabilities }).SingleOrDefaultAsync(ct);
         if (server is null) return false;
         var organization = await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == action.OrganizationId, ct);
         if (organization is null || !Allows(action.Kind, action.Params, server.PublicIp,
             OrganizationIpAllowlist.Read(organization.Settings))) return false;
+        if (action.Kind is ActionKinds.RestrictVoiceTrunk or ActionKinds.RestoreVoiceTrunk)
+        {
+            var voice = await db.Incidents.AsNoTracking().SingleOrDefaultAsync(i => i.Id == action.IncidentId &&
+                i.ServerId == action.ServerId, ct);
+            if (voice is null || !TryIncidentAssetId(voice.Type, TollFraudRule.RuleCode, out var assetId) ||
+                !await db.Assets.AnyAsync(a => a.Id == assetId && a.Kind == AssetKind.SipTrunk && a.ServerId == action.ServerId &&
+                    a.Identifier == action.Params["trunk"] && a.TenantId == voice.TenantId &&
+                    a.WorkspaceId == voice.WorkspaceId, ct)) return false;
+            var original = Guid.Parse(action.Params["controlId"]);
+            if (action.Kind == ActionKinds.RestrictVoiceTrunk)
+                return original == action.Id && voice.Status != IncidentStatus.Resolved &&
+                    server.Capabilities.GetValueOrDefault("executor.voice_trunk") == "available" &&
+                    RulePolicy.Resolve(organization.Settings, TollFraudRule.RuleCode, voice.WorkspaceId, voice.TenantId)
+                        is RulePolicy.Enforce or RulePolicy.ApprovalRequired;
+            return await db.Actions.AnyAsync(a => a.Id == original && a.IncidentId == voice.Id &&
+                a.ServerId == action.ServerId && a.Kind == ActionKinds.RestrictVoiceTrunk && a.Status == ActionStatus.Succeeded, ct);
+        }
         if (action.Kind is ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile)
         {
             var malware = await db.Incidents.AsNoTracking().SingleOrDefaultAsync(i => i.Id == action.IncidentId, ct);
-            if (malware is null || !TryWebSiteId(malware.Type, "web.malware", out var assetId) ||
+            if (malware is null || !TryIncidentAssetId(malware.Type, "web.malware", out var assetId) ||
                 !await db.Assets.AnyAsync(a => a.Id == assetId && a.Kind == AssetKind.Site && a.ServerId == action.ServerId &&
                     a.Identifier == action.Params["site"] && a.WorkspaceId == malware.WorkspaceId &&
                     a.TenantId == malware.TenantId, ct)) return false;
@@ -101,12 +118,16 @@ public static partial class ActionPreconditions
                         Guid.TryParse(parameters.GetValueOrDefault("revertsActionId"), out _))) &&
                     parameters.GetValueOrDefault("site") is { Length: <= 253 } hostname && SitePattern().IsMatch(hostname) &&
                     WebMalwareRule.ValidFile(parameters.GetValueOrDefault("path"), parameters.GetValueOrDefault("sha256"));
+            case ActionKinds.RestrictVoiceTrunk:
+            case ActionKinds.RestoreVoiceTrunk:
+                return parameters.Count == 2 && parameters.GetValueOrDefault("trunk") is { Length: <= 64 } trunk &&
+                    VoiceTrunkKey().IsMatch(trunk) && Guid.TryParseExact(parameters.GetValueOrDefault("controlId"), "D", out _);
             default:
                 return false;
         }
     }
 
-    public static bool TryWebSiteId(string incidentType, string rule, out Guid id)
+    public static bool TryIncidentAssetId(string incidentType, string rule, out Guid id)
     {
         id = default;
         if (!incidentType.StartsWith(rule + ":", StringComparison.Ordinal)) return false;
@@ -140,4 +161,7 @@ public static partial class ActionPreconditions
 
     [GeneratedRegex(@"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\z")]
     private static partial Regex SitePattern();
+
+    [GeneratedRegex(@"\A[a-z0-9][a-z0-9_-]{0,63}\z")]
+    private static partial Regex VoiceTrunkKey();
 }
