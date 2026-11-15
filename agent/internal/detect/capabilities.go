@@ -102,16 +102,6 @@ func readable(path string) string {
 	return status
 }
 
-func WebLogStatus(server, path string, detected []string) string {
-	for _, name := range detected {
-		if (server == "nginx" && name == "nginx") ||
-			(server == "apache" && (name == "apache" || name == "apache2" || name == "httpd")) {
-			return readable(path)
-		}
-	}
-	return "unsupported"
-}
-
 func readableConfig(path string) string {
 	file, status := openRegularProbeFile(path)
 	if file != nil {

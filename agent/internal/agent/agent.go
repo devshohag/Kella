@@ -53,9 +53,14 @@ func New(cfg *config.Config) (*Agent, error) {
 	runner.AllowlistPath = "/etc/kella/allowlist"
 	runner.MaxBlockedIPs = cfg.Actions.MaxBlockedIPs
 	runner.SiteCPUUnits = make(map[string]string)
+	runner.SiteScanRoots = make(map[string]string)
+	runner.StateDir = cfg.StatePath
 	for _, site := range cfg.WebSites {
 		if site.CPUUnit != "" {
 			runner.SiteCPUUnits[site.Site] = site.CPUUnit
+		}
+		if site.ScanRoot != "" {
+			runner.SiteScanRoots[site.Site] = site.ScanRoot
 		}
 	}
 	authLog := detect.AuthLogPath(cfg.Logs.Auth, "/var/log/auth.log", "/var/log/secure")

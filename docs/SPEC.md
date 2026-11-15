@@ -173,9 +173,10 @@ Existing event contracts to retain as their collectors are completed in ROADMAP 
 | `mail.auth_succeeded` | mail | `user, service, country?` |
 | `mail.message_queued` | mail | `sender, recipients, size, queueId` |
 | `mail.queue_size` | mail | `active, deferred` |
+| `mail.campaign_confirmed` | mail | dashboard-confirmed send time on a mapped customer/workspace |
 | `web.request_summary` | web | `site, rpm, status5xx, uniqueIps, topPaths[]` (1-minute rollups, not raw requests) |
 | `web.source_status` | web | `site, service, status, cpuConfigured` |
-| `web.malware_scan` | web | `site, scanner, status` |
+| `web.malware_scan` | web | `site, scanner, status, path?, sha256?` |
 | `voice.sip_auth_failed` | voice | `user, userAgent` |
 | `voice.call_started` | voice | `trunk, destination, direction` |
 
@@ -236,6 +237,8 @@ The Linux agent records a command claim under its configured state directory bef
 | `delete_held_messages {sender, queueId}` | purge one exact long queue ID from the Postfix hold queue after matching its envelope sender | — |
 | `cap_site_cpu {site, pct}` | systemd slice `CPUQuota` for the site's php-fpm pool | yes |
 | `restore_site_cpu {site, pct}` | clear the approved runtime quota when the dedicated unit still has the recorded cap | — |
+| `quarantine_site_file {site, path, sha256}` | reconfirm and move a file from the configured scan root to local quarantine | yes |
+| `restore_site_file {site, path, sha256}` | restore a quarantined file to its original path after explicit approval | — |
 | `run_check {name}` | built-in diagnostic (e.g. `postqueue -p` summary) | — |
 
 Safety rules: never block IPs in the allowlist (`/etc/kella/allowlist` + org allowlist from cloud), never block the IP the agent uses to reach the cloud, max 5,000 blocked IPs, every executed command is acked with result.
@@ -279,13 +282,13 @@ Baselines: compute per entity (mailbox, site, trunk) in the Signal Aggregator; s
 
 ## 10. Web spike classifier: "real customers or attack?"
 
-The Linux adapter uses explicit `webSites` entries with a lowercase hostname, `server: nginx` or `server: apache`, and a dedicated `accessLog` using common/combined format. Map each hostname as a Site asset on its reporting server. Optional `trustedSignals: true` enables a log suffix of `country=CC browser=1` from a trusted local proxy or application. Use `-` for unknown values. The agent emits counts without raw addresses or URL segments outside its fixed path categories. It reports unavailable services, unreadable logs and unsupported input separately. Confirm the dedicated virtual-host log assignment in the web server configuration.
+The Linux adapter uses explicit `webSites` entries with a lowercase hostname, `server: nginx` or `server: apache`, and a dedicated `accessLog` using common/combined format. Map each hostname as a Site asset on its reporting server. Optional `trustedSignals: true` enables a log suffix of `country=CC browser=1` from a trusted local proxy or application. Use `-` for unknown values. The agent emits counts without raw addresses or URL segments outside its fixed path categories. The verifier checks the active process's on-disk configuration tree under `/etc` for a single literal hostname and dedicated access-log assignment. Layouts such as wildcard names, shared logs, dynamic include paths and service containers in a different mount namespace remain unsupported.
 
-`KELLA__Web__MinimumRpm` and `KELLA__Web__SpikeMultiplier` configure the default floor and multiplier. The baseline uses the 95th percentile of one-minute samples from the same UTC hour on the previous seven days, with a fixed floor until 30 samples are available. Classification consumes only observed signals. Mail campaign evidence requires a campaign confirmation source. Configure `cpuUnit: kella-site-<site>.service` only for an active dedicated systemd service under `/etc/systemd/system`. The runtime limit starts from an unlimited quota and requires explicit playbook configuration and approval.
+`KELLA__Web__MinimumRpm` and `KELLA__Web__SpikeMultiplier` configure the default floor and multiplier. The baseline uses the 95th percentile of one-minute samples from the same UTC hour on the previous seven days, with a fixed floor until 30 samples are available. A Mail Guard Owner/Admin can confirm a sent campaign for a mapped customer and workspace. The classifier uses matching confirmation from the hour ending at the traffic sample, once sufficient traffic evidence exists. Configure `cpuUnit: kella-site-<site>.service` only for an active dedicated systemd service under `/etc/systemd/system`. The runtime limit starts from an unlimited quota and requires explicit playbook configuration and approval.
 
 For Cloudflare, provision an initially disabled, dedicated exact-host rule in each intended zone ruleset. Set `KELLA__Web__Cloudflare__<org-id-without-hyphens>__<asset-id-without-hyphens>__<mode>__<field>` with mode `challenge` or `rate-limit`, and fields `Site`, `ZoneId`, `RulesetId`, `RuleId` and `Token`. Use zone-scoped credentials. An Owner/Admin requests, approves and can revert the action. The worker verifies the provider target and records both the action and rollback. The approval gives a 15-minute window. Provider downtime can delay rollback. Keep the rule and credential in place until the corresponding action is reverted.
 
-With optional `scanRoot` below `/var/www`, the Linux agent schedules one ClamAV process at a time and reports the scanner verdict. The host supplies the scanner and maintained signatures. Files remain local. Scanner resource measurements and file quarantine/restore are pending.
+With optional `scanRoot` below `/var/www`, the Linux agent schedules one ClamAV process at a time in a separate systemd service with CPU, memory and runtime limits. The host supplies ClamAV and maintained signatures. The agent separately reports stale signatures, scan failures and detections. Findings can include a site-relative path and a content hash. An Owner/Admin requests and explicitly approves quarantine or restore from the incident. The agent checks the exact hash and reconfirms detections before quarantine. Remediation supports administrator-owned regular files and directories, with a state directory on the same filesystem as the site so moves can preserve ownership and avoid overwrites. Quarantine files stay under the private agent state directory. Restoring intentionally puts the approved file back at its original path. Scanner resource measurements on real hosts remain pending.
 
 Deterministic score, no AI. Inputs from `web.request_summary` rollups:
 

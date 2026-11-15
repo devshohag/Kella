@@ -76,7 +76,7 @@ public sealed class RuleEngineService(
                         await CorrelateMailTakeoverAsync(db, evt, takeover, outboundSpike, ct),
                     MailQueueGrowthRule queue => queue.Evaluate(evt, await ReadPreviousMailQueueAsync(db, evt, ct)),
                     WebTrafficRule web when evt.AssetId.HasValue && WebTrafficSample.Read(evt) is not null =>
-                        web.Evaluate(evt, await ReadWebHistoryAsync(db, evt, ct)),
+                        web.Evaluate(evt, await ReadWebHistoryAsync(db, evt, ct), await HasMailCampaignAsync(db, evt, ct)),
                     _ => Evaluate(rule, evt, organization)
                 };
                 if (match is null) continue;
@@ -139,6 +139,12 @@ public sealed class RuleEngineService(
         var samples = await hourlyQueries.Aggregate((left, right) => left.Concat(right)).ToListAsync(ct);
         return samples.Select(WebTrafficSample.Read).OfType<WebTrafficSample>().ToArray();
     }
+
+    private static Task<bool> HasMailCampaignAsync(KellaDbContext db, KellaEvent evt, CancellationToken ct) =>
+        evt.TenantId is null || evt.WorkspaceId is null ? Task.FromResult(false) :
+        db.Events.AnyAsync(e => e.Type == EventTypes.MailCampaignConfirmed &&
+            e.TenantId == evt.TenantId && e.WorkspaceId == evt.WorkspaceId &&
+            e.Ts >= evt.Ts.AddHours(-1) && e.Ts <= evt.Ts, ct);
 
     private static async Task<int?> ReadPreviousMailQueueAsync(KellaDbContext db, KellaEvent evt, CancellationToken ct)
     {

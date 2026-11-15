@@ -21,6 +21,9 @@ public sealed class WebTrafficRuleTests
         Assert.Equal("review required", rule.Evaluate(benign)!.Evidence["classification"]);
         Assert.Equal("likely customer traffic", rule.Evaluate(benign, baseline)!.Evidence["classification"]);
         Assert.Equal("likely attack", rule.Evaluate(likelyAttack, baseline)!.Evidence["classification"]);
+        var withCampaign = rule.Evaluate(likelyAttack, baseline, campaignConfirmed: true)!;
+        Assert.Equal("0.25", withCampaign.Evidence["classificationScore"]);
+        Assert.Contains("mail campaign: confirmed", withCampaign.Evidence["signals"]);
         Assert.True(rule.Evaluate(Sample("10", "1", "0", "5"), baseline)!.IsRecovery);
         likelyAttack.AssetId = null;
         Assert.Null(rule.Evaluate(likelyAttack, baseline));

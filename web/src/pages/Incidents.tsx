@@ -57,6 +57,10 @@ export function IncidentDetail() {
     mutationFn: ({ assetId, mode }: { assetId: string; mode: string }) => api.requestSiteWaf(id, assetId, mode),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
   })
+  const siteFile = useMutation({
+    mutationFn: ({ target, restore }: { target: string; restore: boolean }) => api.requestSiteFileAction(target, restore),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
+  })
   const release = useMutation({
     mutationFn: ({ id, kind }: { id: string; kind: string }) => kind === 'hold_sender' ? api.releaseAction(id) : api.revertAction(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['incident', id] }),
@@ -125,6 +129,13 @@ export function IncidentDetail() {
       )}
 
       {canAudit && <Link to={`/audit?incidentId=${encodeURIComponent(id)}`}>View incident audit log</Link>}
+      {canAudit && data.findings.filter(f => f.ruleCode === 'web.malware' && f.evidence.path && f.evidence.sha256)
+        .map(f => <div key={f.id}>
+          <span className="mono">{f.evidence.path}</span>{' '}
+          <button className="btn" disabled={siteFile.isPending}
+            onClick={() => siteFile.mutate({ target: f.id, restore: false })}>Request file quarantine</button>
+        </div>)}
+      {siteFile.error && <p role="alert">{siteFile.error.message}</p>}
       <div className="row">
         {/* Timeline (Events, Findings, and Actions) */}
         <section className="panel" style={{ flex: 1.5, minWidth: 320 }}>
@@ -209,7 +220,7 @@ export function IncidentDetail() {
             {reject.error && <div className="error">{reject.error.message}</div>}
             {pending.length === 0 && <div className="cap">Nothing to approve.</div>}
             {pending.map((a) => {
-              const destructive = ['reset_mailbox_password', 'delete_held_messages'].includes(a.kind)
+              const destructive = ['reset_mailbox_password', 'delete_held_messages', 'quarantine_site_file', 'restore_site_file'].includes(a.kind)
               return (
               <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderBottom: '1px solid var(--line)' }}>
                 <div style={{ flex: 1 }}>
@@ -265,6 +276,10 @@ export function IncidentDetail() {
                       {a.kind === 'cap_site_cpu' && a.status === 'Succeeded' && (
                         <button className="btn" onClick={() => release.mutate({ id: a.id, kind: a.kind })}
                           disabled={!canRespond || release.isPending}>Restore CPU quota</button>
+                      )}
+                      {a.kind === 'quarantine_site_file' && a.status === 'Succeeded' && canAudit && (
+                        <button className="btn" disabled={siteFile.isPending}
+                          onClick={() => siteFile.mutate({ target: a.id, restore: true })}>Request file restore</button>
                       )}
                       {a.kind === 'enable_site_waf' && a.status === 'Succeeded' && canAudit && (
                         <button className="btn" onClick={() => release.mutate({ id: a.id, kind: a.kind })}

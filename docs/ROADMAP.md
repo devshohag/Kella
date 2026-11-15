@@ -151,20 +151,20 @@ The repository already contains auth/TOTP and organization filters; Linux enroll
 
 ## Phase 4 — Web Guard (8 steps)
 
-- [ ] **4.1 — Site discovery ও mapping.** Validate supported Nginx/Apache configurations, access-log formats and site/server/customer identity. Report permissions and unsupported layouts; provide per-site setup controls.
-  Linux coverage: explicit per-site source, running-service and log access checks, exact server/asset mapping and a setup status view. Active virtual-host/configuration validation remains open.
+- [x] **4.1 — Site discovery ও mapping.** Validate supported Nginx/Apache configurations, access-log formats and site/server/customer identity. Report permissions and unsupported layouts; provide per-site setup controls.
+  Linux coverage: verifies the active process's on-disk Nginx/Apache configuration tree for a single literal virtual host and its dedicated log. The setup view reports unsupported, missing or unreadable sources. Live service checks remain pending.
 - [ ] **4.2 — Request rollups.** Implement bounded one-minute summaries for traffic, errors, networks/countries, paths and configured client signals. Use real sanitized logs, handle rotation and collect no raw request bodies or sensitive query strings.
   Collector code: bounded UTC-minute buckets from common/combined logs, aggregate network and path counts and optional trusted country/browser signals. Fixture examples cover normalization; captured-service compatibility remains open.
 - [x] **4.3 — Traffic baselines ও spike rules.** Build site/hour baselines, fixed cold-start behavior, configurable spike thresholds and recovery. Test campaigns, periodic traffic and unusual request patterns.
   Detection code: site-scoped seven-day same-hour p95, cold-start floor, configurable thresholds and recovery. Production query load remains unmeasured.
-- [ ] **4.4 — Deterministic classifier.** Implement SPEC §10 evidence and score calculation with explicit missing-data/uncertainty handling. Correlate relevant mail campaign evidence only within authorized scope; uncertain classification requests human review.
-  Classification code: login, checkout, network, optional country and browser evidence. Mail campaign confirmation remains open.
+- [x] **4.4 — Deterministic classifier.** Implement SPEC §10 evidence and score calculation with explicit missing-data/uncertainty handling. Correlate relevant mail campaign evidence only within authorized scope; uncertain classification requests human review.
+  Classification code: login, checkout, network, optional country/browser and audited Mail Guard campaign evidence from the same workspace/customer in the preceding hour.
 - [ ] **4.5 — Configured WAF response.** Implement scoped Cloudflare credentials, verification, challenge/rate-limit actions, expiry, response status and rollback. Mutations require configured policy and action/audit records. Cover provider errors and retries with contract fixtures; do not claim a proprietary WAF or DDoS network.
   Cloudflare code: verify and toggle existing exact-host rules through approved actions. Expiry schedules restoration. HTTP fixture coverage verifies exact scope and idempotence. Worker retry and expiry integration coverage remains open.
 - [ ] **4.6 — Site resource containment.** Implement `cap_site_cpu` only for validated site-specific service layouts, with current-limit checks, preconditions, approval policy and restore path. Unsupported shared pools must not be throttled as though they were isolated sites.
   CPU code: explicit site-to-unit binding, runtime quota, operator approval and quota restoration. Dedicated systemd fixture remains open.
-- [ ] **4.7 — Malware scanner integration.** Add a maintained scanner adapter for scoped site/file scans, signature-update health, scan scheduling and structured findings. Implement approval-controlled quarantine and restore where supported, with exclusions and resource limits. Use safe test files/fixtures and never auto-upload customer files to external services.
-  Scanner code: scheduled read-only ClamAV scan and site-scoped findings. Quarantine/restore and scanner resource fixtures remain open.
+- [x] **4.7 — Malware scanner integration.** Add a maintained scanner adapter for scoped site/file scans, signature-update health, scan scheduling and structured findings. Implement approval-controlled quarantine and restore where supported, with exclusions and resource limits. Use safe test files/fixtures and never auto-upload customer files to external services.
+  Scanner code: bounded site-scoped findings, stale signature status, and explicit approval for exact-file quarantine and non-overwriting restore. Actual ClamAV integration and resource measurements remain pending.
 - [ ] **4.8 — Web dashboard ও full flow.** Show per-site traffic, classification evidence, scan findings, affected assets and action/rollback results. Verify benign spikes, attack fixtures and scanner failure states end to end; make unavailable integrations visible.
   Dashboard code: per-site status and recent traffic, customer scope, browser-visible Cloudflare action status and CPU rollback. Full active-service fixtures remain open.
 

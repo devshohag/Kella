@@ -186,6 +186,13 @@ export const api = {
     `/api/audit?offset=${offset}${incidentId ? `&incidentId=${encodeURIComponent(incidentId)}` : ''}`),
   tenants: () => request<Tenant[]>('/api/tenants'),
   workspaces: () => request<Workspace[]>('/api/workspaces'),
+  confirmMailCampaign: (workspaceId: string, tenantId: string, sentAt: string) =>
+    request<{ id: string }>('/api/guards/mail/campaigns', {
+      method: 'POST', body: JSON.stringify({ workspaceId, tenantId, sentAt }),
+    }),
+  requestSiteFileAction: (id: string, restore: boolean) => request<{ id: string }>(
+    restore ? `/api/guards/web/actions/${id}/restore-file` : `/api/guards/web/findings/${id}/quarantine`,
+    { method: 'POST' }),
   assets: () => request<Asset[]>('/api/assets'),
   createWorkspace: (name: string) => request<Workspace>('/api/workspaces', { method: 'POST', body: JSON.stringify({ name }) }),
   saveAsset: ({ id, input }: { id?: string; input: AssetMapping }) =>

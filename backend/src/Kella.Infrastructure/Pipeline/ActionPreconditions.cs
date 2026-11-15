@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Kella.Core.Actions;
 using Kella.Core.Domain;
 using Kella.Core.Events;
+using Kella.Core.Rules;
 using Kella.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -20,6 +21,24 @@ public static partial class ActionPreconditions
         var organization = await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == action.OrganizationId, ct);
         if (organization is null || !Allows(action.Kind, action.Params, server.PublicIp,
             OrganizationIpAllowlist.Read(organization.Settings))) return false;
+        if (action.Kind is ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile)
+        {
+            var malware = await db.Incidents.AsNoTracking().SingleOrDefaultAsync(i => i.Id == action.IncidentId, ct);
+            if (malware is null || !TryWebSiteId(malware.Type, "web.malware", out var assetId) ||
+                !await db.Assets.AnyAsync(a => a.Id == assetId && a.Kind == AssetKind.Site && a.ServerId == action.ServerId &&
+                    a.Identifier == action.Params["site"] && a.WorkspaceId == malware.WorkspaceId &&
+                    a.TenantId == malware.TenantId, ct)) return false;
+            if (action.Kind == ActionKinds.QuarantineSiteFile)
+            {
+                var evidence = await db.Findings.AsNoTracking().Where(f => f.IncidentId == malware.Id &&
+                    f.RuleCode == WebMalwareRule.RuleCode && f.ServerId == action.ServerId).Select(f => f.Evidence).ToListAsync(ct);
+                return evidence.Any(row => action.Params.All(p => row.GetValueOrDefault(p.Key) == p.Value));
+            }
+            if (!Guid.TryParse(action.Params.GetValueOrDefault("revertsActionId"), out var originalId)) return false;
+            var original = await db.Actions.AsNoTracking().SingleOrDefaultAsync(a => a.Id == originalId && a.IncidentId == malware.Id &&
+                a.ServerId == action.ServerId && a.Kind == ActionKinds.QuarantineSiteFile && a.Status == ActionStatus.Succeeded, ct);
+            return original is not null && original.Params.All(p => action.Params.GetValueOrDefault(p.Key) == p.Value);
+        }
         if (action.Kind != ActionKinds.CapSiteCpu) return true;
         var incident = await db.Incidents.AsNoTracking().SingleOrDefaultAsync(i => i.Id == action.IncidentId, ct);
         return incident is not null &&
@@ -76,9 +95,24 @@ public static partial class ActionPreconditions
                 return parameters.Count == 2 && parameters.TryGetValue("site", out var site) &&
                     site.Length <= 200 && SitePattern().IsMatch(site) && parameters.TryGetValue("pct", out var pct) &&
                     int.TryParse(pct, NumberStyles.None, CultureInfo.InvariantCulture, out var quota) && quota is >= 10 and <= 90;
+            case ActionKinds.QuarantineSiteFile:
+            case ActionKinds.RestoreSiteFile:
+                return (parameters.Count == 3 || (kind == ActionKinds.RestoreSiteFile && parameters.Count == 4 &&
+                        Guid.TryParse(parameters.GetValueOrDefault("revertsActionId"), out _))) &&
+                    parameters.GetValueOrDefault("site") is { Length: <= 253 } hostname && SitePattern().IsMatch(hostname) &&
+                    WebMalwareRule.ValidFile(parameters.GetValueOrDefault("path"), parameters.GetValueOrDefault("sha256"));
             default:
                 return false;
         }
+    }
+
+    public static bool TryWebSiteId(string incidentType, string rule, out Guid id)
+    {
+        id = default;
+        if (!incidentType.StartsWith(rule + ":", StringComparison.Ordinal)) return false;
+        var value = incidentType.AsSpan(rule.Length + 1);
+        var separator = value.IndexOf(':');
+        return Guid.TryParseExact(separator < 0 ? value : value[..separator], "N", out id);
     }
 
     private static bool IsBlockable(IPAddress target, string? serverIp)

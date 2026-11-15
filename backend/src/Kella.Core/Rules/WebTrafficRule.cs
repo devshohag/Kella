@@ -14,7 +14,7 @@ public sealed class WebTrafficRule(int minimumRpm, double spikeMultiplier) : IRu
 
     public RuleMatch? Evaluate(KellaEvent evt) => Evaluate(evt, []);
 
-    public RuleMatch? Evaluate(KellaEvent evt, IReadOnlyList<WebTrafficSample> history)
+    public RuleMatch? Evaluate(KellaEvent evt, IReadOnlyList<WebTrafficSample> history, bool campaignConfirmed = false)
     {
         if (evt.AssetId is null || WebTrafficSample.Read(evt) is not { } current ||
             !evt.Attrs.TryGetValue("site", out var site)) return null;
@@ -29,7 +29,7 @@ public sealed class WebTrafficRule(int minimumRpm, double spikeMultiplier) : IRu
                     new Dictionary<string, string> { ["site"] = site }, [], IsRecovery: true, IncidentKey: incidentKey)
                 : null;
         }
-        var classification = Classify(current, ordered, baseline.HasValue);
+        var classification = Classify(current, ordered, baseline.HasValue, campaignConfirmed);
         var evidence = new Dictionary<string, string>
         {
             ["site"] = site,
@@ -38,7 +38,8 @@ public sealed class WebTrafficRule(int minimumRpm, double spikeMultiplier) : IRu
             ["threshold"] = threshold.ToString(CultureInfo.InvariantCulture),
             ["classification"] = classification.Label,
             ["classificationScore"] = classification.Score?.ToString("0.00", CultureInfo.InvariantCulture) ?? "unavailable",
-            ["signals"] = classification.Signals
+            ["signals"] = classification.Signals,
+            ["mailCampaign"] = campaignConfirmed ? "confirmed in same workspace and customer" : "unavailable"
         };
         SuggestedAction[] actions = classification.Label == "likely customer traffic"
             ? new[] { new SuggestedAction(ActionKinds.CapSiteCpu,
@@ -51,7 +52,7 @@ public sealed class WebTrafficRule(int minimumRpm, double spikeMultiplier) : IRu
     }
 
     private static (string Label, double? Score, string Signals) Classify(WebTrafficSample current,
-        IReadOnlyList<WebTrafficSample> history, bool reliableBaseline)
+        IReadOnlyList<WebTrafficSample> history, bool reliableBaseline, bool campaignConfirmed)
     {
         if (!reliableBaseline) return ("review required", null, "Insufficient same-hour traffic history");
         var samples = history.Where(sample => sample.Requests > 0).ToArray();
@@ -87,6 +88,11 @@ public sealed class WebTrafficRule(int minimumRpm, double spikeMultiplier) : IRu
 
         var evidence = string.Join(", ", signals.Select(signal => $"{signal.Key}: {(signal.Value ? "typical" : "changed")}"));
         if (signals.Count < 3) return ("review required", null, evidence);
+        if (campaignConfirmed)
+        {
+            signals["mail campaign"] = true;
+            evidence += ", mail campaign: confirmed";
+        }
         var score = (double)signals.Values.Count(value => value) / signals.Count;
         return (score >= .7 ? "likely customer traffic" : score <= .3 ? "likely attack" : "review required", score, evidence);
     }

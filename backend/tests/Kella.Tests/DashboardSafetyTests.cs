@@ -236,6 +236,41 @@ public sealed class DashboardSafetyTests : IDisposable
     }
 
     [Fact]
+    public async Task Web_quarantine_requires_finding_scope_and_explicit_admin_approval()
+    {
+        using var client = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var org = new Organization { Name = "Web quarantine access" };
+        var server = new Server { OrganizationId = org.Id, Name = "web" };
+        var site = new Asset { OrganizationId = org.Id, ServerId = server.Id, Kind = AssetKind.Site, Identifier = "shop.example.test" };
+        var incident = new Incident { OrganizationId = org.Id, ServerId = server.Id, Number = 500,
+            Type = $"web.malware:{site.Id:N}:file", Title = "Detection" };
+        var finding = new Finding { OrganizationId = org.Id, ServerId = server.Id, IncidentId = incident.Id,
+            RuleCode = WebMalwareRule.RuleCode, Title = "Detection",
+            Evidence = new() { ["site"] = site.Identifier, ["path"] = "uploads/file.php", ["sha256"] = new string('0', 64) } };
+        db.AddRange(org, server, site, incident, finding);
+        await db.SaveChangesAsync();
+        var path = $"/api/guards/web/findings/{finding.Id}/quarantine";
+        await SignInAsync(client, scope.ServiceProvider, Account(UserRole.Responder));
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync(path, null)).StatusCode);
+        await SignInAsync(client, scope.ServiceProvider, Account(UserRole.Admin));
+        var created = await client.PostAsync(path, null);
+        created.EnsureSuccessStatusCode();
+        var id = (await created.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("id").GetGuid();
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsync(path, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync($"/api/actions/{id}/approve", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await client.PostAsJsonAsync($"/api/actions/{id}/approve", new ActionConfirmation(true))).StatusCode);
+        Assert.True(await db.AgentCommands.IgnoreQueryFilters().AnyAsync(command => command.ActionId == id));
+
+        User Account(UserRole role) => new()
+        {
+            OrganizationId = org.Id, Role = role, Name = role.ToString(), Email = $"{Guid.NewGuid():N}@example.test"
+        };
+    }
+
+    [Fact]
     public async Task Server_incident_and_audit_links_keep_the_requested_scope()
     {
         using var client = _factory.CreateClient();

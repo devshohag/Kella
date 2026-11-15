@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Kella.Core.Actions;
 using Kella.Core.Domain;
 using Kella.Core.Events;
+using Kella.Core.Rules;
 using Kella.Infrastructure.Data;
 using Kella.Infrastructure.Pipeline;
 using Kella.Infrastructure.Security;
@@ -208,8 +209,8 @@ public static class DashboardEndpoints
             // Related timeline events: events matching server/tenant and time window around incident
             var since = inc.OpenedAt.AddMinutes(-30);
             var until = (inc.ResolvedAt ?? DateTimeOffset.UtcNow).AddMinutes(15);
-            var webSiteId = inc.Type.StartsWith("web.", StringComparison.Ordinal) &&
-                Guid.TryParseExact(inc.Type[(inc.Type.IndexOf(':') + 1)..], "N", out var siteId) ? siteId : (Guid?)null;
+            var webSiteId = ActionPreconditions.TryWebSiteId(inc.Type, WebTrafficRule.RuleCode, out var siteId) ||
+                ActionPreconditions.TryWebSiteId(inc.Type, WebMalwareRule.RuleCode, out siteId) ? siteId : (Guid?)null;
             var events = await db.Events
                 .Where(e => e.ServerId == inc.ServerId && e.TenantId == inc.TenantId && e.WorkspaceId == inc.WorkspaceId && e.Ts >= since && e.Ts <= until)
                 .Where(e => !webSiteId.HasValue || e.AssetId == webSiteId)
@@ -221,7 +222,8 @@ public static class DashboardEndpoints
             var actionResults = actions.Where(a => a.Kind is ActionKinds.BlockIp or ActionKinds.UnblockIp or
                     ActionKinds.HoldSender or ActionKinds.ReleaseSender or
                     ActionKinds.ResetMailboxPassword or ActionKinds.DeleteHeldMessages or
-                    ActionKinds.CapSiteCpu or ActionKinds.RestoreSiteCpu or ActionKinds.EnableSiteWaf or ActionKinds.DisableSiteWaf)
+                    ActionKinds.CapSiteCpu or ActionKinds.RestoreSiteCpu or ActionKinds.EnableSiteWaf or ActionKinds.DisableSiteWaf or
+                    ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile)
                 .ToDictionary(a => a.Id, a => ReadCommandResult(a.ResultJson));
             return Results.Ok(new { incident = ToListItem(inc), inc.Summary, findings, actions, actionResults, events,
                 webSiteId = inc.Type.StartsWith("web.spike:", StringComparison.Ordinal) ? webSiteId : null });
@@ -361,7 +363,8 @@ public static class DashboardEndpoints
                 action.ServerId,
                 action.Id,
                 action.Kind,
-                new Dictionary<string, string>(action.Params),
+                action.Params.Where(p => action.Kind != ActionKinds.RestoreSiteFile || p.Key != "revertsActionId")
+                    .ToDictionary(p => p.Key, p => p.Value),
                 DateTimeOffset.UtcNow.AddMinutes(10)));
             db.AuditLog.Add(new AuditEntry
             {

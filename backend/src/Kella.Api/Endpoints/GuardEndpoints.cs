@@ -1,4 +1,6 @@
 using Kella.Core;
+using Kella.Core.Actions;
+using Kella.Core.Rules;
 using Kella.Core.Domain;
 using Kella.Core.Events;
 using Kella.Infrastructure;
@@ -11,6 +13,7 @@ namespace Kella.Api.Endpoints;
 public sealed record AlertRouteInput(string Severity, List<string> Channels);
 public sealed record AlertSettingsInput(List<AlertRouteInput> Routes);
 public sealed record MailSendingIpInput(string? Address);
+public sealed record MailCampaignInput(Guid WorkspaceId, Guid TenantId, DateTimeOffset SentAt);
 
 public static class GuardEndpoints
 {
@@ -125,6 +128,53 @@ public static class GuardEndpoints
             return Results.Ok(new { routes, supportedChannels = new[] { "dashboard", "telegram" } });
         });
         var admin = g.MapGroup("").AddEndpointFilter<AdminFilter>();
+        admin.MapPost("/guards/web/findings/{id:guid}/quarantine", async (Guid id, KellaDbContext db, HttpContext http,
+            CancellationToken ct) =>
+        {
+            var finding = await db.Findings.AsNoTracking()
+                .SingleOrDefaultAsync(f => f.Id == id && f.RuleCode == WebMalwareRule.RuleCode, ct);
+            if (finding?.IncidentId is not Guid incident) return Results.NotFound();
+            var parameters = new Dictionary<string, string>();
+            foreach (var key in new[] { "site", "path", "sha256" })
+            {
+                if (!finding.Evidence.TryGetValue(key, out var value)) return Results.Conflict();
+                parameters[key] = value;
+            }
+            return await RequestSiteFileActionAsync(db, http, finding.OrganizationId, finding.ServerId, incident,
+                ActionKinds.QuarantineSiteFile, parameters, ct);
+        }).RequireAuthorization();
+        admin.MapPost("/guards/web/actions/{id:guid}/restore-file", async (Guid id, KellaDbContext db, HttpContext http,
+            CancellationToken ct) =>
+        {
+            var original = await db.Actions.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id &&
+                a.Kind == ActionKinds.QuarantineSiteFile && a.Status == ActionStatus.Succeeded, ct);
+            if (original?.IncidentId is not Guid incident) return Results.NotFound();
+            return await RequestSiteFileActionAsync(db, http, original.OrganizationId, original.ServerId, incident,
+                ActionKinds.RestoreSiteFile, new(original.Params) { ["revertsActionId"] = original.Id.ToString("D") }, ct);
+        }).RequireAuthorization();
+        admin.MapPost("/guards/mail/campaigns", async (MailCampaignInput input, KellaDbContext db,
+            HttpContext http, CancellationToken ct) =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (input.SentAt < now.AddDays(-7) || input.SentAt > now)
+                return Results.Problem("Enter a send time in the past seven days.", statusCode: 400);
+            var mappings = await db.Assets.AsNoTracking().Where(a => a.WorkspaceId == input.WorkspaceId &&
+                a.TenantId == input.TenantId && a.ServerId != null &&
+                (a.Kind == AssetKind.Mailbox || a.Kind == AssetKind.Domain))
+                .OrderBy(a => a.Id).Select(a => new { a.Id, a.ServerId, a.OrganizationId }).FirstOrDefaultAsync(ct);
+            if (mappings is null) return Results.NotFound();
+            var campaign = new KellaEvent
+            {
+                OrganizationId = mappings.OrganizationId, ServerId = mappings.ServerId!.Value, AssetId = mappings.Id,
+                WorkspaceId = input.WorkspaceId, TenantId = input.TenantId, Ts = input.SentAt.ToUniversalTime(),
+                Module = Modules.Mail, Type = EventTypes.MailCampaignConfirmed, Severity = Severity.Info,
+            };
+            db.Events.Add(campaign);
+            TenantEndpoints.Audit(db, campaign.OrganizationId, http, "mail.campaign_confirmed", $"event:{campaign.Id}",
+                System.Text.Json.JsonSerializer.Serialize(new { input.WorkspaceId, input.TenantId, input.SentAt }));
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { campaign.Id });
+        }).RequireAuthorization();
         admin.MapGet("/guards/web/sites/{id:guid}/waf/{mode}", async (Guid id, string mode, KellaDbContext db,
             IConfiguration config, CloudflareSiteWaf waf, CancellationToken ct) =>
         {
@@ -191,5 +241,29 @@ public static class GuardEndpoints
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
+    }
+
+    private static async Task<IResult> RequestSiteFileActionAsync(KellaDbContext db, HttpContext http, Guid organization,
+        Guid server, Guid incident, string kind, Dictionary<string, string> parameters, CancellationToken ct)
+    {
+        await using var transaction = await IpActionGate.LockServerAsync(db, server, ct);
+        var existing = await db.Actions.AsNoTracking().Where(a => a.IncidentId == incident && a.Kind == kind &&
+            (a.Status == ActionStatus.PendingApproval || a.Status == ActionStatus.Queued || a.Status == ActionStatus.Sent ||
+            a.Status == ActionStatus.Succeeded)).Select(a => a.Params).ToListAsync(ct);
+        if (existing.Any(row => row.Count == parameters.Count && parameters.All(p => row.GetValueOrDefault(p.Key) == p.Value)))
+            return Results.Conflict();
+        var action = new KellaAction
+        {
+            OrganizationId = organization, ServerId = server, IncidentId = incident, Kind = kind,
+            Mode = ActionMode.Approval, Status = ActionStatus.PendingApproval, Params = parameters,
+            RequestedBy = http.User.FindFirst("sub")?.Value ?? "system", ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(30),
+            Label = $"{(kind == ActionKinds.QuarantineSiteFile ? "Quarantine" : "Restore")} {parameters["path"]} on {parameters["site"]}"
+        };
+        if (!await ActionPreconditions.CanTargetAsync(db, action, ct)) return Results.Conflict();
+        db.Actions.Add(action);
+        TenantEndpoints.Audit(db, organization, http, "action.requested", $"action:{action.Id}");
+        await db.SaveChangesAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
+        return Results.Ok(new { action.Id });
     }
 }

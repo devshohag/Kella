@@ -16,10 +16,16 @@ public static class ActionLifecycleHelper
         action.Status = ActionStatus.Succeeded;
         action.ExecutedAt = DateTimeOffset.UtcNow;
 
-        if (action.Kind is ActionKinds.UnblockIp or ActionKinds.RestoreSiteCpu && action.Params.TryGetValue("revertsActionId", out var raw) &&
+        if (action.Kind is ActionKinds.UnblockIp or ActionKinds.RestoreSiteCpu or ActionKinds.RestoreSiteFile &&
+            action.Params.TryGetValue("revertsActionId", out var raw) &&
             Guid.TryParse(raw, out var originalId))
         {
-            var originalKind = action.Kind == ActionKinds.UnblockIp ? ActionKinds.BlockIp : ActionKinds.CapSiteCpu;
+            var originalKind = action.Kind switch
+            {
+                ActionKinds.UnblockIp => ActionKinds.BlockIp,
+                ActionKinds.RestoreSiteCpu => ActionKinds.CapSiteCpu,
+                _ => ActionKinds.QuarantineSiteFile
+            };
             var original = await db.Actions.SingleOrDefaultAsync(a => a.Id == originalId &&
                 a.OrganizationId == action.OrganizationId && a.ServerId == action.ServerId &&
                 a.Kind == originalKind && a.Status == ActionStatus.Succeeded, ct);

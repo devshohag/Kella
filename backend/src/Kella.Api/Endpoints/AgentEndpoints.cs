@@ -132,7 +132,7 @@ public static class AgentEndpoints
         if (batch.Events.Count > MaxEventsPerBatch) return Results.Problem($"Max {MaxEventsPerBatch} events per batch.", statusCode: 413);
         if (batch.Events.Any(e => e is null || string.IsNullOrWhiteSpace(e.Id) || e.Id.Length > 128 ||
             e.Ts < now.AddDays(-90) || e.Ts > now.AddMinutes(5) ||
-            e.Type is null || !SupportedEventTypes.Contains(e.Type) ||
+            e.Type is null || !SupportedEventTypes.Contains(e.Type) || e.Type == EventTypes.MailCampaignConfirmed ||
             string.IsNullOrEmpty(e.Module) || !e.Type.StartsWith(e.Module + ".", StringComparison.Ordinal) ||
             !Enum.TryParse<Severity>(e.Severity, true, out var severity) || !Enum.IsDefined(severity) ||
             (e.SourceIp is not null && !System.Net.IPAddress.TryParse(e.SourceIp, out _)) ||
@@ -266,11 +266,11 @@ public static class AgentEndpoints
                     command.Status = "expired";
                     continue;
                 }
-                if (payload.Kind == ActionKinds.CapSiteCpu)
+                if (payload.Kind is ActionKinds.CapSiteCpu or ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile)
                 {
-                    var cap = await db.Actions.AsNoTracking().SingleOrDefaultAsync(a => a.Id == command.ActionId &&
+                    var action = await db.Actions.AsNoTracking().SingleOrDefaultAsync(a => a.Id == command.ActionId &&
                         a.ServerId == server.Id && a.Kind == payload.Kind, ct);
-                    if (cap is null || !await ActionPreconditions.CanTargetAsync(db, cap, ct))
+                    if (action is null || !await ActionPreconditions.CanTargetAsync(db, action, ct))
                     {
                         command.Status = "expired";
                         continue;

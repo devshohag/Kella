@@ -4,6 +4,33 @@ import { Link } from 'react-router-dom'
 import { api, severityClass, timeAgo } from '../api'
 import styles from './Management.module.css'
 
+function ConfirmMailCampaign() {
+  const workspaces = useQuery({ queryKey: ['workspaces'], queryFn: api.workspaces })
+  const tenants = useQuery({ queryKey: ['tenants'], queryFn: api.tenants })
+  const [workspace, setWorkspace] = useState('')
+  const [tenant, setTenant] = useState('')
+  const [sent, setSent] = useState('')
+  const save = useMutation({
+    mutationFn: () => api.confirmMailCampaign(workspace, tenant, new Date(sent).toISOString()),
+  })
+  return <section className="panel">
+    <h2>Confirm a sent campaign</h2>
+    <form onSubmit={event => { event.preventDefault(); save.mutate() }}>
+      <label>Workspace <select required value={workspace} onChange={event => setWorkspace(event.target.value)}>
+        <option value="">Select workspace</option>
+        {workspaces.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select></label>
+      <label>Customer <select required value={tenant} onChange={event => setTenant(event.target.value)}>
+        <option value="">Select customer</option>
+        {tenants.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select></label>
+      <label>Local send time <input required type="datetime-local" value={sent} onChange={event => setSent(event.target.value)} /></label>
+      <button className="btn" disabled={save.isPending || !workspace || !tenant || !sent}>Confirm campaign</button>
+      {save.isSuccess && <span role="status">Campaign recorded.</span>}
+      {(save.error ?? workspaces.error ?? tenants.error) && <p role="alert">{(save.error ?? workspaces.error ?? tenants.error)?.message}</p>}
+    </form>
+  </section>
+}
 function MailSendingIp({ id, address, canEdit }: { id: string; address?: string | null; canEdit: boolean }) {
   const client = useQueryClient()
   const [draft, setDraft] = useState<string | null>(null)
@@ -81,6 +108,7 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
         <p className="cap">Based on the latest {data.events.length} events, up to 200. Oldest hour on the left.</p>
       </section>
       <section className="panel"><h2>Active incidents</h2>{!data.incidents.length && <p className="empty">No active incidents.</p>}<table><tbody>{data.incidents.map(i => <tr key={i.id}><td><Link to={`/incidents/${i.id}`}>INC-{i.number}</Link></td><td>{i.title}</td><td><span className={`pill ${severityClass[i.severity]}`}>{i.severity}</span></td><td>{i.status}</td></tr>)}</tbody></table></section>
+      {module === 'mail' && canEditMail && !data.restricted && <ConfirmMailCampaign />}
       {module === 'mail' && data.pendingActions.length > 0 && <section className="panel">
         <h2>Pending approvals</h2>
         <table><thead><tr><th>Action</th><th>Requested</th></tr></thead><tbody>

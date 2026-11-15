@@ -36,8 +36,16 @@ func (a *Agent) scanWebSites(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				status := collect.ScanWebRoot(ctx, site.ScanRoot)
+				status, findings := collect.ScanWebRoot(ctx, site.ScanRoot)
 				if ctx.Err() == nil {
+					for _, finding := range findings {
+						a.push(model.Event{Ts: time.Now().UTC(), Module: "web", Type: "web.malware_scan", Severity: "info",
+							Attrs: map[string]string{"site": site.Site, "scanner": "clamav", "status": "detected",
+								"path": finding.Path, "sha256": finding.Hash}})
+					}
+					if len(findings) > 0 {
+						continue
+					}
 					a.push(model.Event{Ts: time.Now().UTC(), Module: "web", Type: "web.malware_scan", Severity: "info",
 						Attrs: map[string]string{"site": site.Site, "scanner": "clamav", "status": status}})
 				}
@@ -197,6 +205,5 @@ func (a *Agent) followWebLog(ctx context.Context, site config.WebSite) {
 }
 
 func webSourceStatus(site config.WebSite) string {
-	detected, _ := detect.Run("/proc")
-	return detect.WebLogStatus(site.Server, site.AccessLog, detected)
+	return detect.WebSiteConfigStatus("/proc", site.Server, site.Site, site.AccessLog)
 }

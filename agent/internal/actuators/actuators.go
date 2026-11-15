@@ -57,6 +57,8 @@ type Runner struct {
 	CheckSenderAccess func(context.Context, string) error
 	ResetMailbox      func(context.Context, string) error
 	SiteCPUUnits      map[string]string
+	SiteScanRoots     map[string]string
+	StateDir          string
 }
 
 // NewRunner builds a runner. cloudHost is always allowlisted so the agent never cuts itself off.
@@ -175,6 +177,10 @@ func (r *Runner) Execute(ctx context.Context, c model.Command) (string, error) {
 		return r.setSiteCPU(ctx, c.Params, false)
 	case "restore_site_cpu":
 		return r.setSiteCPU(ctx, c.Params, true)
+	case "quarantine_site_file":
+		return r.moveSiteFile(ctx, c.Params, false)
+	case "restore_site_file":
+		return r.moveSiteFile(ctx, c.Params, true)
 	default:
 		return "", ErrUnknownKind
 	}

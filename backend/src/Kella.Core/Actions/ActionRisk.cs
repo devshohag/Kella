@@ -9,7 +9,8 @@ public static class ActionRisk
         ActionKinds.ReleaseSender or ActionKinds.UnblockIp or ActionKinds.RestoreSiteCpu => ActionRiskTier.Recovery,
         ActionKinds.BlockIp => ActionRiskTier.Bounded,
         ActionKinds.HoldSender or ActionKinds.CapSiteCpu => ActionRiskTier.Disruptive,
-        ActionKinds.ResetMailboxPassword or ActionKinds.DeleteHeldMessages => ActionRiskTier.Destructive,
+        ActionKinds.ResetMailboxPassword or ActionKinds.DeleteHeldMessages or
+            ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile => ActionRiskTier.Destructive,
         _ => ActionRiskTier.Unsupported,
     };
 }
