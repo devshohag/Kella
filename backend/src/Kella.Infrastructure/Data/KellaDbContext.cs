@@ -35,6 +35,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     public DbSet<AuditEntry> AuditLog => Set<AuditEntry>();
     public DbSet<TelegramUpdate> TelegramUpdates => Set<TelegramUpdate>();
     public DbSet<IpReputation> IpReputations => Set<IpReputation>();
+    public DbSet<IpReputationCheck> IpReputationChecks => Set<IpReputationCheck>();
     public DbSet<MailboxCountry> MailboxCountries => Set<MailboxCountry>();
 
     public Task<bool> IsOrganizationActiveAsync(Guid id, CancellationToken ct) =>
@@ -141,6 +142,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
         b.Entity<TelegramUpdate>().Property(x => x.UpdateId).ValueGeneratedNever();
 
         b.Entity<IpReputation>().ToTable("ip_reputation").HasIndex(x => new { x.OrganizationId, x.Ip }).IsUnique();
+        b.Entity<IpReputationCheck>().ToTable("ip_reputation_checks").HasIndex(x => new { x.OrganizationId, x.Ip, x.Source, x.LastSeenAt });
         b.Entity<MailboxCountry>().ToTable("mailbox_countries")
             .HasKey(x => new { x.OrganizationId, x.ServerId, x.Scope, x.Mailbox, x.Country });
         b.Entity<MailboxCountry>().HasIndex(x => new { x.OrganizationId, x.LastSeenAt });

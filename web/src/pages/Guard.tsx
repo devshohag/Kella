@@ -193,6 +193,19 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
               <td>{r.incidentId ? <Link to={`/incidents/${r.incidentId}`}>{r.returnCode ?? 'View incident'}</Link> : '—'}</td>
             </tr>)}
           </tbody></table>
+          {data.spamhausConfigured === false && <p className="empty">Spamhaus is not checked: set
+            <span className="mono"> Kella__Mail__SpamhausDqsKey</span> to a Spamhaus Data Query Service key.
+            Public Spamhaus mirrors are not queried.</p>}
+          {!!data.reputationHistory?.length && <>
+            <h3>Checks by source</h3>
+            <table><thead><tr><th>Sending IP</th><th>Source</th><th>Result</th><th>Since</th><th>Last checked</th></tr></thead><tbody>
+              {data.reputationHistory.map(c => <tr key={c.id}><td className="mono">{c.ip}</td><td className="mono">{c.source}</td>
+                <td><span className={`pill ${reputationPill(c.status)}`}>{reputationLabel(c.status)}</span>
+                  {c.returnCode && <span className="mono"> {c.returnCode}</span>}</td>
+                <td>{timeAgo(c.firstSeenAt)}</td><td>{timeAgo(c.lastSeenAt)}</td>
+              </tr>)}
+            </tbody></table>
+          </>}
         </section>
       </>}
       <section className={`panel ${styles.scroll}`}><h2>Recent events</h2>
@@ -206,4 +219,13 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
       </section>
     </>}
   </div>
+}
+
+function reputationLabel(status: string) {
+  return ({ listed: 'Listed', 'not-listed': 'Not listed', refused: 'Query refused', error: 'Lookup failed',
+    'not-configured': 'Not configured' } as Record<string, string>)[status] ?? status
+}
+
+function reputationPill(status: string) {
+  return status === 'listed' ? 'crit' : status === 'not-listed' ? 'ok' : 'warn'
 }

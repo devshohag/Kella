@@ -167,6 +167,9 @@ export interface GuardData {
     eventSocket: string | null; trunkControl: string | null } | null }[]
   reputation: { id: string; ip: string; listed: boolean; lastChecked: string; listedSince: string | null;
     returnCode: string | null; incidentId: string | null }[]
+  reputationHistory?: { id: string; ip: string; source: string; status: string; returnCode: string | null;
+    firstSeenAt: string; lastSeenAt: string }[]
+  spamhausConfigured?: boolean
   queueHistory: { id: string; serverId: string; ts: string; attrs: Record<string, string> }[]
   pendingActions: { id: string; incidentId: string; label: string; kind: string; createdAt: string }[]
   restricted: boolean

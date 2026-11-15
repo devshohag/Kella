@@ -56,6 +56,12 @@ public static class GuardEndpoints
                 .Select(s => mailSettings?.GetValueOrDefault(MailSendingAddress.Key(s.Id)))
                 .Where(address => address is not null).ToHashSet(StringComparer.Ordinal);
             reputation = reputation.Where(row => confirmedAddresses.Contains(row.Ip)).ToList();
+            var reputationHistory = module == "mail" && !access.Restricted
+                ? (await db.IpReputationChecks.AsNoTracking().OrderByDescending(c => c.LastSeenAt).Take(200).ToListAsync(ct))
+                    .Where(c => confirmedAddresses.Contains(c.Ip))
+                    .Select(c => new { c.Id, c.Ip, c.Source, c.Status, c.ReturnCode, c.FirstSeenAt, c.LastSeenAt }).ToList()
+                : [];
+            var spamhausConfigured = !string.IsNullOrWhiteSpace(config["Kella:Mail:SpamhausDqsKey"]);
             var queueHistory = module == "mail" && !access.Restricted
                 ? await db.Events.AsNoTracking().Where(e => e.Type == EventTypes.MailQueueSize && e.Ts >= since)
                     .OrderByDescending(e => e.Ts).Take(500)
@@ -138,7 +144,8 @@ public static class GuardEndpoints
                     !string.IsNullOrWhiteSpace(e.Attrs.GetValueOrDefault("sasl_username"))))
                     .ToLookup(e => e.ServerId)
                 : null;
-            return Results.Ok(new { events, incidents, assets, customers, webSites, voiceTrunks, reputation, queueHistory, pendingActions, restricted = access.Restricted,
+            return Results.Ok(new { events, incidents, assets, customers, webSites, voiceTrunks, reputation, reputationHistory,
+                spamhausConfigured, queueHistory, pendingActions, restricted = access.Restricted,
                 servers = servers.Where(s => s.Guards.Contains(module, StringComparer.OrdinalIgnoreCase)).Select(s => new
             {
                 s.Id, s.Name, s.Status,

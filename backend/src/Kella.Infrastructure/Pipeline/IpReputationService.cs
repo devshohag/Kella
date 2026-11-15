@@ -16,19 +16,35 @@ namespace Kella.Infrastructure.Pipeline;
 
 public enum DnsblStatus { NotListed, Listed, Unknown }
 
+/// <summary>One DNSBL source's answer for one address.</summary>
+public sealed record DnsblSourceResult(string Source, string Status, string? ReturnCode)
+{
+    public const string Listed = "listed";
+    public const string NotListed = "not-listed";
+    public const string Refused = "refused";
+    public const string Error = "error";
+    public const string NotConfigured = "not-configured";
+}
+
 /// <summary>
 /// Checks confirmed SMTP sending IPs every 15 minutes and opens an incident on a new DNSBL listing.
+/// Spamhaus is queried only through a Data Query Service key (<c>Kella:Mail:SpamhausDqsKey</c>):
+/// its public mirrors refuse queries from shared and cloud resolvers and are free only for
+/// non-commercial use. Without a key Spamhaus is reported as not configured, never as clean.
 /// </summary>
 public sealed class IpReputationService(
     IServiceScopeFactory scopes,
     IDnsResolver resolver,
-    ILogger<IpReputationService> log) : BackgroundService
+    ILogger<IpReputationService> log,
+    Microsoft.Extensions.Configuration.IConfiguration? configuration = null) : BackgroundService
 {
-    private static readonly string[] DnsblZones =
-    [
-        "zen.spamhaus.org",
-        "bl.spamcop.net"
-    ];
+    public const string SpamhausSource = "zen.spamhaus.org";
+    public const string SpamCopSource = "bl.spamcop.net";
+    private readonly string? _dqsKey = ValidDqsKey(configuration?["Kella:Mail:SpamhausDqsKey"]);
+
+    private static string? ValidDqsKey(string? key) =>
+        !string.IsNullOrWhiteSpace(key) && key.Trim().All(c => char.IsAsciiLetterOrDigit(c)) && key.Trim().Length is >= 16 and <= 64
+            ? key.Trim().ToLowerInvariant() : null;
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -85,10 +101,13 @@ public sealed class IpReputationService(
                 continue;
             }
 
-            var (status, returnCode, source) = await QueryDnsblAsync(ip, ct);
+            var sources = await QuerySourcesAsync(ip, ct);
+            await RecordSourcesAsync(db, target.OrganizationId, target.ServerId, target.PublicIp!, sources, now, ct);
+            var (status, returnCode, source) = Verdict(sources);
             if (status == DnsblStatus.Unknown)
             {
                 log.LogWarning("DNSBL lookup for confirmed SMTP address {SendingIp} returned no reliable verdict", ip);
+                await db.SaveChangesAsync(ct);
                 continue;
             }
 
@@ -245,62 +264,92 @@ public sealed class IpReputationService(
     public async Task<(DnsblStatus Status, string? ReturnCode)> CheckDnsblAsync(
         IPAddress ip, CancellationToken ct = default)
     {
-        var result = await QueryDnsblAsync(ip, ct);
+        var result = Verdict(await QuerySourcesAsync(ip, ct));
         return (result.Status, result.ReturnCode);
     }
 
-    private async Task<(DnsblStatus Status, string? ReturnCode, string? Source)> QueryDnsblAsync(
-        IPAddress ip, CancellationToken ct)
+    /// <summary>A listing on any source wins; otherwise a failed configured source leaves the verdict unknown.</summary>
+    public static (DnsblStatus Status, string? ReturnCode, string? Source) Verdict(IReadOnlyList<DnsblSourceResult> sources)
+    {
+        if (sources.FirstOrDefault(s => s.Status == DnsblSourceResult.Listed) is { } listed)
+            return (DnsblStatus.Listed, listed.ReturnCode, listed.Source);
+        var configured = sources.Where(s => s.Status != DnsblSourceResult.NotConfigured).ToList();
+        return configured.Count == 0 || configured.Any(s => s.Status != DnsblSourceResult.NotListed)
+            ? (DnsblStatus.Unknown, null, null) : (DnsblStatus.NotListed, null, null);
+    }
+
+    public async Task<IReadOnlyList<DnsblSourceResult>> QuerySourcesAsync(IPAddress ip, CancellationToken ct)
     {
         if (ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
-            return (DnsblStatus.Unknown, null, null);
+            return [];
         var bytes = ip.GetAddressBytes();
         var reversed = $"{bytes[3]}.{bytes[2]}.{bytes[1]}.{bytes[0]}";
-
-        bool hasUnknown = false;
-        foreach (var zone in DnsblZones)
+        var results = new List<DnsblSourceResult>
         {
-            var query = $"{reversed}.{zone}";
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(5));
-            IPAddress[]? addrs;
-            try
+            _dqsKey is null
+                ? new DnsblSourceResult(SpamhausSource, DnsblSourceResult.NotConfigured, null)
+                : await QueryAsync(SpamhausSource, $"{reversed}.{_dqsKey}.zen.dq.spamhaus.net", ct),
+            await QueryAsync(SpamCopSource, $"{reversed}.{SpamCopSource}", ct),
+        };
+        return results;
+    }
+
+    private async Task<DnsblSourceResult> QueryAsync(string source, string query, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        IPAddress[]? addresses;
+        try
+        {
+            addresses = await resolver.ResolveAsync(query, timeout.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            addresses = null;
+        }
+        if (addresses == null)
+            return new DnsblSourceResult(source, DnsblSourceResult.Error, null);
+
+        string? refusal = null;
+        foreach (var address in addresses)
+        {
+            if (address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+            var b = address.GetAddressBytes();
+            // 127.255.255.x: the list refused the query (public resolver, rate limit or invalid key).
+            if (b[0] == 127 && b[1] == 255 && b[2] == 255)
             {
-                addrs = await resolver.ResolveAsync(query, timeout.Token);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                addrs = null;
-            }
-            if (addrs == null)
-            {
-                hasUnknown = true;
+                log.LogWarning("DNSBL source {Source} refused the query: returned {Code}", source, address);
+                refusal = address.ToString();
                 continue;
             }
-
-            foreach (var addr in addrs)
-            {
-                if (addr.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
-                var resBytes = addr.GetAddressBytes();
-                // Check for resolver rate-limit/refusal: 127.255.255.x
-                if (resBytes[0] == 127 && resBytes[1] == 255 && resBytes[2] == 255)
-                {
-                    log.LogWarning("DNSBL zone {Zone} refused query or rate-limited: returned {Code}", zone, addr);
-                    hasUnknown = true;
-                    continue;
-                }
-
-                // SPEC: treat only 127.0.0.2 - 127.0.0.11 as listed
-                if (resBytes[0] == 127 && resBytes[1] == 0 && resBytes[2] == 0 && resBytes[3] >= 2 && resBytes[3] <= 11)
-                {
-                    return (DnsblStatus.Listed, addr.ToString(), zone);
-                }
-            }
+            // SPEC: treat only 127.0.0.2 - 127.0.0.11 as listed
+            if (b[0] == 127 && b[1] == 0 && b[2] == 0 && b[3] >= 2 && b[3] <= 11)
+                return new DnsblSourceResult(source, DnsblSourceResult.Listed, address.ToString());
         }
+        return refusal is not null
+            ? new DnsblSourceResult(source, DnsblSourceResult.Refused, refusal)
+            : new DnsblSourceResult(source, DnsblSourceResult.NotListed, null);
+    }
 
-        if (hasUnknown)
-            return (DnsblStatus.Unknown, null, null);
-
-        return (DnsblStatus.NotListed, null, null);
+    /// <summary>Extends the current row while a source's verdict is unchanged; starts a new row when it changes.</summary>
+    private static async Task RecordSourcesAsync(KellaDbContext db, Guid organizationId, Guid serverId, string ip,
+        IReadOnlyList<DnsblSourceResult> sources, DateTimeOffset now, CancellationToken ct)
+    {
+        foreach (var result in sources)
+        {
+            var current = await db.IpReputationChecks
+                .Where(c => c.OrganizationId == organizationId && c.Ip == ip && c.Source == result.Source)
+                .OrderByDescending(c => c.LastSeenAt).FirstOrDefaultAsync(ct);
+            if (current is not null && current.Status == result.Status && current.ReturnCode == result.ReturnCode)
+            {
+                current.LastSeenAt = now;
+                continue;
+            }
+            db.IpReputationChecks.Add(new IpReputationCheck
+            {
+                OrganizationId = organizationId, ServerId = serverId, Ip = ip, Source = result.Source,
+                Status = result.Status, ReturnCode = result.ReturnCode, FirstSeenAt = now, LastSeenAt = now,
+            });
+        }
     }
 }

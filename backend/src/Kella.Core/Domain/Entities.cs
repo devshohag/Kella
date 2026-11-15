@@ -277,6 +277,23 @@ public sealed class TelegramUpdate
     public DateTimeOffset ProcessedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
+/// <summary>
+/// One DNSBL source's verdict for a sending IP. A new row starts when the verdict changes,
+/// so the rows are the source's history and the latest row is its current status.
+/// </summary>
+public sealed class IpReputationCheck : Entity, IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public Guid ServerId { get; set; }
+    public required string Ip { get; set; }
+    public required string Source { get; set; }
+    /// <summary>listed, not-listed, refused, error or not-configured.</summary>
+    public required string Status { get; set; }
+    public string? ReturnCode { get; set; }
+    public DateTimeOffset FirstSeenAt { get; set; }
+    public DateTimeOffset LastSeenAt { get; set; }
+}
+
 public sealed class IpReputation : Entity, IOrgScoped
 {
     public Guid OrganizationId { get; set; }
