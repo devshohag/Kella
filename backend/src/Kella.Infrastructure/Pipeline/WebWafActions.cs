@@ -40,7 +40,7 @@ public sealed class WebWafActions(IServiceScopeFactory scopes, IConfiguration co
         }
     }
 
-    private async Task ProcessOrganizationAsync(Guid organizationId, CancellationToken ct)
+    public async Task ProcessOrganizationAsync(Guid organizationId, CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
         scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);

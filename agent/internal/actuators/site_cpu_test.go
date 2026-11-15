@@ -19,6 +19,12 @@ func TestSiteCPURequiresDedicatedServiceAndRestoresOnlyOwnQuota(t *testing.T) {
 			return "LoadState=loaded\nActiveState=active\nFragmentPath=" + fragment + "\nCPUQuotaPerSecUSec=" + quota, nil
 		}
 		commands = append(commands, strings.Join(args, " "))
+		switch args[len(args)-1] {
+		case "CPUQuota=75%":
+			quota = "750ms"
+		case "CPUQuota=":
+			quota = "infinity"
+		}
 		return "", nil
 	}
 	params := map[string]string{"site": site, "pct": "75"}

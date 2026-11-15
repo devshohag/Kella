@@ -6,6 +6,11 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Kella.Api;
 using Kella.Api.Endpoints;
 using Kella.Core.Domain;
+using Kella.Core.Actions;
+using Kella.Core.Events;
+using Kella.Core.Rules;
+using Kella.Infrastructure.Pipeline;
+using System.Text.Json;
 using Kella.Infrastructure;
 using Kella.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
@@ -37,6 +42,83 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", enrolled.AgentToken);
         client.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
         return (client, enrolled);
+    }
+
+    [Fact]
+    public async Task Web_activity_reaches_incidents_dashboard_and_cpu_command_rollback()
+    {
+        var (agent, enrolled) = await EnrollAsync();
+        using var dashboard = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var orgId = await db.Servers.IgnoreQueryFilters().Where(s => s.Id == enrolled.ServerId)
+            .Select(s => s.OrganizationId).SingleAsync();
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(orgId);
+        var org = await db.Organizations.SingleAsync(o => o.Id == orgId);
+        org.Settings[RulePolicy.PlaybookKey(WebTrafficRule.RuleCode, null)] = ActionKinds.CapSiteCpu;
+        var benign = new Asset { OrganizationId = orgId, ServerId = enrolled.ServerId, Kind = AssetKind.Site, Identifier = "shop.example.test" };
+        var suspicious = new Asset { OrganizationId = orgId, ServerId = enrolled.ServerId, Kind = AssetKind.Site, Identifier = "account.example.test" };
+        db.AddRange(benign, suspicious);
+        var at = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var priorHour = new DateTimeOffset(at.Year, at.Month, at.Day, at.Hour, 0, 0, TimeSpan.Zero).AddDays(-1);
+        foreach (var site in new[] { benign, suspicious })
+        {
+            db.Events.AddRange(Enumerable.Range(0, 30).Select(minute => new KellaEvent
+            {
+                OrganizationId = orgId, ServerId = enrolled.ServerId, AssetId = site.Id, Ts = priorHour.AddMinutes(minute),
+                Module = Modules.Web, Type = EventTypes.WebRequestSummary, Attrs = Traffic(site.Identifier, "50", "5", "10", "20")
+            }));
+        }
+        await db.SaveChangesAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        List<AgentEventDto> observations =
+        [
+            Event(EventTypes.WebSourceStatus, new() { ["site"] = benign.Identifier, ["status"] = "enabled", ["cpuConfigured"] = "true" }),
+            Event(EventTypes.WebRequestSummary, Traffic(benign.Identifier, "350", "20", "70", "150")),
+            Event(EventTypes.WebRequestSummary, Traffic(suspicious.Identifier, "350", "310", "0", "4")),
+            Event(EventTypes.WebMalwareScan, new() { ["site"] = suspicious.Identifier, ["scanner"] = "clamav", ["status"] = "scanner-error" })
+        ];
+        using var upload = await agent.PostAsJsonAsync("/api/agent/events", new EventBatch("test", enrolled.ServerId, at, observations), ct);
+        upload.EnsureSuccessStatusCode();
+        while (await db.Findings.CountAsync(f => f.ServerId == enrolled.ServerId && f.RuleCode == WebTrafficRule.RuleCode, ct) != 2 ||
+            !await db.Actions.AnyAsync(a => a.ServerId == enrolled.ServerId && a.Kind == ActionKinds.CapSiteCpu, ct))
+            await Task.Delay(25, ct);
+        var matches = await db.Findings.AsNoTracking().Where(f => f.ServerId == enrolled.ServerId).ToListAsync(ct);
+        var shop = Assert.Single(matches, f => f.Evidence.GetValueOrDefault("site") == benign.Identifier);
+        var account = Assert.Single(matches, f => f.Evidence.GetValueOrDefault("site") == suspicious.Identifier);
+        Assert.Equal("likely customer traffic", shop.Evidence["classification"]);
+        Assert.Equal("likely attack", account.Evidence["classification"]);
+        Assert.Empty((await agent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands", ct))!);
+        var cpu = await db.Actions.AsNoTracking().SingleAsync(a => a.ServerId == enrolled.ServerId, ct);
+        Assert.Equal(shop.IncidentId, cpu.IncidentId);
+        using var approve = await dashboard.PostAsync($"/api/actions/{cpu.Id}/approve", null, ct);
+        Assert.Equal(HttpStatusCode.NoContent, approve.StatusCode);
+        await Acknowledge(ActionKinds.CapSiteCpu, "fixture quota set");
+        using var revert = await dashboard.PostAsync($"/api/actions/{cpu.Id}/revert", null, ct);
+        Assert.Equal(HttpStatusCode.NoContent, revert.StatusCode);
+        await Acknowledge(ActionKinds.RestoreSiteCpu, "fixture quota restored");
+        var detail = await dashboard.GetFromJsonAsync<JsonElement>($"/api/incidents/{shop.IncidentId}", ct);
+        Assert.Contains("fixture quota restored", detail.GetProperty("actionResults").GetRawText());
+        Assert.DoesNotContain(suspicious.Identifier, detail.GetProperty("events").GetRawText());
+        var guard = await dashboard.GetFromJsonAsync<JsonElement>("/api/guards/web", ct);
+        var accountSite = Assert.Single(guard.GetProperty("webSites").EnumerateArray(),
+            item => item.GetProperty("id").GetGuid() == suspicious.Id);
+        Assert.Equal("scanner-error", accountSite.GetProperty("scan").GetProperty("attrs").GetProperty("status").GetString());
+
+        async Task Acknowledge(string kind, string output)
+        {
+            var command = Assert.Single((await agent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands", ct))!);
+            Assert.Equal(kind, command.Kind);
+            Assert.Equal(benign.Identifier, command.Params["site"]);
+            using var ack = await agent.PostAsJsonAsync($"/api/agent/commands/{command.Id}/ack", new CommandAck(true, output), ct);
+            Assert.Equal(HttpStatusCode.NoContent, ack.StatusCode);
+        }
+        AgentEventDto Event(string type, Dictionary<string, string> attrs) =>
+            new(Guid.NewGuid().ToString(), at, Modules.Web, type, "info", null, attrs);
+        static Dictionary<string, string> Traffic(string site, string rpm, string login, string checkout, string networks) =>
+            new() { ["site"] = site, ["rpm"] = rpm, ["loginRequests"] = login, ["checkoutRequests"] = checkout,
+                ["uniqueNetworks"] = networks, ["cardinalityCapped"] = "false" };
     }
 
     [Fact]
