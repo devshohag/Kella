@@ -68,8 +68,12 @@ public sealed class GraphMaintenanceService(IServiceScopeFactory scopes, GraphIn
     private async Task AnalyseAsync(KellaDbContext db, Guid organizationId, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
-        await GraphRollups.ComputeAsync(db, organizationId, now, ct);
         var organization = await db.Organizations.IgnoreQueryFilters().AsNoTracking().SingleAsync(o => o.Id == organizationId, ct);
+        await new GraphVulnerabilities(db).VerifyFixesAsync(organizationId, now, ct);
+        if (services.GetService<Aws.IAwsInventorySource>() is { } aws)
+            await Aws.GraphCloud.CollectAsync(db, aws, organization, now, force: false, ct);
+        await db.SaveChangesAsync(ct);
+        await GraphRollups.ComputeAsync(db, organizationId, now, ct);
         var engine = services.GetService<Pipeline.RuleEngineService>();
         var findings = engine is null ? [] : await GraphRollups.EvaluateRulesAsync(db, organization, now, ct);
         await db.SaveChangesAsync(ct);

@@ -104,6 +104,7 @@ public static class DependencyInjection
         services.AddSingleton(graphOptions);
         services.AddSingleton<GraphEventProjector>();
         services.AddSingleton<GraphBudget>();
+        services.AddSingleton<Kella.Infrastructure.Graph.Aws.IAwsInventorySource, Kella.Infrastructure.Graph.Aws.AwsSdkInventorySource>();
         foreach (var code in GraphRule.Codes) services.AddSingleton<IRule>(new GraphRule(code));
         services.AddSingleton<GraphInventory>();
         services.AddSingleton<GraphMaintenanceService>();

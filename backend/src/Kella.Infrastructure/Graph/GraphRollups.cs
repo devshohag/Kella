@@ -28,6 +28,100 @@ public static class GraphRollups
     private static readonly string[] VoiceServices = ["asterisk", "freeswitch", "kamailio"];
 
     public sealed record GraphFinding(KellaEvent Event, RuleMatch Match);
+    public const string Vulnerabilities = "vulnerabilities";
+
+    /// <summary>
+    /// G4.6 cloud exposure rules, alert-only. Findings are anchored to the agent server running on the
+    /// instance when one is linked; otherwise they are organization-level (no server).
+    /// </summary>
+    private static async Task CloudRulesAsync(KellaDbContext db, Organization organization, DateTimeOffset now, List<GraphFinding> findings,
+        Func<string, string, bool> fresh, Func<string, Guid?, bool> enabled, CancellationToken ct)
+    {
+        var org = organization.Id;
+        var nodes = await db.GraphNodes.AsNoTracking().Where(n => n.OrganizationId == org && n.RemovedAt == null &&
+            (n.Origin == GraphWriter.Cloud || n.Type == GraphTypes.Nodes.CloudInstance || n.Type == GraphTypes.Nodes.Server ||
+             n.Type == GraphTypes.Nodes.Container || n.Type == GraphTypes.Nodes.Vulnerability)).ToDictionaryAsync(n => n.Id, ct);
+        if (!nodes.Values.Any(n => n.Type == GraphTypes.Nodes.CloudInstance)) return;
+        var edges = await db.GraphEdges.AsNoTracking().Where(e => e.OrganizationId == org && (e.Type == GraphTypes.Edges.AllowsIngress ||
+            e.Type == GraphTypes.Edges.RoutesTo || e.Type == GraphTypes.Edges.Assumes || e.Type == GraphTypes.Edges.HostedOn ||
+            e.Type == GraphTypes.Edges.HasVuln)).ToListAsync(ct);
+        Guid AnchorOf(Guid instance) => edges.Where(e => e.Type == GraphTypes.Edges.HostedOn && e.ToId == instance && nodes.ContainsKey(e.FromId) &&
+                nodes[e.FromId].Type == GraphTypes.Nodes.Server).Select(e => Guid.Parse(nodes[e.FromId].Key)).FirstOrDefault();
+        KellaEvent Event(Guid server) => new()
+        {
+            OrganizationId = org, ServerId = server, Ts = now, Module = "server", Type = "graph.analysis",
+        };
+        string Name(Guid id) => nodes[id].Properties.GetValueOrDefault("name") ?? nodes[id].Key;
+
+        if (enabled(GraphRule.CloudOpenSensitivePort, null))
+            foreach (var group in nodes.Values.Where(n => n.Type == GraphTypes.Nodes.SecurityGroup &&
+                         !string.IsNullOrEmpty(n.Properties.GetValueOrDefault("sensitiveOpen"))))
+            {
+                var attached = edges.Where(e => e.Type == GraphTypes.Edges.AllowsIngress && e.FromId == group.Id && nodes.ContainsKey(e.ToId))
+                    .Select(e => e.ToId).ToList();
+                if (attached.Count == 0) continue;
+                var open = group.Properties["sensitiveOpen"];
+                if (!fresh($"{GraphRule.CloudOpenSensitivePort}:{group.Key}", $"{open}:{attached.Count}")) continue;
+                var anchor = attached.Select(AnchorOf).FirstOrDefault(a => a != Guid.Empty);
+                findings.Add(new(Event(anchor), new RuleMatch(GraphRule.CloudOpenSensitivePort, Severity.Warning,
+                    $"Security group {Name(group.Id)} opens {open} to the internet",
+                    $"{group.Key} allows {open} from 0.0.0.0/0 or ::/0 and is attached to {string.Join(", ", attached.Select(Name))}.",
+                    new Dictionary<string, string>
+                    {
+                        ["securityGroup"] = group.Key, ["open"] = open, ["attachedTo"] = string.Join(",", attached.Select(a => nodes[a].Key)),
+                        ["subgraph"] = string.Join(",", attached.Prepend(group.Id)),
+                    }, [], IncidentKey: $"{GraphRule.CloudOpenSensitivePort}:{group.Key}")));
+            }
+
+        if (enabled(GraphRule.CloudLoadBalancerVulnerable, null))
+            foreach (var balancer in nodes.Values.Where(n => n.Type == GraphTypes.Nodes.LoadBalancer &&
+                         n.Properties.GetValueOrDefault("scheme") == "internet-facing"))
+            {
+                var vulnerable = new List<(Guid Instance, string Advisory)>();
+                foreach (var instance in edges.Where(e => e.Type == GraphTypes.Edges.RoutesTo && e.FromId == balancer.Id).Select(e => e.ToId))
+                {
+                    var serversOn = edges.Where(e => e.Type == GraphTypes.Edges.HostedOn && e.ToId == instance).Select(e => e.FromId);
+                    var containers = serversOn.SelectMany(s => edges.Where(e => e.Type == GraphTypes.Edges.HostedOn && e.ToId == s).Select(e => e.FromId));
+                    foreach (var vuln in containers.SelectMany(c => edges.Where(e => e.Type == GraphTypes.Edges.HasVuln && e.FromId == c &&
+                                 e.Properties.GetValueOrDefault("state") != GraphVulnerabilities.FixedVerified)))
+                        if (nodes.TryGetValue(vuln.ToId, out var v) && v.Properties.GetValueOrDefault("severity") is "critical" or "high")
+                            vulnerable.Add((instance, v.Properties.GetValueOrDefault("advisory") ?? v.Key));
+                }
+                if (vulnerable.Count == 0) continue;
+                var advisories = vulnerable.Select(v => v.Advisory).Distinct().Order().ToList();
+                if (!fresh($"{GraphRule.CloudLoadBalancerVulnerable}:{balancer.Key}", string.Join(",", advisories))) continue;
+                findings.Add(new(Event(vulnerable.Select(v => AnchorOf(v.Instance)).FirstOrDefault(a => a != Guid.Empty)),
+                    new RuleMatch(GraphRule.CloudLoadBalancerVulnerable, Severity.Warning,
+                    $"Internet-facing load balancer {Name(balancer.Id)} reaches vulnerable services",
+                    $"{Name(balancer.Id)} routes internet traffic to instances with {advisories.Count} high or critical open vulnerabilities " +
+                    $"({string.Join(", ", advisories.Take(5))}).",
+                    new Dictionary<string, string>
+                    {
+                        ["loadBalancer"] = balancer.Key, ["advisories"] = string.Join(",", advisories),
+                        ["instances"] = string.Join(",", vulnerable.Select(v => nodes[v.Instance].Key).Distinct()),
+                        ["subgraph"] = string.Join(",", vulnerable.Select(v => v.Instance).Distinct().Prepend(balancer.Id)),
+                    }, [], IncidentKey: $"{GraphRule.CloudLoadBalancerVulnerable}:{balancer.Key}")));
+            }
+
+        if (enabled(GraphRule.CloudBroadIamRole, null))
+            foreach (var role in nodes.Values.Where(n => n.Type == GraphTypes.Nodes.IamRole && n.Properties.GetValueOrDefault("broad") == "true"))
+            {
+                var instances = edges.Where(e => e.Type == GraphTypes.Edges.Assumes && e.ToId == role.Id && nodes.ContainsKey(e.FromId))
+                    .Select(e => e.FromId).ToList();
+                if (instances.Count == 0 || !fresh($"{GraphRule.CloudBroadIamRole}:{role.Key}", instances.Count.ToString())) continue;
+                findings.Add(new(Event(instances.Select(AnchorOf).FirstOrDefault(a => a != Guid.Empty)),
+                    new RuleMatch(GraphRule.CloudBroadIamRole, Severity.Warning,
+                    $"Instances run with broad IAM role {Name(role.Id)}",
+                    $"{Name(role.Id)} ({role.Properties.GetValueOrDefault("policies")}) grants broad access and is used by " +
+                    $"{string.Join(", ", instances.Select(Name))}. A compromise of these instances can reach the whole account.",
+                    new Dictionary<string, string>
+                    {
+                        ["role"] = role.Key, ["policies"] = role.Properties.GetValueOrDefault("policies") ?? "",
+                        ["instances"] = string.Join(",", instances.Select(i => nodes[i].Key)),
+                        ["subgraph"] = string.Join(",", instances.Prepend(role.Id)),
+                    }, [], IncidentKey: $"{GraphRule.CloudBroadIamRole}:{role.Key}")));
+            }
+    }
 
     public static async Task ComputeAsync(KellaDbContext db, Guid organizationId, DateTimeOffset now, CancellationToken ct)
     {
@@ -36,6 +130,7 @@ public static class GraphRollups
         await StoreAsync(db, organizationId, Shared, now, () => analysis.SharedResourcesAsync(organizationId, now, ct), ct);
         await StoreAsync(db, organizationId, Risk, now, () => analysis.RiskScoresAsync(organizationId, now, ct), ct);
         await StoreAsync(db, organizationId, Campaigns, now, () => analysis.CampaignsAsync(organizationId, now, CampaignWindow, ct), ct);
+        await StoreAsync(db, organizationId, Vulnerabilities, now, () => new GraphVulnerabilities(db).PrioritiesAsync(organizationId, true, ct), ct);
     }
 
     private static async Task StoreAsync<T>(KellaDbContext db, Guid organizationId, string kind, DateTimeOffset now,
@@ -187,6 +282,8 @@ public static class GraphRollups
                     }, [], IncidentKey: $"{GraphRule.SharedIpMailboxAttack}:{mailbox.Key}")));
             }
         }
+
+        await CloudRulesAsync(db, organization, now, findings, Fresh, Enabled, ct);
 
         var json = JsonSerializer.Serialize(emitted, Json);
         if (emittedRow is null) db.GraphRollups.Add(new GraphRollup { OrganizationId = org, Kind = Emitted, Json = json, ComputedAt = now });

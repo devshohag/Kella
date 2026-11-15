@@ -20,7 +20,8 @@ public sealed class GraphAnalysis(KellaDbContext db)
 
     public sealed record ExposedService(string Name, string? Version, string Ports, string Exposure);
     public sealed record ExposureRow(Guid ServerNodeId, Guid ServerId, string Server, IReadOnlyList<string> PublicIps,
-        IReadOnlyList<ExposedService> Services, IReadOnlyList<string> Tenants, IReadOnlyList<Guid> TenantIds);
+        IReadOnlyList<ExposedService> Services, IReadOnlyList<string> Tenants, IReadOnlyList<Guid> TenantIds,
+        string Source = "agent", IReadOnlyList<string>? OpenToWorld = null);
 
     public sealed record SharedResource(Guid NodeId, string Type, string Key, string Name, int Tenants,
         IReadOnlyList<Guid> TenantIds, int RecentIncidents, long RecentAttacks, string? Reputation);
@@ -114,6 +115,10 @@ public sealed class GraphAnalysis(KellaDbContext db)
         return new Snapshot { Nodes = nodes, Edges = edges.Where(e => nodes.ContainsKey(e.FromId) && nodes.ContainsKey(e.ToId)).ToList() };
     }
 
+    private static IEnumerable<string> OpenRules(Snapshot g, Guid instance) =>
+        g.To(instance, GraphTypes.Edges.AllowsIngress).Select(e => g.Nodes[e.FromId].Properties.GetValueOrDefault("openToWorld"))
+            .Where(v => !string.IsNullOrEmpty(v)).SelectMany(v => v!.Split(',')).Select(rule => $"{rule} open to the internet");
+
     private static HashSet<Guid> TenantsOnServer(Snapshot g, Guid serverNode) =>
         g.To(serverNode, GraphTypes.Edges.HostedOn).Select(e => g.Nodes[e.FromId].TenantId)
             .Where(t => t.HasValue).Select(t => t!.Value).ToHashSet();
@@ -145,8 +150,26 @@ public sealed class GraphAnalysis(KellaDbContext db)
                     return new ExposedService(name, caps.GetValueOrDefault("version." + name), ports ?? "unknown", exposure);
                 }).OrderBy(s => s.Name).ToList();
             var tenants = TenantsOnServer(g, server.Id);
-            rows.Add(new ExposureRow(server.Id, id, server.Properties.GetValueOrDefault("name") ?? server.Key, publicIps, services,
-                tenants.Select(t => tenantNames.GetValueOrDefault(t, t.ToString())).Order().ToList(), tenants.Order().ToList()));
+            // Running on a cloud instance: its public IPs and security-group rules open to the internet apply too.
+            var instances = g.From(server.Id, GraphTypes.Edges.HostedOn).Select(e => e.ToId).Where(i => g.Nodes[i].Type == GraphTypes.Nodes.CloudInstance).ToList();
+            var cloudIps = instances.SelectMany(i => g.From(i, GraphTypes.Edges.ExposedOn)).Select(e => g.Nodes[e.ToId].Key);
+            var open = instances.SelectMany(i => OpenRules(g, i)).Distinct().Order().ToList();
+            rows.Add(new ExposureRow(server.Id, id, server.Properties.GetValueOrDefault("name") ?? server.Key,
+                publicIps.Concat(cloudIps).Distinct().Order().ToList(), services,
+                tenants.Select(t => tenantNames.GetValueOrDefault(t, t.ToString())).Order().ToList(), tenants.Order().ToList(),
+                instances.Count > 0 ? "agent+aws" : "agent", open));
+        }
+        // Cloud instances without a Kella agent.
+        var linked = g.Edges.Where(e => e.Type == GraphTypes.Edges.HostedOn && g.Nodes[e.FromId].Type == GraphTypes.Nodes.Server)
+            .Select(e => e.ToId).ToHashSet();
+        foreach (var instance in g.Nodes.Values.Where(n => n.Type == GraphTypes.Nodes.CloudInstance && !linked.Contains(n.Id))
+                     .OrderBy(n => n.Properties.GetValueOrDefault("name")))
+        {
+            var ips = g.From(instance.Id, GraphTypes.Edges.ExposedOn).Select(e => g.Nodes[e.ToId].Key).Order().ToList();
+            var behind = g.To(instance.Id, GraphTypes.Edges.RoutesTo).Select(e => g.Nodes[e.FromId])
+                .Where(lb => lb.Properties.GetValueOrDefault("scheme") == "internet-facing").Select(lb => $"load balancer {lb.Properties.GetValueOrDefault("name")}");
+            rows.Add(new ExposureRow(instance.Id, Guid.Empty, instance.Properties.GetValueOrDefault("name") ?? instance.Key, ips, [], [], [], "aws",
+                OpenRules(g, instance.Id).Concat(behind).Distinct().Order().ToList()));
         }
         return rows;
     }
@@ -266,8 +289,9 @@ public sealed class GraphAnalysis(KellaDbContext db)
         {
             var contributions = new List<Contribution>();
             var exposed = exposure.TryGetValue(server.Id, out var row) ? row.Services.Count(s => s.Exposure == "likely-exposed-unverified") : 0;
-            var e = 1 + 0.5 * exposed;
-            contributions.Add(new("exposure", e, $"{exposed} likely internet-facing services (ports not verified)",
+            var sensitive = row?.OpenToWorld?.Count(rule => GraphCloudPorts.IsSensitive(rule)) ?? 0;
+            var e = 1 + 0.5 * exposed + 0.5 * sensitive;
+            contributions.Add(new("exposure", e, $"{exposed} likely internet-facing services (ports not verified), {sensitive} sensitive ports open to the internet in AWS security groups",
                 g.From(server.Id, GraphTypes.Edges.ExposedOn).Concat(g.From(server.Id, GraphTypes.Edges.Runs)).Select(x => x.Id).ToList()));
             var ipShares = g.From(server.Id, GraphTypes.Edges.SendsViaIp).Select(x => shared.GetValueOrDefault(x.ToId)?.Tenants ?? 0);
             var sharing = Math.Max(shared.GetValueOrDefault(server.Id)?.Tenants ?? 0, ipShares.DefaultIfEmpty(0).Max());
@@ -313,5 +337,18 @@ public sealed class GraphAnalysis(KellaDbContext db)
                 tenant.TenantId, (int)Math.Min(100, Math.Round((worst?.Score ?? 0) * own)), contributions));
         }
         return scores.OrderByDescending(s => s.Score).ThenBy(s => s.Type).ThenBy(s => s.Key).ToList();
+    }
+}
+
+/// <summary>Recognizes sensitive ports in security-group rule labels such as "22/tcp" or "3300-3400/tcp".</summary>
+public static class GraphCloudPorts
+{
+    public static bool IsSensitive(string rule)
+    {
+        var spec = rule.Split(' ')[0];
+        if (spec == "all") return true;
+        var range = spec.Split('/')[0].Split('-');
+        return int.TryParse(range[0], out var from) && int.TryParse(range[^1], out var to) &&
+            Aws.GraphCloud.SensitivePorts.Any(p => p >= from && p <= to);
     }
 }

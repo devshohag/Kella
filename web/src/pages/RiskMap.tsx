@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
-import { api, timeAgo, type BlastRadius, type GraphEdge, type GraphNode } from '../api'
+import { api, timeAgo, type BlastRadius, type GraphEdge, type GraphNode, type GraphStatus } from '../api'
 import { label, layout, merge, riskLevel, typeOrder, visible, type Filters } from '../graph/layout'
 import styles from './RiskMap.module.css'
 
@@ -43,7 +43,7 @@ export function RiskMap() {
 
 function RiskMapView({ focus, highlight, restricted, isAdmin, onFocus, statusLine }: {
   focus: string | null; highlight: string[]; restricted: boolean; isAdmin: boolean; onFocus: (id: string) => void
-  statusLine?: { nodes: number; edges: number; reconciledAt: string | null; limitReached: string | null }
+  statusLine?: GraphStatus
 }) {
   const qc = useQueryClient()
   const [type, setType] = useState('Mailbox')
@@ -58,6 +58,9 @@ function RiskMapView({ focus, highlight, restricted, isAdmin, onFocus, statusLin
   const risk = useQuery({ queryKey: ['graph-risk'], queryFn: api.graphRisk })
   const exposure = useQuery({ queryKey: ['graph-exposure'], queryFn: api.graphExposure })
   const campaigns = useQuery({ queryKey: ['graph-campaigns'], queryFn: api.graphCampaigns, enabled: !restricted })
+  const vulnerabilities = useQuery({ queryKey: ['graph-vulns'], queryFn: api.graphVulnerabilities, enabled: !restricted })
+  const acknowledge = useMutation({ mutationFn: api.acknowledgeVulnerability,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['graph-vulns'] }) })
   const refresh = useMutation({ mutationFn: api.refreshGraph, onSuccess: () => qc.invalidateQueries() })
   const blastRadius = useMutation({ mutationFn: api.blastRadius, onSuccess: setBlast })
   const expand = useMutation({
@@ -86,6 +89,9 @@ function RiskMapView({ focus, highlight, restricted, isAdmin, onFocus, statusLin
         <div>
           <h1>Risk Map</h1>
           {statusLine && <p className="cap">{statusLine.nodes} nodes, {statusLine.edges} relationships · reconciled {timeAgo(statusLine.reconciledAt)}
+            {statusLine.sources?.aws && <> · AWS {statusLine.sources.aws.stale
+              ? <span className="pill warn">stale since {timeAgo(statusLine.sources.aws.lastSuccessAt)} ({statusLine.sources.aws.state})</span>
+              : <>collected {timeAgo(statusLine.sources.aws.lastSuccessAt)}</>}</>}
             {statusLine.limitReached && <span className="pill warn"> {statusLine.limitReached}</span>}</p>}
         </div>
         {isAdmin && <button className="btn" disabled={refresh.isPending} onClick={() => refresh.mutate()}>Refresh analysis</button>}
@@ -204,6 +210,23 @@ function RiskMapView({ focus, highlight, restricted, isAdmin, onFocus, statusLin
             </ul>
           </section>
           {!restricted && <section className="panel">
+            <h2>Vulnerabilities to fix first</h2>
+            <p className="cap">Ranked by severity × internet reachability × customers on the host. Computed {timeAgo(vulnerabilities.data?.computedAt ?? null)}</p>
+            {(vulnerabilities.data?.items ?? []).length === 0 && <p className="empty">No open scanner findings.</p>}
+            <ul className={styles.list}>
+              {(vulnerabilities.data?.items ?? []).slice(0, 6).map(v => <li key={v.edgeId}>
+                <span className={`pill ${v.severity === 'critical' ? 'crit' : v.severity === 'high' ? 'warn' : ''}`}>{v.severity}</span>{' '}
+                <strong>{v.advisory}</strong> {v.package} {v.installed}{v.fixed && ` → ${v.fixed}`}
+                <div className="cap">{v.container} on {v.server} · {v.reachability} · {v.customers} customers · score {v.score}
+                  {v.scannerStatus && v.scannerStatus !== 'available' && ` · scanner ${v.scannerStatus}`}</div>
+                {v.state === 'open' && !restricted && <button className="link" disabled={acknowledge.isPending}
+                  onClick={() => acknowledge.mutate(v.edgeId)}>Acknowledge</button>}
+                {v.state !== 'open' && <span className="cap">{v.state}</span>}
+              </li>)}
+            </ul>
+          </section>}
+          {isAdmin && <AwsConnector />}
+          {!restricted && <section className="panel">
             <h2>Campaigns (24 h)</h2>
             {(campaigns.data?.items ?? []).length === 0 && <p className="empty">No attacker reached several customers or guards.</p>}
             <ul className={styles.list}>
@@ -230,4 +253,34 @@ function Evidence({ node, isAdmin, restricted }: { node: GraphNode; isAdmin: boo
   if (isAdmin && !restricted) links.push({ to: '/settings/audit', text: 'Audit log' })
   if (restricted) return links.length ? <p className="cap"><Link to="/incidents">Your incidents</Link></p> : null
   return <p className={styles.evidence}>{links.map(l => <Link key={l.to} to={l.to}>{l.text}</Link>)}</p>
+}
+
+/** Read-only AWS connector settings (GRAPH-ROADMAP G4.4). */
+function AwsConnector() {
+  const qc = useQueryClient()
+  const settings = useQuery({ queryKey: ['graph-aws'], queryFn: api.awsSettings })
+  const [role, setRole] = useState<string | null>(null)
+  const [regions, setRegions] = useState<string | null>(null)
+  const save = useMutation({
+    mutationFn: () => api.saveAws(role ?? settings.data?.roleArn ?? '', (regions ?? settings.data?.regions.join(',') ?? '').split(',')),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['graph-aws'] }),
+  })
+  const status = settings.data?.status
+  return (
+    <section className="panel">
+      <h2>AWS connector (read-only)</h2>
+      <p className="cap">Create an IAM role that trusts Kella's account with external ID
+        <span className="mono"> {settings.data?.externalId ?? 'shown after saving'}</span> and allows only: {settings.data?.permissions.join(', ')}.</p>
+      <div className={styles.filters}>
+        <input aria-label="Role ARN" placeholder="arn:aws:iam::123456789012:role/kella-read-only" value={role ?? settings.data?.roleArn ?? ''}
+          onChange={e => setRole(e.target.value)} />
+        <input aria-label="Regions" placeholder="ap-south-1,us-east-1" value={regions ?? settings.data?.regions.join(',') ?? ''}
+          onChange={e => setRegions(e.target.value)} />
+        <button className="btn" disabled={save.isPending} onClick={() => save.mutate()}>Save</button>
+      </div>
+      {save.error && <p className="cap">{save.error.message}</p>}
+      {status && <p className="cap">Last attempt {timeAgo(status.lastAttemptAt)} · {status.state}{status.error && `: ${status.error}`} ·
+        {' '}{status.instances} instances, {status.securityGroups} security groups, {status.loadBalancers} load balancers, {status.roles} roles</p>}
+    </section>
+  )
 }

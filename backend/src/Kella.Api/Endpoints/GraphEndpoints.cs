@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Kella.Api.Endpoints;
 
 public sealed record GraphSettingsInput(bool Enabled);
+public sealed record GraphAwsInput(string RoleArn, string[] Regions);
 
 /// <summary>
 /// Risk Map graph foundation endpoints (docs/GRAPH-ROADMAP.md G1.7, G1.8). Reads are organization
@@ -28,6 +29,12 @@ public static class GraphEndpoints
                 nodes = state?.NodeCount ?? 0, edges = state?.EdgeCount ?? 0,
                 backfilledAt = state?.BackfilledAt, reconciledAt = state?.ReconciledAt,
                 limitReached = state?.LimitReached, limitReachedAt = state?.LimitReachedAt,
+                sources = new
+                {
+                    agent = state?.ReconciledAt,
+                    aws = (await GraphRollups.ReadAsync<Kella.Infrastructure.Graph.Aws.AwsStatus>(db, organization.Id,
+                        Kella.Infrastructure.Graph.Aws.GraphCloud.StatusKind, ct)).Value,
+                },
             });
         });
 
@@ -151,6 +158,84 @@ public static class GraphEndpoints
                 campaigns = (campaigns ?? []).Select(c => new { c.Ip, c.Tenants, c.Guards, c.Servers, c.Attempts }),
             });
         });
+
+        // G4.2/G4.3: prioritized vulnerabilities with remediation state.
+        g.MapGet("/vulnerabilities", async (bool? includeFixed, int? offset, int? limit, KellaDbContext db, OrgContext org, HttpContext http,
+            CancellationToken ct) =>
+        {
+            if (await DisabledAsync(db, org, ct)) return Disabled();
+            if (Scope(org, http).Restricted) return Results.Forbid();
+            var (rows, meta) = await GraphRollups.ReadAsync<List<GraphVulnerabilities.Priority>>(db, org.OrganizationId!.Value,
+                GraphRollups.Vulnerabilities, ct);
+            var visible = (rows ?? []).Where(r => includeFixed == true || r.State != GraphVulnerabilities.FixedVerified);
+            return Page(visible, meta, offset, limit);
+        });
+
+        app.MapPost("/api/graph/vulnerabilities/{edgeId:guid}/acknowledge", async (Guid edgeId, KellaDbContext db, OrgContext org,
+            HttpContext http, CancellationToken ct) =>
+        {
+            if (await DisabledAsync(db, org, ct)) return Disabled();
+            var edge = await db.GraphEdges.SingleOrDefaultAsync(e => e.Id == edgeId && e.Type == Kella.Core.Graph.GraphTypes.Edges.HasVuln, ct);
+            if (edge is null) return Results.NotFound();
+            if (edge.Properties.GetValueOrDefault("state") != GraphVulnerabilities.Open) return Results.Conflict();
+            edge.Properties = new(edge.Properties)
+            {
+                ["state"] = GraphVulnerabilities.Acknowledged,
+                ["acknowledgedBy"] = http.User.FindFirst("sub")?.Value ?? "system",
+                ["acknowledgedAt"] = DateTimeOffset.UtcNow.ToString("O"),
+            };
+            TenantEndpoints.Audit(db, edge.OrganizationId, http, "graph.vulnerability.acknowledged", $"graph-edge:{edge.Id}");
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        }).RequireAuthorization().AddEndpointFilter<RequireOrgFilter>().AddEndpointFilter<ResponderFilter>();
+
+        // G4.4: read-only AWS connector settings. Kella's deployment credentials assume this role with the external ID.
+        app.MapGet("/api/settings/graph/aws", async (KellaDbContext db, OrgContext org, CancellationToken ct) =>
+        {
+            var organization = await db.Organizations.AsNoTracking().SingleAsync(o => o.Id == org.OrganizationId, ct);
+            var (status, _) = await GraphRollups.ReadAsync<Kella.Infrastructure.Graph.Aws.AwsStatus>(db, organization.Id,
+                Kella.Infrastructure.Graph.Aws.GraphCloud.StatusKind, ct);
+            return Results.Ok(new
+            {
+                roleArn = organization.Settings.GetValueOrDefault(Kella.Infrastructure.Graph.Aws.GraphCloud.RoleSetting),
+                regions = organization.Settings.GetValueOrDefault(Kella.Infrastructure.Graph.Aws.GraphCloud.RegionsSetting)?.Split(',') ?? [],
+                externalId = organization.Settings.GetValueOrDefault(Kella.Infrastructure.Graph.Aws.GraphCloud.ExternalIdSetting),
+                status,
+                permissions = Kella.Infrastructure.Graph.Aws.AwsSdkInventorySource.Operations.Where(o => o != "sts:AssumeRole"),
+            });
+        }).RequireAuthorization().AddEndpointFilter<RequireOrgFilter>().AddEndpointFilter<AdminFilter>();
+
+        app.MapPut("/api/settings/graph/aws", async (GraphAwsInput input, KellaDbContext db, OrgContext org, HttpContext http,
+            CancellationToken ct) =>
+        {
+            var regions = input.Regions.Select(r => r.Trim()).Where(r => r.Length > 0).Distinct().ToArray();
+            if (!Kella.Infrastructure.Graph.Aws.GraphCloud.RoleArn().IsMatch(input.RoleArn) || regions.Length is 0 or > 20 ||
+                !regions.All(r => Kella.Infrastructure.Graph.Aws.GraphCloud.Region().IsMatch(r)))
+                return Results.Problem("Enter an IAM role ARN and one to twenty AWS region names.", statusCode: 400);
+            var organization = await db.Organizations.SingleAsync(o => o.Id == org.OrganizationId, ct);
+            var settings = new Dictionary<string, string>(organization.Settings)
+            {
+                [Kella.Infrastructure.Graph.Aws.GraphCloud.RoleSetting] = input.RoleArn,
+                [Kella.Infrastructure.Graph.Aws.GraphCloud.RegionsSetting] = string.Join(',', regions),
+            };
+            settings.TryAdd(Kella.Infrastructure.Graph.Aws.GraphCloud.ExternalIdSetting, Kella.Infrastructure.Graph.Aws.GraphCloud.NewExternalId());
+            organization.Settings = settings;
+            TenantEndpoints.Audit(db, organization.Id, http, "graph.aws.configured", $"organization:{organization.Id}");
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { externalId = settings[Kella.Infrastructure.Graph.Aws.GraphCloud.ExternalIdSetting] });
+        }).RequireAuthorization().AddEndpointFilter<RequireOrgFilter>().AddEndpointFilter<AdminFilter>();
+
+        app.MapDelete("/api/settings/graph/aws", async (KellaDbContext db, OrgContext org, HttpContext http, CancellationToken ct) =>
+        {
+            var organization = await db.Organizations.SingleAsync(o => o.Id == org.OrganizationId, ct);
+            var settings = new Dictionary<string, string>(organization.Settings);
+            foreach (var key in new[] { Kella.Infrastructure.Graph.Aws.GraphCloud.RoleSetting, Kella.Infrastructure.Graph.Aws.GraphCloud.RegionsSetting })
+                settings.Remove(key);
+            organization.Settings = settings;
+            TenantEndpoints.Audit(db, organization.Id, http, "graph.aws.removed", $"organization:{organization.Id}");
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        }).RequireAuthorization().AddEndpointFilter<RequireOrgFilter>().AddEndpointFilter<AdminFilter>();
 
         app.MapPost("/api/graph/refresh", async (KellaDbContext db, OrgContext org, HttpContext http,
             GraphMaintenanceService maintenance, GraphBudget budget, CancellationToken ct) =>

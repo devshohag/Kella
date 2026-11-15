@@ -14,6 +14,7 @@ public sealed class GraphWriter(KellaDbContext db, Guid organizationId, GraphOpt
 {
     public const string Inventory = "inventory";
     public const string Events = "events";
+    public const string Cloud = "cloud";
     private GraphState? _state;
 
     public Guid OrganizationId => organizationId;
@@ -47,11 +48,12 @@ public sealed class GraphWriter(KellaDbContext db, Guid organizationId, GraphOpt
         {
             node.LastSeen = Max(node.LastSeen, now);
             node.RemovedAt = null;
-            if (origin == Inventory)
+            if (origin != Events)
             {
-                node.Origin = Inventory;
-                node.TenantId = tenantId;
-                node.WorkspaceId = workspaceId;
+                if (node.Origin != Inventory) node.Origin = origin;
+                if (origin == Inventory) node.TenantId = tenantId;
+                else node.TenantId ??= tenantId;
+                if (origin == Inventory) node.WorkspaceId = workspaceId;
                 foreach (var (name, value) in properties)
                     if (node.Properties.GetValueOrDefault(name) != value) node.Properties = new(node.Properties) { [name] = value };
             }
@@ -91,7 +93,7 @@ public sealed class GraphWriter(KellaDbContext db, Guid organizationId, GraphOpt
             edge.LastSeen = Max(edge.LastSeen, now);
             edge.TenantId = tenant;
             edge.WorkspaceId = workspace;
-            if (origin == Inventory) edge.Origin = Inventory;
+            if (origin != Events && edge.Origin != Inventory) edge.Origin = origin;
             if (properties is not null)
                 foreach (var (name, value) in properties)
                     if (edge.Properties.GetValueOrDefault(name) != value) edge.Properties = new(edge.Properties) { [name] = value };

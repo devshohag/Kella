@@ -218,8 +218,13 @@ export interface GraphNode { id: string; type: string; key: string; properties: 
   tenantId: string | null; workspaceId: string | null; firstSeen: string; lastSeen: string }
 export interface GraphEdge { id: string; type: string; from: string; to: string; count: number; firstSeen: string;
   lastSeen: string; properties: Record<string, string> }
+export interface AwsStatus { lastAttemptAt: string | null; lastSuccessAt: string | null; state: string; error: string | null;
+  instances: number; securityGroups: number; loadBalancers: number; roles: number; stale: boolean }
 export interface GraphStatus { enabled: boolean; nodes: number; edges: number; backfilledAt: string | null;
-  reconciledAt: string | null; limitReached: string | null }
+  reconciledAt: string | null; limitReached: string | null; sources?: { agent: string | null; aws: AwsStatus | null } }
+export interface VulnerabilityRow { edgeId: string; advisory: string; package: string; severity: string; installed: string;
+  fixed: string | null; container: string; server: string; reachability: string; publicIps: string[]; customers: number;
+  score: number; state: string; scannerStatus: string | null }
 export interface GraphPage<T> { computedAt: string | null; durationMs: number | null; total: number; items: T[] }
 export interface PathStep { edge: string; from: string; to: string }
 export interface Impact { nodeId: string; type: string; key: string; name: string | null; tenantId: string | null; path: PathStep[] }
@@ -243,6 +248,12 @@ export const api = {
   blastRadius: (id: string) => request<BlastRadius>(`/api/graph/nodes/${id}/blast-radius?depth=4`),
   graphExposure: () => request<GraphPage<ExposureRow>>('/api/graph/exposure?limit=200'),
   graphRisk: () => request<GraphPage<RiskRow>>('/api/graph/risk?limit=200'),
+  graphVulnerabilities: () => request<GraphPage<VulnerabilityRow>>('/api/graph/vulnerabilities?limit=50'),
+  acknowledgeVulnerability: (id: string) => request<void>(`/api/graph/vulnerabilities/${id}/acknowledge`, { method: 'POST' }),
+  awsSettings: () => request<{ roleArn: string | null; regions: string[]; externalId: string | null; status: AwsStatus | null;
+    permissions: string[] }>('/api/settings/graph/aws'),
+  saveAws: (roleArn: string, regions: string[]) => request<{ externalId: string }>('/api/settings/graph/aws',
+    { method: 'PUT', body: JSON.stringify({ roleArn, regions }) }),
   graphCampaigns: () => request<GraphPage<CampaignRow>>('/api/graph/campaigns?limit=50'),
   processing: () => request<{ unpublished: number; awaitingProcessing: number; oldestPendingSeconds: number }>('/api/processing'),
   audit: (offset: number, incidentId?: string) => request<{ entries: AuditEntry[]; hasMore: boolean }>(

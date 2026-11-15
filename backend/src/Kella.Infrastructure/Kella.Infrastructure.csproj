@@ -5,6 +5,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="AWSSDK.EC2" Version="4.1.2" />
+    <PackageReference Include="AWSSDK.ElasticLoadBalancingV2" Version="4.1.0" />
+    <PackageReference Include="AWSSDK.IdentityManagement" Version="4.1.1" />
+    <PackageReference Include="AWSSDK.SecurityToken" Version="4.1.0" />
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.14" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.14" />

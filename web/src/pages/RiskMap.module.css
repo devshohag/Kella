@@ -31,3 +31,4 @@
 .affected circle { fill: var(--crit); }
 .marked circle { stroke: var(--warn-ink); stroke-width: 4; }
 .selected circle { stroke: var(--info); stroke-width: 4; }
+.filters input { flex: 1; min-width: 180px; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-btn); }

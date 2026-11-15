@@ -318,8 +318,10 @@ public sealed class RuleEngineService(
         }
         if (incidentKey is not null) family = incidentKey;
 
+        // Organization-level findings (cloud resources without an agent) use an empty server ID.
+        Guid? incidentServer = evt.ServerId == Guid.Empty ? null : evt.ServerId;
         var scopedIncidents = db.Incidents
-            .Where(i => i.ServerId == evt.ServerId &&
+            .Where(i => i.ServerId == incidentServer &&
                         i.TenantId == evt.TenantId &&
                         i.WorkspaceId == evt.WorkspaceId);
         Incident? incident = null;
@@ -352,7 +354,7 @@ public sealed class RuleEngineService(
                 Number = await IncidentNumberAllocator.AllocateNextNumberAsync(db, evt.OrganizationId, ct),
                 TenantId = evt.TenantId,
                 WorkspaceId = evt.WorkspaceId,
-                ServerId = evt.ServerId,
+                ServerId = incidentServer,
                 Type = family,
                 Subtype = match.RuleCode,
                 Severity = match.Severity,

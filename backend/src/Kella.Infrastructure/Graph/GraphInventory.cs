@@ -118,9 +118,12 @@ public sealed class GraphInventory(GraphOptions options)
 
         // Inventory gone from the tables: keep nodes for incident history, drop their relationships.
         var removedNodes = 0;
+        var cloudLinked = existingEdges.Where(e => e.Origin == GraphWriter.Cloud).SelectMany(e => new[] { e.FromId, e.ToId }).ToHashSet();
         foreach (var node in existingNodes.Where(n => n.Origin == GraphWriter.Inventory && n.RemovedAt is null &&
                      !desiredNodes.Contains(n.Id)))
         {
+            // Still described by the cloud connector: hand the node over instead of removing it.
+            if (cloudLinked.Contains(node.Id)) { node.Origin = GraphWriter.Cloud; continue; }
             node.RemovedAt = now;
             removedNodes++;
         }

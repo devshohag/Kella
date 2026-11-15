@@ -12,7 +12,11 @@ public sealed class GraphRule(string code) : IRule
     public const string Campaign = "graph.campaign";
     public const string SipExposedUnderAttack = "graph.sip_exposed_under_attack";
     public const string SharedIpMailboxAttack = "graph.shared_ip_mailbox_attack";
-    public static readonly string[] Codes = [Campaign, SipExposedUnderAttack, SharedIpMailboxAttack];
+    public const string CloudOpenSensitivePort = "graph.cloud_open_sensitive_port";
+    public const string CloudLoadBalancerVulnerable = "graph.cloud_lb_vulnerable";
+    public const string CloudBroadIamRole = "graph.cloud_broad_iam";
+    public static readonly string[] Codes = [Campaign, SipExposedUnderAttack, SharedIpMailboxAttack,
+        CloudOpenSensitivePort, CloudLoadBalancerVulnerable, CloudBroadIamRole];
 
     public string Code => code;
     public IReadOnlySet<string> EventTypes { get; } = new HashSet<string>();
