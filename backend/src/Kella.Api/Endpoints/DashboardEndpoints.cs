@@ -116,6 +116,20 @@ public static class DashboardEndpoints
             return Results.Ok(changes);
         });
 
+        g.MapGet("/servers/{id:guid}/windows-activity", async (Guid id, KellaDbContext db, CancellationToken ct) =>
+        {
+            if (!await db.Servers.AnyAsync(s => s.Id == id, ct)) return Results.NotFound();
+            var now = DateTimeOffset.UtcNow;
+            var cutoff = now.AddDays(-7);
+            var events = await db.Events.AsNoTracking().Where(e => e.ServerId == id && e.Ts >= cutoff && e.Ts <= now &&
+                    (e.Type == EventTypes.WindowsRdpFailed || e.Type == EventTypes.WindowsRdpSucceeded ||
+                     e.Type == EventTypes.WindowsActivity || e.Type == EventTypes.WindowsMalware))
+                .OrderByDescending(e => e.Ts).ThenByDescending(e => e.Id).Take(50)
+                .Select(e => new { e.Id, e.Ts, e.Module, e.Type, e.Severity, e.SourceIp, e.Attrs })
+                .ToListAsync(ct);
+            return Results.Ok(events);
+        });
+
         g.MapGet("/servers/{id:guid}/status-stream", async (Guid id, KellaDbContext db, Infrastructure.OrgContext org, HttpContext http, CancellationToken ct) =>
         {
             http.Response.Headers.ContentType = "text/event-stream";

@@ -8,8 +8,25 @@ import styles from './Servers.module.css'
 
 type Step = { label: string; status: 'waiting' | 'done' | 'active' }
 
+function WindowsActivity({ serverId }: { serverId: string }) {
+  const [open, setOpen] = useState(false)
+  const activity = useQuery({ queryKey: ['windowsActivity', serverId], queryFn: () => api.windowsActivity(serverId), enabled: open })
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Windows activity</summary>
+    {activity.isPending && <p>Loading activity…</p>}
+    {activity.error && <p role="alert">{activity.error.message}</p>}
+    {activity.data?.length === 0 && <p>No Windows activity reported in the last seven days.</p>}
+    {!!activity.data?.length && <ul>{activity.data.map(event => {
+      const label = event.attrs.signal ?? event.attrs.status ?? (event.type === 'server.windows_rdp_succeeded' ? 'Remote Desktop login' : 'Remote Desktop login failure')
+      const details = [event.attrs.name, event.sourceIp, event.attrs.threatId && `Threat ${event.attrs.threatId}`].filter(Boolean)
+      return <li key={event.id}>{label.replaceAll('-', ' ')}{details.length > 0 && ` · ${details.join(' · ')}`} · {timeAgo(event.ts)}</li>
+    })}</ul>}
+  </details>
+}
+
 function ServerDiagnostics({ server }: { server: ServerListItem }) {
   const [name, setName] = useState('proc')
+  const windows = server.capabilities?.['platform.windows'] === 'available'
   const run = useMutation({ mutationFn: () => api.runDiagnostic(server.id, name) })
   const result = useQuery({
     queryKey: ['diagnostic', server.id, run.data?.id],
@@ -21,8 +38,14 @@ function ServerDiagnostics({ server }: { server: ServerListItem }) {
     <summary>Diagnostics</summary>
     <label>Check <select value={name} onChange={e => setName(e.target.value)}>
       <option value="proc">Host uptime source</option>
-      <option value="auth-log">Authentication log</option>
-      <option value="mail-log">Mail log</option>
+      {windows ? <>
+        <option value="windows-security-log">Windows Security log</option>
+        <option value="windows-system-log">Windows System log</option>
+        <option value="windows-defender-log">Microsoft Defender log</option>
+      </> : <>
+        <option value="auth-log">Authentication log</option>
+        <option value="mail-log">Mail log</option>
+      </>}
     </select></label>
     <button className="btn" disabled={server.status !== 'Online' || run.isPending || (!!run.data && (!result.data || result.data.status === 'Queued') && !result.isError)}
       onClick={() => run.mutate()}>Run check</button>
@@ -109,9 +132,11 @@ export function Servers() {
   const session = useQuery({ queryKey: ['me'], queryFn: api.me })
   const canRespond = ['Owner', 'Admin', 'Responder'].includes(session.data?.role ?? '')
   const [key, setKey] = useState<EnrollmentKey | null>(null)
+  const [platform, setPlatform] = useState('linux')
   const [copied, setCopied] = useState(false)
   const enrollment = useQuery({ queryKey: ['enrollmentServer', key?.id], queryFn: () => api.enrollmentServer(key!.id), enabled: !!key, refetchInterval: 2_000 })
   const watchId = enrollment.data?.id
+  const installValue = platform === 'windows' ? key?.key : key?.installCommand
   const create = useMutation({
     mutationFn: api.createEnrollmentKey,
     onSuccess: (k) => { setKey(k); setCopied(false) },
@@ -121,14 +146,18 @@ export function Servers() {
     <div className="page">
       <div>
         <h1>Servers</h1>
-        <div className="sub">Install the Linux agent to report detected services, verified capabilities and server health.</div>
+        <div className="sub">Install the Linux or Windows agent to report services and server health.</div>
       </div>
 
       <section className="panel">
         <div className="panel-head">
           <h2>Add a server</h2>
+          <label>Platform <select value={platform} onChange={event => { setPlatform(event.target.value); setCopied(false) }}>
+            <option value="linux">Linux</option>
+            <option value="windows">Windows</option>
+          </select></label>
           <button className="btn primary" onClick={() => create.mutate()} disabled={!canRespond || create.isPending}>
-            {create.isPending ? 'Creating…' : 'Create install command'}
+            {create.isPending ? 'Creating…' : platform === 'windows' ? 'Create enrollment key' : 'Create install command'}
           </button>
         </div>
         {create.error && <div className="error">Could not create a key: {create.error.message}</div>}
@@ -136,11 +165,12 @@ export function Servers() {
         {key ? (
           <div className={styles.installBlock}>
             <div className={styles.installCmd}>
-              <code className="mono">{key.installCommand}</code>
-              <button className="btn" onClick={() => { navigator.clipboard.writeText(key.installCommand); setCopied(true) }}>
+              <code className="mono">{installValue}</code>
+              <button className="btn" onClick={() => { if (installValue) void navigator.clipboard.writeText(installValue).then(() => setCopied(true)) }}>
                 {copied ? 'Copied' : 'Copy'}
               </button>
             </div>
+            {platform === 'windows' && <p>Set <code>enrollmentKey</code> in <code>agent.yaml</code>, then run <code>install-windows.ps1</code> on the host.</p>}
             <div className="cap">Expires {new Date(key.expiresAt).toLocaleString()} · one use only</div>
             {watchId ? (
               <LiveDetection serverId={watchId} />
@@ -149,7 +179,7 @@ export function Servers() {
             )}
           </div>
         ) : (
-          <div className="cap">The command works once and expires in 24 hours.</div>
+          <div className="cap">The enrollment key works once and expires in 24 hours.</div>
         )}
       </section>
 
@@ -165,6 +195,7 @@ export function Servers() {
                 <tr key={s.id}>
                   <td><b style={{ fontWeight: 500 }}>{s.name}</b><div className="cap mono">{s.publicIp ?? '—'}</div>
                     <ServerMetrics serverId={s.id} /><ServerFileChanges serverId={s.id} />
+                    {s.capabilities?.['platform.windows'] === 'available' && <WindowsActivity serverId={s.id} />}
                     <Link to={`/incidents?serverId=${encodeURIComponent(s.id)}`}>View incidents</Link></td>
                   <td>{s.detected.map((d) => <span key={d} className="chip">{d}</span>)}
                     {s.capabilities && Object.keys(s.capabilities).length > 0 && <details>

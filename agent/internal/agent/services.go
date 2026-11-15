@@ -20,7 +20,7 @@ func (a *Agent) serviceLoop(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			state := collect.SystemdState(ctx, unit)
+			state := platformServiceState(ctx, unit)
 			now := time.Now().UTC()
 			transition.Observe(now, state, func(state collect.ServiceState) bool {
 				event := model.Event{Ts: now, Module: "server", Type: model.TypeServiceUp, Severity: "info",

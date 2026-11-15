@@ -33,16 +33,73 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
         b.UseSetting("Kella:Commands:PrivateKey", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="); // 32 zero bytes as base64 for testing only
     });
 
-    private async Task<(HttpClient client, EnrollResponse enrolled)> EnrollAsync()
+    private async Task<(HttpClient client, EnrollResponse enrolled)> EnrollAsync(string os = "Ubuntu 24.04")
     {
         var client = _factory.CreateClient();
         var res = await client.PostAsJsonAsync("/api/agent/enroll",
-            new EnrollRequest(DatabaseSeeder.DevEnrollmentKey, $"test-{Guid.NewGuid():N}", "Ubuntu 24.04", 4, 8192, "203.0.113.10", "0.1.0"));
+            new EnrollRequest(DatabaseSeeder.DevEnrollmentKey, $"test-{Guid.NewGuid():N}", os, 4, 8192, "203.0.113.10", "0.1.0"));
         res.EnsureSuccessStatusCode();
         var enrolled = (await res.Content.ReadFromJsonAsync<EnrollResponse>())!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", enrolled.AgentToken);
         client.DefaultRequestHeaders.Add("X-Kella-Command-Version", "2");
         return (client, enrolled);
+    }
+
+    [Fact]
+    public async Task Windows_activity_reaches_dashboard_and_scoped_approved_firewall_commands()
+    {
+        var (agent, enrolled) = await EnrollAsync("Windows 10.0.26100");
+        using var dashboard = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var orgId = await db.Servers.IgnoreQueryFilters().Where(s => s.Id == enrolled.ServerId).Select(s => s.OrganizationId).SingleAsync();
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(orgId);
+        var user = new User { OrganizationId = orgId, Email = $"windows-{Guid.NewGuid():N}@example.test", Name = "Windows admin", Role = UserRole.Admin };
+        var tokens = scope.ServiceProvider.GetRequiredService<AuthTokens>();
+        var session = tokens.CreateSession(user);
+        db.AddRange(user, session);
+        await db.SaveChangesAsync();
+        dashboard.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.CreateAccessToken(user, session));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var ct = timeout.Token;
+        using var facts = await agent.PutAsJsonAsync("/api/agent/facts", new FactsRequest(["Windows"], ["server"],
+            new() { ["platform.windows"] = "available", ["version.windows"] = "10.0.26100", ["executor.windows_rdp_firewall"] = "available" }), ct);
+        facts.EnsureSuccessStatusCode();
+        var at = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var events = Enumerable.Range(0, 8).Select(i => new AgentEventDto($"failure-{i}", at.AddSeconds(i), Modules.Server,
+            EventTypes.WindowsRdpFailed, "info", "198.51.100.12", new() { ["eventId"] = "4625" })).ToList();
+        events.Add(new AgentEventDto("defender", at, Modules.Server, EventTypes.WindowsMalware, "info", null,
+            new() { ["eventId"] = "1116", ["status"] = "detected", ["threatId"] = "123" }));
+        events.Add(new AgentEventDto("quarantined", at, Modules.Server, EventTypes.WindowsMalware, "info", null,
+            new() { ["eventId"] = "1117", ["status"] = "quarantined", ["threatId"] = "123" }));
+        events.Add(new AgentEventDto("file", at, Modules.Server, EventTypes.FileChanged, "info", null,
+            new() { ["path"] = @"C:\Fixture\tracked.ini", ["change"] = "modified", ["previousMode"] = "-rw-rw-rw-", ["mode"] = "-rw-rw-rw-" }));
+        using var upload = await agent.PostAsJsonAsync("/api/agent/events", new EventBatch("test", enrolled.ServerId, at, events, Platform: "windows"), ct);
+        upload.EnsureSuccessStatusCode();
+        var activity = await dashboard.GetFromJsonAsync<JsonElement[]>($"/api/servers/{enrolled.ServerId}/windows-activity", ct);
+        Assert.Equal(10, activity!.Length);
+        Assert.Contains(activity, e => e.GetProperty("attrs").TryGetProperty("status", out var value) && value.GetString() == "quarantined");
+        var fileChanges = await dashboard.GetFromJsonAsync<FileChangeItem[]>($"/api/servers/{enrolled.ServerId}/file-changes", ct);
+        Assert.Equal(@"C:\Fixture\tracked.ini", Assert.Single(fileChanges!).Path);
+        while (!await db.Actions.AnyAsync(a => a.ServerId == enrolled.ServerId && a.Kind == ActionKinds.BlockIp, ct))
+            await Task.Delay(25, ct);
+        var action = await db.Actions.AsNoTracking().SingleAsync(a => a.ServerId == enrolled.ServerId && a.Kind == ActionKinds.BlockIp, ct);
+        Assert.Equal(ActionStatus.PendingApproval, action.Status);
+        Assert.Empty((await agent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands", ct))!);
+        using var approved = await dashboard.PostAsync($"/api/actions/{action.Id}/approve", null, ct);
+        Assert.Equal(HttpStatusCode.NoContent, approved.StatusCode);
+        var block = Assert.Single((await agent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands", ct))!);
+        Assert.Equal("windows-rdp", block.Params["scope"]);
+        Assert.Equal("900", block.Params["ttlSec"]);
+        using var ack = await agent.PostAsJsonAsync($"/api/agent/commands/{block.Id}/ack", new CommandAck(true, "Scoped filter applied"), ct);
+        Assert.Equal(HttpStatusCode.NoContent, ack.StatusCode);
+        using var release = await dashboard.PostAsync($"/api/actions/{action.Id}/revert", null, ct);
+        release.EnsureSuccessStatusCode();
+        var unblock = Assert.Single((await agent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands", ct))!);
+        Assert.Equal(ActionKinds.UnblockIp, unblock.Kind);
+        using var undo = await agent.PostAsJsonAsync($"/api/agent/commands/{unblock.Id}/ack", new CommandAck(true, "Scoped filter removed"), ct);
+        Assert.Equal(HttpStatusCode.NoContent, undo.StatusCode);
+        Assert.Equal(ActionStatus.Reverted, (await db.Actions.AsNoTracking().SingleAsync(a => a.Id == action.Id, ct)).Status);
     }
 
     [Fact]

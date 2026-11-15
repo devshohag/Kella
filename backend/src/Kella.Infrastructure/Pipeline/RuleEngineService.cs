@@ -272,7 +272,7 @@ public sealed class RuleEngineService(
 
     private static RuleMatch? Evaluate(IRule rule, KellaEvent evt, Organization organization)
     {
-        if (rule is SipBruteForceRule && System.Net.IPAddress.TryParse(evt.SourceIp, out var source)
+        if (rule is SipBruteForceRule or WindowsRdpRule && System.Net.IPAddress.TryParse(evt.SourceIp, out var source)
             && OrganizationIpAllowlist.Contains(OrganizationIpAllowlist.Read(organization.Settings), source)) return null;
         return rule is SshBruteForceRule ssh
             ? ssh.Evaluate(evt, RulePolicy.SshParameters(organization.Settings)) : rule.Evaluate(evt);
@@ -419,6 +419,9 @@ public sealed class RuleEngineService(
                 ? suggestion with { Mode = ActionMode.Approval } : suggestion;
             if (targetServer is null || targetServer.Status == ServerStatus.Disabled ||
                 !ActionPreconditions.Allows(s.Kind, s.Params, targetServer.PublicIp, allowlist)) continue;
+            if (match.RuleCode == WindowsRdpRule.RuleCode &&
+                (targetServer.Capabilities.GetValueOrDefault("platform.windows") != "available" ||
+                 targetServer.Capabilities.GetValueOrDefault("executor.windows_rdp_firewall") != "available")) continue;
             if (s.Kind == ActionKinds.CapSiteCpu && (policy?.Settings.GetValueOrDefault(
                 RulePolicy.PlaybookKey(match.RuleCode, null))?.Split(',').Contains(ActionKinds.CapSiteCpu) != true ||
                 !await ActionPreconditions.HasSiteCpuTargetAsync(db, evt.ServerId,
@@ -438,6 +441,8 @@ public sealed class RuleEngineService(
                 var duplicatePending = existingIncidentActions.Concat(activeServerActions).Any(ea =>
                     ea.Kind == s.Kind &&
                     ea.Status is not (ActionStatus.Expired or ActionStatus.Reverted) &&
+                    (ea.Status != ActionStatus.Succeeded || ea.Params.GetValueOrDefault("scope") != "windows-rdp" ||
+                     (ea.ExecutedAt ?? ea.CreatedAt).AddMinutes(15) > now) &&
                     ParamsEqual(ea.Params, s.Params));
                 if (duplicatePending) continue;
             }

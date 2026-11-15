@@ -136,7 +136,9 @@ public static class AgentEndpoints
             string.IsNullOrEmpty(e.Module) || !e.Type.StartsWith(e.Module + ".", StringComparison.Ordinal) ||
             !Enum.TryParse<Severity>(e.Severity, true, out var severity) || !Enum.IsDefined(severity) ||
             (e.SourceIp is not null && !System.Net.IPAddress.TryParse(e.SourceIp, out _)) ||
-            (e.Type == EventTypes.FileChanged && !ValidFileChange(e.Attrs)) ||
+            (e.Type == EventTypes.FileChanged && !ValidFileChange(e.Attrs, batch.Platform)) ||
+            (e.Type.StartsWith("server.windows_", StringComparison.Ordinal) &&
+                (batch.Platform != "windows" || !ValidWindowsEvent(e))) ||
             (e.Module == Modules.Voice && !ValidVoiceEvent(e)) ||
             (e.Module == "web" && e.SourceIp is not null) ||
             (e.Attrs is not null && (e.Attrs.Count > 64 || e.Attrs.Any(a => a.Key.Length > 128 || a.Value is null || a.Value.Length > 4096)))))
@@ -195,12 +197,34 @@ public static class AgentEndpoints
         return Results.Ok(new { accepted });
     }
 
-    private static bool ValidFileChange(Dictionary<string, string>? attrs) =>
+    private static bool ValidFileChange(Dictionary<string, string>? attrs, string? platform) =>
         attrs is { Count: 4 } &&
-        attrs.GetValueOrDefault("path") is { Length: > 1 and <= 4096 } path && path[0] == '/' &&
+        attrs.GetValueOrDefault("path") is { Length: > 1 and <= 4096 } path &&
+        (platform == "windows" ? path.Length > 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] == '\\' &&
+            !path.AsSpan(3).Contains(':') && !path.Any(char.IsControl) : path[0] == '/') &&
         attrs.GetValueOrDefault("change") is "created" or "modified" or "deleted" or "permissions" &&
         attrs.GetValueOrDefault("previousMode") is { Length: > 0 and <= 32 } &&
         attrs.GetValueOrDefault("mode") is { Length: > 0 and <= 32 };
+
+    private static bool ValidWindowsEvent(AgentEventDto value)
+    {
+        if (value.Attrs is not { } attrs || attrs.Values.Any(v => v is null)) return false;
+        var id = attrs.GetValueOrDefault("eventId");
+        if (attrs.TryGetValue("name", out var name) && (name.Length is < 1 or > 128 || name.Any(c =>
+            !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '.' or '$' or ' ' or '@' or '-')))) return false;
+        if (value.Type is EventTypes.WindowsRdpFailed or EventTypes.WindowsRdpSucceeded)
+            return id == (value.Type == EventTypes.WindowsRdpFailed ? "4625" : "4624") &&
+                attrs.Keys.All(k => k is "eventId" or "name");
+        if (value.SourceIp is not null) return false;
+        if (value.Type == EventTypes.WindowsActivity)
+            return attrs.Keys.All(k => k is "eventId" or "signal" or "name") &&
+                (id, attrs.GetValueOrDefault("signal")) is ("4720", "account-created") or ("4732", "local-admin-member-added") or
+                    ("7045", "service-installed" or "service-user-writable-path") or ("4688", "elevated-user-writable-process");
+        if (attrs.TryGetValue("threatId", out var threat) && (threat.Length is < 1 or > 20 || !threat.All(char.IsAsciiDigit))) return false;
+        return value.Type == EventTypes.WindowsMalware && attrs.Keys.All(k => k is "eventId" or "status" or "threatId") &&
+            (id, attrs.GetValueOrDefault("status")) is ("1116", "detected") or ("1117", "quarantined" or "action-completed") or
+                ("1118" or "1119", "action-failed") or ("1009", "restored") or ("1010", "restore-failed");
+    }
 
     private static bool ValidVoiceEvent(AgentEventDto value)
     {
@@ -291,12 +315,14 @@ public static class AgentEndpoints
                     command.Status = "expired";
                     continue;
                 }
-                if (payload.Kind is ActionKinds.CapSiteCpu or ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile or
+                var windowsBlock = payload.Kind == ActionKinds.BlockIp && payload.Params.GetValueOrDefault("scope") == "windows-rdp";
+                if (windowsBlock || payload.Kind is ActionKinds.CapSiteCpu or ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile or
                     ActionKinds.RestrictVoiceTrunk or ActionKinds.RestoreVoiceTrunk)
                 {
                     var action = await db.Actions.AsNoTracking().SingleOrDefaultAsync(a => a.Id == command.ActionId &&
                         a.ServerId == server.Id && a.Kind == payload.Kind, ct);
-                    if (action is null || !await ActionPreconditions.CanTargetAsync(db, action, ct))
+                    if (action is null || (windowsBlock && string.IsNullOrEmpty(action.ApprovedBy)) ||
+                        !await ActionPreconditions.CanTargetAsync(db, action, ct))
                     {
                         command.Status = "expired";
                         continue;

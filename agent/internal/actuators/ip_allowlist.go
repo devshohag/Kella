@@ -1,15 +1,10 @@
 package actuators
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
-	"os"
-	"strings"
-	"syscall"
 	"time"
 )
 
@@ -40,44 +35,23 @@ func (r *Runner) cloudAddresses(ctx context.Context) ([]net.IP, error) {
 	return addresses, nil
 }
 
-func localAllowlistContains(path string, target net.IP) (bool, error) {
-	if path == "" {
-		return false, nil
-	}
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("open local IP allowlist: %w", err)
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return false, errors.New("local IP allowlist must be a regular file")
-	}
-	const maxBytes = 256 * 1024
-	input := &io.LimitedReader{R: file, N: maxBytes + 1}
-	scanner := bufio.NewScanner(input)
-	for scanner.Scan() {
-		line, _, _ := strings.Cut(scanner.Text(), "#")
-		entry := strings.TrimSpace(line)
-		if entry == "" {
-			continue
-		}
-		network, err := parseAllowlistEntry(entry)
-		if err != nil {
-			return false, errors.New("invalid entry in local IP allowlist")
-		}
-		if network.Contains(target) {
-			return true, nil
+func addressListed(ip net.IP, networks []*net.IPNet, addresses []net.IP) bool {
+	for _, network := range networks {
+		if network.Contains(ip) || (ip.To4() != nil && len(network.Mask) == net.IPv6len && mappedNetworkContains(network, ip)) {
+			return true
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return false, fmt.Errorf("read local IP allowlist: %w", err)
+	for _, address := range addresses {
+		if address.Equal(ip) {
+			return true
+		}
 	}
-	if input.N == 0 {
-		return false, errors.New("local IP allowlist is too large")
-	}
-	return false, nil
+	return false
+}
+
+func mappedNetworkContains(network *net.IPNet, ip net.IP) bool {
+	// net.IPNet.Contains converts IPv4-mapped targets to IPv4 before matching.
+	mapped := ip.To16()
+	masked := mapped.Mask(network.Mask)
+	return len(masked) == net.IPv6len && string(masked) == string(network.IP)
 }

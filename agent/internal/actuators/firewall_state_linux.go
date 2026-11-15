@@ -139,24 +139,3 @@ func (r *Runner) firewallRestore(ctx context.Context) (string, error) {
 	}
 	return commands.String(), nil
 }
-
-func addressListed(ip net.IP, networks []*net.IPNet, addresses []net.IP) bool {
-	for _, network := range networks {
-		if network.Contains(ip) || (ip.To4() != nil && len(network.Mask) == net.IPv6len && mappedNetworkContains(network, ip)) {
-			return true
-		}
-	}
-	for _, address := range addresses {
-		if address.Equal(ip) {
-			return true
-		}
-	}
-	return false
-}
-
-func mappedNetworkContains(network *net.IPNet, ip net.IP) bool {
-	// net.IPNet.Contains converts IPv4-mapped targets to IPv4 before matching.
-	mapped := ip.To16()
-	masked := mapped.Mask(network.Mask)
-	return len(masked) == net.IPv6len && string(masked) == string(network.IP)
-}

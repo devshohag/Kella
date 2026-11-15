@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -25,6 +26,7 @@ type Config struct {
 	MonitoredServices []string      `yaml:"monitoredServices"`
 	WebSites          []WebSite     `yaml:"webSites"`
 	Voice             VoiceConfig   `yaml:"voice"`
+	Windows           WindowsConfig `yaml:"windows"`
 	FileIntegrity     struct {
 		Paths   []string `yaml:"paths"`
 		Exclude []string `yaml:"exclude"`
@@ -46,6 +48,13 @@ type Config struct {
 		MaxBlockedIPs     int      `yaml:"maxBlockedIps"`
 		DovecotPasswdFile string   `yaml:"dovecotPasswdFile"`
 	} `yaml:"actions"`
+}
+
+type WindowsConfig struct {
+	SecurityLog  bool   `yaml:"securityLog"`
+	SystemLog    bool   `yaml:"systemLog"`
+	Defender     bool   `yaml:"defender"`
+	FirewallPort uint16 `yaml:"firewallPort"`
 }
 
 type WebSite struct {
@@ -80,8 +89,8 @@ func Load(path string) (*Config, error) {
 	if c.CloudURL == "" {
 		return nil, fmt.Errorf("cloudUrl is required")
 	}
-	if c.HeartbeatInterval <= 0 {
-		return nil, fmt.Errorf("heartbeatInterval must be positive")
+	if c.HeartbeatInterval <= 0 || c.FlushInterval <= 0 {
+		return nil, fmt.Errorf("heartbeatInterval and flushInterval must be positive")
 	}
 	if c.Actions.MaxBlockedIPs < 1 || c.Actions.MaxBlockedIPs > 5000 {
 		return nil, fmt.Errorf("maxBlockedIps must be between 1 and 5000")
@@ -91,11 +100,11 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("dovecotPasswdFile must be an absolute file path under /etc/dovecot")
 	}
 	if len(c.MonitoredServices) > 32 {
-		return nil, fmt.Errorf("monitoredServices accepts up to 32 systemd units")
+		return nil, fmt.Errorf("monitoredServices accepts up to 32 service names")
 	}
 	for _, unit := range c.MonitoredServices {
-		if !serviceUnit.MatchString(unit) {
-			return nil, fmt.Errorf("monitoredServices requires a systemd .service unit name")
+		if runtime.GOOS == "windows" && !windowsService.MatchString(unit) || runtime.GOOS != "windows" && !serviceUnit.MatchString(unit) {
+			return nil, fmt.Errorf("monitoredServices contains an invalid service name for %s", runtime.GOOS)
 		}
 	}
 	if len(c.WebSites) > 16 {
@@ -171,7 +180,7 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("fileIntegrity accepts up to 32 paths or exclusions")
 		}
 		for _, path := range paths {
-			if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" || len(path) > 4096 {
+			if !filepath.IsAbs(path) || filepath.Clean(path) != path || !validIntegrityPath(path) || len(path) > 4096 {
 				return nil, fmt.Errorf("fileIntegrity requires clean absolute paths below the filesystem root")
 			}
 		}
@@ -179,17 +188,28 @@ func Load(path string) (*Config, error) {
 	return c, nil
 }
 
+func validIntegrityPath(path string) bool {
+	if runtime.GOOS != "windows" {
+		return path != "/"
+	}
+	volume := filepath.VolumeName(path)
+	return len(volume) == 2 && volume[1] == ':' && len(path) > 3 && !strings.Contains(path[2:], ":")
+}
+
+var windowsService = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 var serviceUnit = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,116}\.service$`)
 var VoiceTrunkPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 var webHostname = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
 func Default() *Config {
 	c := &Config{
-		TokenPath:         "/etc/kella/token",
-		StatePath:         "/var/lib/kella",
+		TokenPath:         defaultTokenPath(),
+		StatePath:         defaultStatePath(),
 		HeartbeatInterval: 60 * time.Second,
 		FlushInterval:     5 * time.Second,
 	}
+	c.Windows.SecurityLog = true
+	c.Windows.SystemLog = true
 	c.Logs.Auth = "auto"
 	c.Logs.Mail = "auto"
 	c.Voice.Provider = "asterisk"

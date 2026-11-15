@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -20,11 +19,8 @@ import (
 	"github.com/devshohag/kella/agent/internal/client"
 	"github.com/devshohag/kella/agent/internal/collect"
 	"github.com/devshohag/kella/agent/internal/config"
-	"github.com/devshohag/kella/agent/internal/detect"
 	"github.com/devshohag/kella/agent/internal/model"
-	"github.com/devshohag/kella/agent/internal/parsers"
 	"github.com/devshohag/kella/agent/internal/queue"
-	"github.com/devshohag/kella/agent/internal/tail"
 )
 
 const Version = "0.1.0"
@@ -50,30 +46,13 @@ func New(cfg *config.Config) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	runner.AllowlistPath = "/etc/kella/allowlist"
-	runner.MaxBlockedIPs = cfg.Actions.MaxBlockedIPs
-	runner.SiteCPUUnits = make(map[string]string)
-	runner.VoiceTrunks = make(map[string]bool)
-	for _, trunk := range cfg.Voice.RestrictTrunks {
-		runner.VoiceTrunks[trunk] = true
-	}
-	runner.SiteScanRoots = make(map[string]string)
-	runner.StateDir = cfg.StatePath
-	for _, site := range cfg.WebSites {
-		if site.CPUUnit != "" {
-			runner.SiteCPUUnits[site.Site] = site.CPUUnit
-		}
-		if site.ScanRoot != "" {
-			runner.SiteScanRoots[site.Site] = site.ScanRoot
-		}
-	}
-	authLog := detect.AuthLogPath(cfg.Logs.Auth, "/var/log/auth.log", "/var/log/secure")
 	q, err := queue.Open(filepath.Join(cfg.StatePath, "queue"))
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{cfg: cfg, api: client.New(cfg.CloudURL, ""), runner: runner, queue: q, authLog: authLog,
-		mailLog: detect.MailLogPath(cfg.Logs.Mail)}, nil
+	a := &Agent{cfg: cfg, api: client.New(cfg.CloudURL, ""), runner: runner, queue: q}
+	a.configurePlatform()
+	return a, nil
 }
 
 func (a *Agent) Run(ctx context.Context) error {
@@ -81,22 +60,8 @@ func (a *Agent) Run(ctx context.Context) error {
 		return err
 	}
 	a.runner.ServerID = a.serverID
-	if a.cfg.Logs.Auth == "auto" && detect.AuthSourceStatus(ctx, a.authLog) != "enabled" &&
-		detect.AuthSourceStatus(ctx, "journald") == "enabled" {
-		a.authLog = "journald"
-	}
-	a.runner.CheckSource = func(name string) (string, error) {
-		return detect.CheckSource(name, "/proc", a.authLog, a.mailLog)
-	}
-	a.runner.CheckSenderAccess = detect.CheckPostfixSenderAccess
-	if path := a.cfg.Actions.DovecotPasswdFile; path != "" {
-		a.runner.ResetMailbox = actuators.DovecotPasswdFileReset(path)
-	}
-	a.runner.FirewallStatePath = filepath.Join(a.cfg.StatePath, "firewall-"+a.serverID+".json")
-	a.runner.FirewallPolicy = a.api.FirewallPolicy
-	if err := a.runner.EnsureFirewall(ctx); err != nil {
-		slog.Warn("initialize firewall", "err", err)
-	}
+	platformCleanup := a.preparePlatform(ctx)
+	defer platformCleanup()
 	a.reportFacts(ctx)
 
 	var wg sync.WaitGroup
@@ -105,51 +70,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	start(a.flushLoop)
 	start(a.commandLoop)
 	start(a.factsLoop)
-	if len(a.cfg.FileIntegrity.Paths) > 0 {
-		start(a.fileIntegrityLoop)
-	}
-	if len(a.cfg.MonitoredServices) > 0 {
-		start(a.serviceLoop)
-	}
-	if collect.HasPackageUpdateSource() {
-		start(a.packageUpdatesLoop)
-	}
-	if a.authLog == "journald" {
-		start(a.followAuthJournal)
-	} else {
-		start(func(ctx context.Context) { a.followLog(ctx, a.authLog, parsers.ParseAuthLine) })
-	}
-	mailParser := parsers.NewMailParser()
-	start(func(ctx context.Context) { a.followLog(ctx, a.mailLog, mailParser.Parse) })
-	start(a.mailQueueLoop)
-	for _, site := range a.cfg.WebSites {
-		start(func(ctx context.Context) { a.followWebLog(ctx, site) })
-	}
-	start(a.scanWebSites)
-	location := time.Local
-	if a.cfg.Voice.Timezone != "" {
-		if zone, err := time.LoadLocation(a.cfg.Voice.Timezone); err == nil {
-			location = zone
-		}
-	}
-	trunks := make(map[string]bool, len(a.cfg.Voice.Trunks))
-	for _, trunk := range a.cfg.Voice.Trunks {
-		trunks[trunk] = true
-	}
-	if a.cfg.Voice.Provider == "freeswitch" {
-		start(func(ctx context.Context) { a.followFreeSwitch(ctx, trunks) })
-	} else {
-		start(func(ctx context.Context) {
-			a.followLog(ctx, a.cfg.Voice.SecurityLog, func(line string, _ time.Time) *model.Event {
-				return parsers.ParseAsteriskSecurity(line, location, a.cfg.Voice.Accounts)
-			})
-		})
-		start(func(ctx context.Context) {
-			a.followLog(ctx, a.cfg.Voice.CallLog, func(line string, _ time.Time) *model.Event {
-				return parsers.ParseAsteriskCEL(line, location, trunks)
-			})
-		})
-	}
+	a.startPlatform(start)
 
 	<-ctx.Done()
 	wg.Wait()
@@ -199,10 +120,7 @@ func (a *Agent) ensureEnrolled(ctx context.Context) error {
 }
 
 func (a *Agent) reportFacts(ctx context.Context) {
-	d, g := detect.Run("/proc")
-	capabilities := detect.Capabilities(ctx, d, "/proc", a.authLog, a.mailLog, a.runner.SenderAccessPath, a.cfg.Actions.DryRun, len(a.runner.PublicKey) != 0)
-	detect.AddVoiceCapabilities(capabilities, d, a.cfg.Voice.Provider, a.cfg.Voice.SecurityLog, a.cfg.Voice.CallLog,
-		a.cfg.Voice.EventSocketPort != 0, len(a.runner.VoiceTrunks) > 0 && !a.runner.DryRun && len(a.runner.PublicKey) != 0)
+	d, g, capabilities := a.platformFacts(ctx)
 	if err := a.api.PutFacts(ctx, model.Facts{Detected: d, Guards: g, Capabilities: capabilities}); err != nil {
 		slog.Warn("report facts", "err", err)
 		return
@@ -249,24 +167,6 @@ func (a *Agent) heartbeatLoop(ctx context.Context) {
 	}
 }
 
-func (a *Agent) followLog(ctx context.Context, path string, parse func(string, time.Time) *model.Event) {
-	if path == "" {
-		return
-	}
-	lines := make(chan string, 1024)
-	go tail.Follow(ctx, path, lines)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case line := <-lines:
-			if ev := parse(line, time.Now().UTC()); ev != nil {
-				a.push(*ev)
-			}
-		}
-	}
-}
-
 func (a *Agent) push(ev model.Event) bool {
 	if ev.ID == "" {
 		ev.ID = newID()
@@ -299,7 +199,7 @@ func (a *Agent) flush(ctx context.Context) {
 	if len(batch.Events) == 0 {
 		return
 	}
-	if err := a.api.SendEvents(ctx, model.EventBatch{AgentVersion: Version, ServerID: a.serverID, SentAt: time.Now().UTC(), Events: batch.Events}); err != nil {
+	if err := a.api.SendEvents(ctx, model.EventBatch{AgentVersion: Version, ServerID: a.serverID, SentAt: time.Now().UTC(), Events: batch.Events, SchemaVersion: 1, Platform: runtime.GOOS}); err != nil {
 		slog.Warn("send events", "err", err, "buffered", len(batch.Events))
 		return
 	}
@@ -352,27 +252,4 @@ func newID() string {
 	b := make([]byte, 12)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
-}
-
-func osName() string {
-	b, err := os.ReadFile("/etc/os-release")
-	if err != nil {
-		return runtime.GOOS
-	}
-	for _, l := range strings.Split(string(b), "\n") {
-		if v, ok := strings.CutPrefix(l, "PRETTY_NAME="); ok {
-			return strings.Trim(v, `"`)
-		}
-	}
-	return runtime.GOOS
-}
-
-func ramMb() int {
-	b, err := os.ReadFile("/proc/meminfo")
-	if err != nil {
-		return 0
-	}
-	var kb int
-	_, _ = fmt.Sscanf(strings.SplitN(string(b), "\n", 2)[0], "MemTotal: %d kB", &kb)
-	return kb / 1024
 }

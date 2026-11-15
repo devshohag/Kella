@@ -247,6 +247,7 @@ export const api = {
     `/api/servers/${id}/diagnostics/${actionId}`),
   server: (id: string) => request<ServerListItem>(`/api/servers/${id}`),
   serverMetrics: (id: string) => request<HostMetrics[]>(`/api/servers/${id}/metrics`),
+  windowsActivity: (id: string) => request<IncidentEvent[]>(`/api/servers/${id}/windows-activity`),
   setMailSendingIp: (id: string, address: string | null) => request<void>(`/api/servers/${id}/mail-sending-ip`,
     { method: 'PUT', body: JSON.stringify({ address }) }),
   serverFileChanges: (id: string) => request<FileChangeItem[]>(`/api/servers/${id}/file-changes`),

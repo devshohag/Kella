@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/devshohag/kella/agent/internal/model"
+	"github.com/devshohag/kella/agent/internal/storage"
 )
 
 const MaxBytes int64 = 100 * 1024 * 1024
@@ -98,7 +99,7 @@ func (q *Queue) Push(event model.Event) error {
 	if err != nil {
 		return fmt.Errorf("persist queued event: %w", err)
 	}
-	if err := os.Rename(tmp, filepath.Join(q.dir, name)); err != nil {
+	if err := storage.Move(tmp, filepath.Join(q.dir, name), false); err != nil {
 		return fmt.Errorf("commit queued event: %w", err)
 	}
 	q.bytes += storageCost(int64(len(data)))

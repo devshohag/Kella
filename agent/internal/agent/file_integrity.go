@@ -13,11 +13,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
-	"syscall"
 	"time"
 
 	"github.com/devshohag/kella/agent/internal/model"
+	"github.com/devshohag/kella/agent/internal/storage"
 )
 
 const maxIntegrityEntries = 2048
@@ -55,10 +54,10 @@ func checkIntegrity(ctx context.Context, path string, roots, excluded []string, 
 	settings, _ := json.Marshal([][]string{roots, excluded})
 	scope := fmt.Sprintf("%x", sha256.Sum256(settings))
 	var previous baseline
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	f, err := openIntegrityBaseline(path)
 	if err == nil {
 		info, statErr := f.Stat()
-		if statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		if statErr != nil || !info.Mode().IsRegular() || !privateIntegrityBaseline(info) {
 			f.Close()
 			return errors.New("file integrity baseline must be a private regular file")
 		}
@@ -136,7 +135,7 @@ func checkIntegrity(ctx context.Context, path string, roots, excluded []string, 
 	if err != nil {
 		return err
 	}
-	if err := os.Rename(file.Name(), path); err != nil {
+	if err := storage.Move(file.Name(), path, true); err != nil {
 		return err
 	}
 	return syncJournal(filepath.Dir(path))
@@ -154,7 +153,7 @@ func scanIntegrity(ctx context.Context, roots, excluded []string) (map[string]fi
 }
 
 func scanIntegrityRoot(ctx context.Context, path string, excluded []string, files map[string]fileFingerprint, remaining *int64) error {
-	root, err := os.OpenRoot(filepath.Dir(path))
+	root, err := openIntegrityRoot(filepath.Dir(path))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -174,7 +173,7 @@ func scanIntegrityRoot(ctx context.Context, path string, excluded []string, file
 		}
 		absolute := filepath.Join(filepath.Dir(path), name)
 		for _, skip := range excluded {
-			if skip != "" && (absolute == skip || strings.HasPrefix(absolute, skip+"/")) {
+			if skip != "" && withinIntegrityScope(absolute, skip) {
 				if entry.IsDir() {
 					return fs.SkipDir
 				}
@@ -191,6 +190,16 @@ func scanIntegrityRoot(ctx context.Context, path string, excluded []string, file
 		if err != nil {
 			return err
 		}
+		skip, err := skipIntegrityEntry(absolute, info)
+		if err != nil {
+			return err
+		}
+		if skip {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		fingerprint := fileFingerprint{Mode: info.Mode()}
 		if info.Mode().IsRegular() {
 			fingerprint.Size = info.Size()
@@ -199,7 +208,7 @@ func scanIntegrityRoot(ctx context.Context, path string, excluded []string, file
 					return errors.New("file integrity scan exceeded content budget")
 				}
 				*remaining -= info.Size()
-				file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+				file, err := openIntegrityInput(root, name)
 				if err != nil {
 					return err
 				}

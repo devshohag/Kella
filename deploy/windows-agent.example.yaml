@@ -1,0 +1,14 @@
+cloudUrl: https://kella.example
+enrollmentKey: replace-with-a-one-time-enrollment-key
+monitoredServices: [EventLog]
+windows:
+  securityLog: true
+  systemLog: true
+  defender: false
+  firewallPort: 0
+fileIntegrity:
+  paths: []
+actions:
+  dryRun: true
+  requireSigned: true
+  allowlist: []

@@ -24,6 +24,8 @@ public static class DiagnosticEndpoints
             var server = await db.Servers.AsNoTracking().SingleOrDefaultAsync(s => s.Id == id, ct);
             if (server is null) return Results.NotFound();
             if (server.Status != ServerStatus.Online || string.IsNullOrEmpty(server.KeyHash)) return Results.Conflict();
+            if (request.Name != "proc" && request.Name.StartsWith("windows-", StringComparison.Ordinal) !=
+                (server.Capabilities.GetValueOrDefault("platform.windows") == "available")) return Results.Conflict();
             await using var transaction = await IpActionGate.LockServerAsync(db, id, ct);
             var now = DateTimeOffset.UtcNow;
             var cutoff = now.AddSeconds(-10);

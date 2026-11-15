@@ -10,6 +10,10 @@ public static class EventTypes
     public const string ServiceDown = "server.service_down";
     public const string ServiceUp = "server.service_up";
     public const string PackageUpdates = "server.package_updates";
+    public const string WindowsRdpFailed = "server.windows_rdp_failed";
+    public const string WindowsRdpSucceeded = "server.windows_rdp_succeeded";
+    public const string WindowsActivity = "server.windows_activity";
+    public const string WindowsMalware = "server.windows_malware";
 
     public const string MailAuthFailed = "mail.auth_failed";
     public const string MailAuthSucceeded = "mail.auth_succeeded";

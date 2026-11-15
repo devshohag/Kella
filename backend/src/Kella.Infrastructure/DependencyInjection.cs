@@ -51,6 +51,9 @@ public static class DependencyInjection
         // Built-in rules (SPEC §9). Add new rules here.
         var holdTtlSeconds = config.GetValue("Kella:Mail:HoldTtlSeconds", MailDefaults.HoldTtlSeconds);
         services.AddSingleton<IRule, SshBruteForceRule>();
+        services.AddSingleton<IRule, WindowsRdpRule>();
+        services.AddSingleton<IRule, WindowsActivityRule>();
+        services.AddSingleton<IRule, WindowsDefenderRule>();
         services.AddSingleton<IRule, ServiceAvailabilityRule>();
         services.AddSingleton<IRule, MailBruteForceIpRule>();
         services.AddSingleton<IRule, MailBruteForceAccountRule>();

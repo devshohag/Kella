@@ -37,3 +37,20 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+
+  agent-windows:
+    runs-on: windows-2025
+    defaults: { run: { working-directory: agent } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.24" }
+      - run: go vet ./...
+      - name: Test native Windows sources, service recovery and firewall rollback
+        run: |
+          $fixtureBinary = Join-Path $env:RUNNER_TEMP 'kella-agent.exe'
+          $env:CGO_ENABLED = '0'
+          go build -o $fixtureBinary ./cmd/kella-agent
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:KELLA_TEST_WINDOWS_SERVICE_BINARY = $fixtureBinary
+          go test -count=1 ./...

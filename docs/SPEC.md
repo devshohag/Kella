@@ -165,6 +165,9 @@ Existing event contracts to retain as their collectors are completed in ROADMAP 
 |---|---|---|
 | `server.heartbeat` | server | `cpuPct, memPct, diskPct, load1, uptimeSec` |
 | `server.file_changed` | server | `path, change, previousMode, mode` |
+| `server.windows_rdp_failed`, `server.windows_rdp_succeeded` | server | `eventId, name?` and optional source IP from RemoteInteractive logon records |
+| `server.windows_activity` | server | `eventId, signal, name?` |
+| `server.windows_malware` | server | `eventId, status, threatId?` |
 | `server.ssh_auth_failed` | server | `user` |
 | `server.ssh_auth_succeeded` | server | `user, method` |
 | `server.service_down` / `server.service_up` | server | `service` |
@@ -259,6 +262,31 @@ These remain base Linux agent targets to be measured, not measured guarantees. A
 The agent persists events before upload and removes only the successfully uploaded batch. At 100 MB, new events are rejected with an error log; already queued events are preserved. Upload batches are bounded by count and uncompressed size.
 
 ---
+
+### 8.7 Windows agent
+
+| Target | Support |
+|---|---|
+| Windows 11 x64 | Native console and Windows service builds. Uses local Windows Event Log, Service Control Manager and Win32 metrics. |
+| Windows Server 2022 / 2025 x64 | Same adapter contract on member or standalone servers. The elevated CI suite is configured for Windows Server 2025. |
+| ARM64, 32-bit Windows and domain controllers | Outside the verified support matrix. |
+
+Build the Windows executable from `agent` with `go build -o kella-agent.exe ./cmd/kella-agent`. Copy `deploy/windows-agent.example.yaml` to `agent.yaml`, enter the Kella URL and the one-use key from Servers, and run the following from an elevated Windows PowerShell prompt with the installer in the current directory.
+
+```powershell
+.\install-windows.ps1 -Operation Install -AgentPath .\kella-agent.exe -ConfigPath .\agent.yaml -ReadSecurityLog
+.\install-windows.ps1 -Operation Start
+```
+
+The installer registers `KellaAgent` for automatic startup and recovery. The service runs as Local Service with its own service SID by default. `-ReadSecurityLog` adds that identity to the local Event Log Readers group. Grant access to separately restricted channels through their Windows permissions. The installer grants only administrative accounts and the service identity access to its files. `%ProgramData%\Kella\agent.yaml` holds settings and `%ProgramData%\Kella\state` holds the token, upload queue and checkpoints. Keep those defaults for service installations. If setting custom token or state paths, apply the same ACLs. `Stop`, `Restart`, and `Uninstall` use the same script. Uninstall keeps the protected configuration and state for an authorized reinstall.
+
+Windows sends CPU, physical RAM use, system-volume use, uptime, and the state of named Windows services. Security and System channels are enabled by default. Their availability indicates read access. Event production depends on the local audit policy for Logon, User Account Management, Security Group Management, and Process Creation. The agent reads the most recent five minutes on first start and resumes from a local per-channel checkpoint thereafter. Security log collection covers 4624 and 4625 RemoteInteractive records, account creation 4720, additions to BUILTIN\\Administrators 4732, and selected elevated process starts 4688. System 7045 records service installations. Command lines and raw Event Log messages stay local.
+
+File monitoring uses explicitly configured local drive paths under `fileIntegrity.paths`, excludes reparse points, and caps each scan at 2,048 entries and 64 MiB of content hashing. Files above 4 MiB use metadata comparisons. Set `windows.defender: true` to relay Microsoft Defender Antivirus Operational detections and the provider's quarantine, restoration and failure results (1116–1119, 1009–1010). Defender performs scanning and remediation under the host's policy. Kella records the results using the event ID, status and optional Defender threat ID.
+
+The `windows.rdp_bruteforce` rule detects eight failed RemoteInteractive logons from the same IP in five minutes. Both organizations and agent configuration can exempt trusted addresses. `windows.security_activity` flags local administrator additions, installations from user-writable paths, and elevated process starts from those paths. `windows.defender` raises incidents on detections and action failures. The Servers view shows Windows capabilities, diagnostics and recent activity alongside shared metrics, file changes and incident history.
+
+Response is opt-in. Set `windows.firewallPort` to the local RDP TCP port, set `actions.dryRun` to `false`, and install with `-RunAsLocalSystem` on a host where the Windows Filtering Platform requires that privilege. The dashboard offers a 15-minute signed block after approval. The filter matches one remote IP and the configured local TCP port. Agent-side checks refresh the organization policy and protect the cloud endpoint. Revert removes the matching Kella filter. Windows removes temporary filters when the filtering session or agent process ends.
 
 ## 9. Detection rule contracts (Server, Mail, Web and Voice)
 
@@ -480,7 +508,7 @@ The authoritative commandable checklist is [ROADMAP.md](ROADMAP.md), with **10 p
 | 3 | Mail Guard | 3.1–3.8 | Pending verification/completion |
 | 4 | Web Guard; malware-scanner integration | 4.1–4.8 | Pending verification/completion |
 | 5 | Voice / call-center Guard | 5.1–5.8 | Pending verification/completion |
-| 6 | Windows agent | 6.1–6.8 | Pending verification/completion |
+| 6 | Windows agent | 6.1–6.8 | Implemented. Elevated Windows service and filtering verification pending. |
 | 7 | Database, Docker, Kubernetes; vulnerability/runtime integrations | 7.1–7.8 | Pending verification/completion |
 | 8 | Incidents and notifications | 8.1–8.8 | Pending verification/completion |
 | 9 | AI and reports | 9.1–9.8 | Pending verification/completion |

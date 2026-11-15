@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/devshohag/kella/agent/internal/model"
+	"github.com/devshohag/kella/agent/internal/storage"
 )
 
 func readCredentials(path string) (model.EnrollResponse, error) {
@@ -93,7 +94,7 @@ func saveCredentials(path string, credentials model.EnrollResponse) error {
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("close credential file: %w", err)
 	}
-	if err := os.Rename(file.Name(), path); err != nil {
+	if err := storage.Move(file.Name(), path, true); err != nil {
 		return fmt.Errorf("replace credential file: %w", err)
 	}
 	return nil

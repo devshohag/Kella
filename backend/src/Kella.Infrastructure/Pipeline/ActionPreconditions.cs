@@ -21,6 +21,19 @@ public static partial class ActionPreconditions
         var organization = await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == action.OrganizationId, ct);
         if (organization is null || !Allows(action.Kind, action.Params, server.PublicIp,
             OrganizationIpAllowlist.Read(organization.Settings))) return false;
+        if (action.Kind == ActionKinds.BlockIp && (server.Capabilities.GetValueOrDefault("platform.windows") == "available" ||
+            action.Params.GetValueOrDefault("scope") == "windows-rdp"))
+        {
+            var rdp = await db.Incidents.AsNoTracking().SingleOrDefaultAsync(i => i.Id == action.IncidentId &&
+                i.ServerId == action.ServerId && i.Status != IncidentStatus.Resolved, ct);
+            return rdp is not null && rdp.Type == $"{WindowsRdpRule.RuleCode}:{action.Params["ip"]}" &&
+                server.Capabilities.GetValueOrDefault("platform.windows") == "available" && action.Params.GetValueOrDefault("scope") == "windows-rdp" &&
+                action.Mode == ActionMode.Approval && action.Params.GetValueOrDefault("ttlSec") == "900" &&
+                server.Capabilities.GetValueOrDefault("executor.windows_rdp_firewall") == "available" &&
+                RulePolicy.Resolve(organization.Settings, WindowsRdpRule.RuleCode, rdp.WorkspaceId, rdp.TenantId)
+                    is RulePolicy.Enforce or RulePolicy.ApprovalRequired &&
+                RulePolicy.AllowsAction(organization.Settings, WindowsRdpRule.RuleCode, rdp.WorkspaceId, rdp.TenantId, action.Kind);
+        }
         if (action.Kind is ActionKinds.RestrictVoiceTrunk or ActionKinds.RestoreVoiceTrunk)
         {
             var voice = await db.Incidents.AsNoTracking().SingleOrDefaultAsync(i => i.Id == action.IncidentId &&
@@ -106,7 +119,7 @@ public static partial class ActionPreconditions
                     parameters.TryGetValue("queueId", out var queueId) && QueueIdPattern().IsMatch(queueId);
             case ActionKinds.RunCheck:
                 return parameters.Count == 1 && parameters.TryGetValue("name", out var name) &&
-                    name is "proc" or "auth-log" or "mail-log";
+                    name is "proc" or "auth-log" or "mail-log" or "windows-security-log" or "windows-system-log" or "windows-defender-log";
             case ActionKinds.CapSiteCpu:
             case ActionKinds.RestoreSiteCpu:
                 return parameters.Count == 2 && parameters.TryGetValue("site", out var site) &&

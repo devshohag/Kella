@@ -17,7 +17,7 @@ public static class ActionPolicyEndpoints
 {
     private static string[] AvailableActions(string code) => code switch
     {
-        "ssh.bruteforce" or "mail.bruteforce_ip" or "voice.sip_bruteforce" => [ActionKinds.BlockIp],
+        "ssh.bruteforce" or "mail.bruteforce_ip" or "voice.sip_bruteforce" or WindowsRdpRule.RuleCode => [ActionKinds.BlockIp],
         "mail.outbound_spike" or "mail.account_takeover" => [ActionKinds.HoldSender],
         "web.spike" => [ActionKinds.CapSiteCpu],
         _ => [],

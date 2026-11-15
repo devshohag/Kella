@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/devshohag/kella/agent/internal/model"
+	"github.com/devshohag/kella/agent/internal/storage"
 )
 
 type commandJournal struct {
@@ -24,16 +25,9 @@ func (j commandJournal) execute(ctx context.Context, command model.Command,
 		return err
 	}
 	path := filepath.Join(j.dir, command.ID+".json")
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if errors.Is(err, os.ErrExist) {
+	if err := storage.Claim(path); errors.Is(err, os.ErrExist) {
 		return nil
-	}
-	if err != nil {
-		return err
-	}
-	// An empty record is a durable claim. A restart must never repeat an operation
-	// whose result was not saved.
-	if err := file.Close(); err != nil {
+	} else if err != nil {
 		return err
 	}
 	if err := syncJournal(j.dir); err != nil {
@@ -63,7 +57,7 @@ func (j commandJournal) save(path string, ack model.CommandAck) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Rename(file.Name(), path); err != nil {
+	if err := storage.Move(file.Name(), path, true); err != nil {
 		return err
 	}
 	return syncJournal(j.dir)
@@ -107,18 +101,11 @@ func (j commandJournal) flush(ctx context.Context, send func(context.Context, st
 			continue
 		}
 		// Keep the original claim until the command can no longer be accepted.
-		if err := os.Rename(path, filepath.Join(j.dir, id+".acked")); err != nil {
+		if err := storage.Move(path, filepath.Join(j.dir, id+".acked"), true); err != nil {
 			return err
 		}
 	}
 	return firstError
 }
 
-func syncJournal(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
-}
+func syncJournal(path string) error { return storage.SyncDirectory(path) }
