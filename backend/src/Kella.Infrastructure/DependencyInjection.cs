@@ -69,7 +69,10 @@ public static class DependencyInjection
         services.AddSingleton<IRule, MailBruteForceIpRule>();
         services.AddSingleton<IRule, MailBruteForceAccountRule>();
         services.AddSingleton<IRule, MailNewCountryLoginRule>();
-        services.AddSingleton<IRule, MailQueueGrowthRule>();
+        services.AddSingleton<IRule>(new MailQueueGrowthRule(
+            Math.Clamp(config.GetValue("Kella:Mail:QueueDeferredThreshold", 5000), 1, 10_000_000),
+            Math.Clamp(config.GetValue("Kella:Mail:QueueGrowthFactor", 4d), 1.5, 100),
+            Math.Clamp(config.GetValue("Kella:Mail:QueueGrowthFloor", 100), 1, 1_000_000)));
         services.AddSingleton<IRule, WebMalwareRule>();
         services.AddSingleton<IRule>(new SipBruteForceRule(
             Math.Clamp(config.GetValue("Kella:Voice:SipFailureThreshold", 20), 1, 4096),
@@ -82,6 +85,8 @@ public static class DependencyInjection
         services.AddSingleton<IRule>(sp => new MailOutboundSpikeRule(
             baselines: sp.GetRequiredService<IBaselineProvider>(), holdTtlSeconds: holdTtlSeconds));
         services.AddSingleton<IRule>(sp => new MailAccountTakeoverRule(holdTtlSeconds: holdTtlSeconds));
+        services.AddSingleton<IRule>(new MailLocalSubmissionSpikeRule(
+            Math.Clamp(config.GetValue("Kella:Mail:LocalSubmissionThreshold", 100), 1, 1_000_000)));
         services.AddSingleton<IRule>(new HostUsageRule("server.cpu_high", "CPU", metrics => metrics.CpuPct,
             Math.Clamp(config.GetValue("Kella:HostMetrics:CpuThresholdPct", 90d), 1, 100)));
         services.AddSingleton<IRule>(new HostUsageRule("server.mem_high", "memory", metrics => metrics.MemPct,

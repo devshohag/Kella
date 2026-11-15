@@ -1,0 +1,10 @@
+Nov 15 03:02:11 web-01 postfix/pickup[3120]: 4fzQ1K0Z3Wz9vQx: uid=33 from=<www-data>
+Nov 15 03:02:11 web-01 postfix/cleanup[3125]: 4fzQ1K0Z3Wz9vQx: message-id=<20261115030211.4fzQ1K0Z3Wz9vQx@web-01.example.test>
+Nov 15 03:02:11 web-01 postfix/qmgr[1874]: 4fzQ1K0Z3Wz9vQx: from=<www-data@web-01.example.test>, size=2311, nrcpt=1 (queue active)
+Nov 15 03:02:12 web-01 postfix/smtp[3130]: 4fzQ1K0Z3Wz9vQx: to=<lead@recipient.example>, relay=mx.recipient.example[192.0.2.25]:25, delay=1.2, delays=0.05/0.01/0.6/0.54, dsn=2.0.0, status=sent (250 2.0.0 OK)
+Nov 15 03:02:12 web-01 postfix/qmgr[1874]: 4fzQ1K0Z3Wz9vQx: removed
+Nov 15 03:02:14 web-01 postfix/pickup[3120]: 4fzQ1M2b5Kz9vR1: uid=1007 from=<shopuser>
+Nov 15 03:02:14 web-01 postfix/cleanup[3125]: 4fzQ1M2b5Kz9vR1: message-id=<20261115030214.4fzQ1M2b5Kz9vR1@web-01.example.test>
+Nov 15 03:02:14 web-01 postfix/qmgr[1874]: 4fzQ1M2b5Kz9vR1: from=<orders@shop.example.test>, size=5120, nrcpt=3 (queue active)
+Nov 15 03:02:20 web-01 postfix/smtpd[3140]: 4fzQ1R7c1Lz9vS3: client=unknown[198.51.100.55], sasl_method=PLAIN, sasl_username=sales@shop.example.test
+Nov 15 03:02:20 web-01 postfix/qmgr[1874]: 4fzQ1R7c1Lz9vS3: from=<sales@shop.example.test>, size=900, nrcpt=1 (queue active)

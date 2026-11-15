@@ -229,3 +229,28 @@ func TestParseMailLine_SaslDigestMD5(t *testing.T) {
 		t.Errorf("got IP %q, want '198.51.100.55'", ev.SourceIP)
 	}
 }
+
+func TestMailLogTagsLocalPickupSubmissions(t *testing.T) {
+	f, err := os.Open("testdata/mail-pickup.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	parser := NewMailParser()
+	now := time.Date(2026, 11, 15, 3, 2, 11, 0, time.UTC)
+	var queued []map[string]string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		if ev := parser.Parse(sc.Text(), now); ev != nil && ev.Type == model.TypeMailMessageQueue {
+			queued = append(queued, ev.Attrs)
+		}
+	}
+	if len(queued) != 3 {
+		t.Fatalf("expected 3 queued messages, got %d", len(queued))
+	}
+	for i, want := range []struct{ uid, origin, auth string }{{"33", "local", "false"}, {"1007", "local", "false"}, {"", "", "true"}} {
+		if queued[i]["uid"] != want.uid || queued[i]["origin"] != want.origin || queued[i]["authenticated"] != want.auth {
+			t.Errorf("message %d: got %v, want uid=%q origin=%q authenticated=%q", i, queued[i], want.uid, want.origin, want.auth)
+		}
+	}
+}

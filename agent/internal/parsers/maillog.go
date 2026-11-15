@@ -39,6 +39,10 @@ var (
 
 	// Postfix qmgr queued message
 	// e.g., postfix/qmgr[2345]: 4Sxyz91234z: from=<spammer@badtenant.com>, size=4521, nrcpt=50 (queue active)
+	// Postfix pickup: mail submitted locally through sendmail(1), e.g. PHP mail().
+	// e.g., postfix/pickup[3120]: 4Sxyz71234z: uid=33 from=<www-data>
+	postfixPickup = regexp.MustCompile(`postfix/pickup\[\d+\]: ([A-Za-z0-9]+): uid=(\d+) from=<([^>]*)>`)
+
 	postfixQueued  = regexp.MustCompile(`postfix/qmgr\[\d+\]: ([A-Za-z0-9]+): from=<([^>]*)>, size=(\d+), nrcpt=(\d+)`)
 	postfixRemoved = regexp.MustCompile(`postfix/qmgr\[\d+\]: ([A-Za-z0-9]+): removed$`)
 )
@@ -46,6 +50,7 @@ var (
 type queueEntry struct {
 	saslUser string
 	ip       string
+	uid      string
 	ts       time.Time
 }
 
@@ -83,26 +88,15 @@ func (p *MailParser) Parse(line string, now time.Time) *model.Event {
 		return nil
 	}
 	if m := postfixSmtpdSaslUser.FindStringSubmatch(line); m != nil {
-		p.mu.Lock()
-		if len(p.queueUsers) >= 10000 {
-			for qid, entry := range p.queueUsers {
-				if now.Sub(entry.ts) > 10*time.Minute {
-					delete(p.queueUsers, qid)
-				}
-			}
-			if len(p.queueUsers) >= 10000 {
-				for qid := range p.queueUsers {
-					delete(p.queueUsers, qid)
-					break
-				}
-			}
-		}
-		p.queueUsers[m[1]] = queueEntry{
+		p.rememberQueue(m[1], queueEntry{
 			saslUser: normalizeMailUser(m[3]),
 			ip:       normalizeMailIP(m[2]),
 			ts:       now,
-		}
-		p.mu.Unlock()
+		})
+		return nil
+	}
+	if m := postfixPickup.FindStringSubmatch(line); m != nil {
+		p.rememberQueue(m[1], queueEntry{uid: m[2], ts: now})
 		return nil
 	}
 
@@ -225,6 +219,10 @@ func (p *MailParser) Parse(line string, now time.Time) *model.Event {
 		if authenticated == "true" {
 			attrs["sasl_username"] = saslUser
 		}
+		if found && entry.uid != "" && now.Sub(entry.ts) >= 0 && now.Sub(entry.ts) <= 10*time.Minute {
+			attrs["origin"] = "local"
+			attrs["uid"] = entry.uid
+		}
 
 		return &model.Event{
 			Ts:       now,
@@ -237,6 +235,25 @@ func (p *MailParser) Parse(line string, now time.Time) *model.Event {
 	}
 
 	return nil
+}
+
+func (p *MailParser) rememberQueue(queueID string, entry queueEntry) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.queueUsers) >= 10000 {
+		for qid, existing := range p.queueUsers {
+			if entry.ts.Sub(existing.ts) > 10*time.Minute {
+				delete(p.queueUsers, qid)
+			}
+		}
+		if len(p.queueUsers) >= 10000 {
+			for qid := range p.queueUsers {
+				delete(p.queueUsers, qid)
+				break
+			}
+		}
+	}
+	p.queueUsers[queueID] = entry
 }
 
 func normalizeMailUser(user string) string {

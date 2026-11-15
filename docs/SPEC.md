@@ -321,7 +321,8 @@ Rules are C# classes implementing `IRule` in `Kella.Core/Rules`. Params are over
 | `mail.new_country_login` | successful login from a country not seen for this mailbox in 90 days | — | warning | alert only |
 | `mail.outbound_spike` | messages queued by one sender / 10 min vs. its own 30-day hourly p95 | > 20× and > 100 msgs | critical | approval: `hold_sender`, then optional password reset |
 | `mail.account_takeover` | `mail.bruteforce_account` or `new_country_login` followed by `outbound_spike` on same mailbox within 2 h | — | critical | approval: `hold_sender`, then optional password reset or held message purge |
-| `mail.queue_growth` | deferred queue size | > 5,000 or +300%/h | warning | alert |
+| `mail.queue_growth` | deferred queue size | > 5,000, or +300%/h once the queue holds ≥ 100 (configurable: `Kella:Mail:QueueDeferredThreshold`, `QueueGrowthFactor`, `QueueGrowthFloor`) | warning | alert |
+| `mail.local_outbound_spike` | messages submitted through Postfix pickup (sendmail, PHP `mail()`) by one Unix uid / 10 min | > 100 (`Kella:Mail:LocalSubmissionThreshold`) | critical | alert only: local submissions have no SASL login and cannot be held by sender |
 | `server.cpu_high` / `mem_high` / `disk_high` | 5-min avg | 90% / 90% / 85% | warning | alert |
 | `server.down` | no heartbeat | 3 min | down | alert all channels |
 | `server.service_down` | service stopped | 1 min | critical | alert |
