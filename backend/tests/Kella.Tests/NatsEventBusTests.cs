@@ -28,6 +28,21 @@ public sealed class NatsEventBusTests
         }
         await server.StopAsync(timeout.Token);
         await server.StartAsync(timeout.Token);
+        // The readiness message from the first start is still in the log, so wait for the restarted broker itself.
+        while (true)
+        {
+            try
+            {
+                await using var probe = new NatsConnection(new NatsOpts { Url = Url() });
+                await probe.ConnectAsync();
+                await new NatsJSContext(probe).GetStreamAsync(NatsEventBus.DeadLetterStream, cancellationToken: timeout.Token);
+                break;
+            }
+            catch (Exception) when (!timeout.IsCancellationRequested)
+            {
+                await Task.Delay(200, timeout.Token);
+            }
+        }
         await using (var connection = new NatsConnection(new NatsOpts { Url = Url() }))
         {
             var context = new NatsJSContext(connection);

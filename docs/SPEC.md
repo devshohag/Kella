@@ -323,6 +323,7 @@ Rules are C# classes implementing `IRule` in `Kella.Core/Rules`. Params are over
 | `mail.account_takeover` | `mail.bruteforce_account` or `new_country_login` followed by `outbound_spike` on same mailbox within 2 h | — | critical | approval: `hold_sender`, then optional password reset or held message purge |
 | `mail.queue_growth` | deferred queue size | > 5,000, or +300%/h once the queue holds ≥ 100 (configurable: `Kella:Mail:QueueDeferredThreshold`, `QueueGrowthFactor`, `QueueGrowthFloor`) | warning | alert |
 | `mail.local_outbound_spike` | messages submitted through Postfix pickup (sendmail, PHP `mail()`) by one Unix uid / 10 min | > 100 (`Kella:Mail:LocalSubmissionThreshold`) | critical | alert only: local submissions have no SASL login and cannot be held by sender |
+| `mail.ip_reputation` | confirmed SMTP sending IP checked every 15 min against SpamCop and, when `Kella__Mail__SpamhausDqsKey` holds a Spamhaus Data Query Service key, Spamhaus ZEN via `zen.dq.spamhaus.net` | listed (127.0.0.2–11) on any source | warning | alert; resolves on delisting |
 | `server.cpu_high` / `mem_high` / `disk_high` | 5-min avg | 90% / 90% / 85% | warning | alert |
 | `server.down` | no heartbeat | 3 min | down | alert all channels |
 | `server.service_down` | service stopped | 1 min | critical | alert |
@@ -500,7 +501,7 @@ Screens (see `docs/design/Kella-Frontend-Design.pdf`):
 1. Overview — status headline, tenant grid (one square per tenant), active incident card, servers table, attacks-blocked chart.
 2. Incident detail — timeline, AI analysis box, pending approvals, impact, top source IPs.
 3. Web Guard site view — traffic chart with event markers, classifier evidence table, actions taken.
-4. Mail Guard — login chart, unusual senders, IP reputation matrix, protection rules toggles.
+4. Mail Guard — login chart, unusual senders, IP reputation matrix, protection rules toggles. Each DNSBL source shows its current result (listed, not listed, query refused, lookup failed or not configured) and its history of changes. Public Spamhaus mirrors are never queried: they refuse shared and cloud resolvers and are free only for non-commercial use.
 5. Alerts settings — severity × channel matrix, on-call, quiet rules, test alert.
 6. Add server — install command, live detection steps, risks found.
 

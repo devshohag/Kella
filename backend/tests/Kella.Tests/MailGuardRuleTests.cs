@@ -89,4 +89,25 @@ public class MailGuardRuleTests
         Assert.Null(rule.Evaluate(Local("33", T0.AddMinutes(11))));
         Assert.NotNull(rule.Evaluate(Local("1007", T0.AddSeconds(30))));
     }
+
+    [Fact]
+    public void Legitimate_bulk_mail_within_the_mailbox_baseline_is_not_a_spike()
+    {
+        var baselines = new InMemoryBaselineProvider();
+        var at = DateTimeOffset.Parse("2026-11-16T04:00:00Z"); // Monday 04:00 UTC = hour of week 4
+        var sender = "newsletter@tenant-a.test";
+        baselines.SetBaseline(Organization, "mailbox", MailOutboundSpikeRule.BaselineIdentity(Server, null, null, sender), 4, 60);
+        var rule = new MailOutboundSpikeRule(baselines: baselines);
+        KellaEvent Queued(int i) => new()
+        {
+            OrganizationId = Organization, ServerId = Server, Ts = at.AddMilliseconds(i * 500),
+            Module = Modules.Mail, Type = EventTypes.MailMessageQueued,
+            Attrs = new() { ["authenticated"] = "true", ["sasl_username"] = sender, ["sender"] = sender },
+        };
+        // 1,000 messages in under 10 minutes stays within 20x the mailbox's usual 60.
+        for (var i = 0; i < 1000; i++) Assert.Null(rule.Evaluate(Queued(i)));
+        var spike = Enumerable.Range(1000, 201).Select(i => rule.Evaluate(Queued(i))).FirstOrDefault(m => m is not null);
+        Assert.NotNull(spike);
+        Assert.Equal("1201", spike.Evidence["queuedCount"]);
+    }
 }

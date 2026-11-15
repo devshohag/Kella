@@ -12,3 +12,5 @@ web/dist/
 .env
 .DS_Store
 .local/
+# Optional offline module copy for the mail fixture image build
+agent/vendor/
