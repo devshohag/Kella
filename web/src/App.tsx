@@ -12,6 +12,7 @@ import { Tenants } from './pages/Tenants'
 import { Guard } from './pages/Guard'
 import { Alerts } from './pages/Alerts'
 import { Audit } from './pages/Audit'
+import { Infrastructure } from './pages/Infrastructure'
 
 function DashboardHome() {
   const session = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: 30_000 })
@@ -37,6 +38,9 @@ export default function App() {
         <Route path="mail" element={<Guard module="mail" />} />
         <Route path="web" element={<Guard module="web" />} />
         <Route path="voice" element={<Guard module="voice" />} />
+        <Route path="database" element={<Infrastructure key="database" module="database" />} />
+        <Route path="container" element={<Infrastructure key="container" module="container" />} />
+        <Route path="kubernetes" element={<Infrastructure key="kubernetes" module="kubernetes" />} />
         <Route path="settings/alerts" element={<Alerts />} />
         <Route path="settings/audit" element={<Audit />} />
         <Route path="*" element={<Soon title="Page not found" phase="no phase — check the address" />} />

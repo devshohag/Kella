@@ -351,6 +351,8 @@ public static class DashboardEndpoints
                 (http.User.FindFirst("role")?.Value is not ("Owner" or "Admin") || confirmation?.ConfirmDestructive != true))
                 return Results.Problem("An Owner or Admin must explicitly confirm this action.", statusCode: 403);
             if (action.ExpiresAt <= DateTimeOffset.UtcNow) return await RejectOrExpireAsync(action, db, http, ct);
+            if (ActionKinds.IsInfrastructure(action.Kind) && http.User.FindFirst("role")?.Value is not ("Owner" or "Admin"))
+                return Results.Forbid();
             if (action.Kind == ActionKinds.EnableSiteWaf)
             {
                 if (http.User.FindFirst("role")?.Value is not ("Owner" or "Admin")) return Results.Forbid();

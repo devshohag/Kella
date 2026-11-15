@@ -196,7 +196,7 @@ public static class WebhookEndpoints
                         (pendingAction.ExpiresAt == null || pendingAction.ExpiresAt > DateTimeOffset.UtcNow))
                     {
                         if (pendingAction.Kind == ActionKinds.EnableSiteWaf ||
-                            ActionRisk.Classify(pendingAction.Kind) == ActionRiskTier.Destructive)
+                            (ActionRisk.Classify(pendingAction.Kind) == ActionRiskTier.Destructive || ActionKinds.IsInfrastructure(pendingAction.Kind)))
                         {
                             await RecordUpdateIdAsync();
                             await telegram.SendMessageAsync(chatId, "Confirm this action in the Kella dashboard.", ct);

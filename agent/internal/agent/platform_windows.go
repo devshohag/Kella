@@ -21,6 +21,8 @@ type windowsChannel struct {
 	enabled             bool
 }
 
+type platformAgent struct{}
+
 func (a *Agent) windowsChannels() []windowsChannel {
 	return []windowsChannel{
 		{parsers.WindowsSecurityLog, "windows-security-log", "(EventID=4624 or EventID=4625 or EventID=4720 or EventID=4732 or EventID=4688)", a.cfg.Windows.SecurityLog},

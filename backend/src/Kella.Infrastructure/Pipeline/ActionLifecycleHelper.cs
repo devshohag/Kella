@@ -15,6 +15,13 @@ public static class ActionLifecycleHelper
     {
         action.Status = ActionStatus.Succeeded;
         action.ExecutedAt = DateTimeOffset.UtcNow;
+        if (action.Kind is ActionKinds.ResumeContainer or ActionKinds.ResumeRollout && Guid.TryParse(action.Params.GetValueOrDefault("controlId"), out var pause))
+        {
+            var kind = action.Kind == ActionKinds.ResumeContainer ? ActionKinds.PauseContainer : ActionKinds.PauseRollout;
+            var original = await db.Actions.SingleOrDefaultAsync(a => a.Id == pause && a.ServerId == action.ServerId && a.Kind == kind &&
+                (a.Status == ActionStatus.Succeeded || a.Status == ActionStatus.Failed), ct);
+            if (original is not null) original.Status = ActionStatus.Reverted;
+        }
         if (action.Kind == ActionKinds.RestoreVoiceTrunk && Guid.TryParse(action.Params.GetValueOrDefault("controlId"), out var restriction))
         {
             var previous = await db.Actions.SingleOrDefaultAsync(a => a.Id == restriction && a.IncidentId == action.IncidentId &&

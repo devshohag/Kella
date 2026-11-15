@@ -61,7 +61,9 @@ func (c *Client) FirewallPolicy(ctx context.Context) ([]string, bool, error) {
 
 func (c *Client) SendEvents(ctx context.Context, b model.EventBatch) error {
 	b.SchemaVersion = 1
-	b.Platform = runtime.GOOS
+	if b.Platform == "" {
+		b.Platform = runtime.GOOS
+	}
 	return c.do(ctx, http.MethodPost, "/api/agent/events", b, nil, true)
 }
 

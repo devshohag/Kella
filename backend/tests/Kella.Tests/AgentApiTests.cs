@@ -46,6 +46,103 @@ public class AgentApiTests(WebApplicationFactory<Program> factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task Infrastructure_sources_reach_owned_inventory_findings_and_approved_actions()
+    {
+        var (host, local) = await EnrollAsync();
+        var (operatorClient, cluster) = await EnrollAsync("kubernetes");
+        using var dashboard = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var source = await db.Servers.IgnoreQueryFilters().AsNoTracking().SingleAsync(s => s.Id == cluster.ServerId);
+        var org = source.OrganizationId;
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(org);
+        var database = new Asset { OrganizationId = org, ServerId = local.ServerId, Kind = AssetKind.Database, Identifier = "tenantdb" };
+        var docker = new Asset { OrganizationId = org, ServerId = local.ServerId, Kind = AssetKind.Container, Identifier = "fixture" };
+        var workload = new Asset { OrganizationId = org, ServerId = cluster.ServerId, Kind = AssetKind.Container, Identifier = "default/deployment/example-deployment" };
+        var user = new User { OrganizationId = org, Email = $"infra-{Guid.NewGuid():N}@example.test", Name = "Infrastructure admin", Role = UserRole.Admin };
+        var tokens = scope.ServiceProvider.GetRequiredService<AuthTokens>();
+        var session = tokens.CreateSession(user);
+        db.AddRange(database, docker, workload, user, session);
+        await db.SaveChangesAsync();
+        dashboard.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.CreateAccessToken(user, session));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(50));
+        var ct = timeout.Token;
+        using var hostFacts = await host.PutAsJsonAsync("/api/agent/facts", new FactsRequest(["Docker"], ["container"],
+            new() { ["executor.container_control"] = "available" }), ct);
+        using var clusterFacts = await operatorClient.PutAsJsonAsync("/api/agent/facts", new FactsRequest(["Kubernetes"], ["kubernetes"],
+            new() { ["platform.kubernetes"] = "available", ["executor.rollout_control"] = "available" }), ct);
+        hostFacts.EnsureSuccessStatusCode();
+        clusterFacts.EnsureSuccessStatusCode();
+        var now = DateTimeOffset.UtcNow.AddSeconds(-1);
+        var dockerId = new string('b', 64);
+        var deploymentId = Guid.NewGuid().ToString("D");
+        var baseContainer = new Dictionary<string, string> { ["container"] = docker.Identifier, ["uid"] = dockerId };
+        var baseWorkload = new Dictionary<string, string> { ["cluster"] = source.Hostname, ["namespace"] = "default",
+            ["workload"] = workload.Identifier, ["kind"] = "deployment", ["name"] = "example-deployment" };
+        var deploy = Observation("deployment", EventTypes.KubernetesInventory, new(baseWorkload) { ["uid"] = deploymentId, ["paused"] = "false", ["privileged"] = "true", ["responseEnabled"] = "true" });
+        using var invalidPlatform = await host.PostAsJsonAsync("/api/agent/events", new EventBatch("test", local.ServerId, now, [deploy], Platform: "linux"), ct);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidPlatform.StatusCode);
+        using var invalidCluster = await operatorClient.PostAsJsonAsync("/api/agent/events", new EventBatch("test", cluster.ServerId, now,
+            [Observation("wrong-cluster", EventTypes.KubernetesInventory, new(baseWorkload) { ["cluster"] = "different", ["uid"] = deploymentId })], Platform: "kubernetes"), ct);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidCluster.StatusCode);
+        using var upload = await host.PostAsJsonAsync("/api/agent/events", new EventBatch("test", local.ServerId, now,
+        [
+            Observation("health", EventTypes.DatabaseHealth, new() { ["database"] = database.Identifier, ["engine"] = "postgresql",
+                ["status"] = "available", ["authSource"] = "postgresql-log", ["connections"] = "1", ["exposure"] = "all-interfaces", ["tls"] = "off" }),
+            Observation("auth", EventTypes.DatabaseAuthFailed, new() { ["database"] = database.Identifier, ["engine"] = "postgresql", ["failures"] = "10" }),
+            Observation("docker", EventTypes.DockerInventory, new(baseContainer) { ["state"] = "running", ["health"] = "healthy", ["privileged"] = "true", ["responseEnabled"] = "true" }),
+            Observation("scan", EventTypes.DockerVulnerability, new(baseContainer) { ["digest"] = $"alpine@sha256:{new string('a', 64)}",
+                ["advisory"] = "CVE-2025-1000", ["package"] = "fixture", ["installed"] = "1.0", ["fixed"] = "1.1", ["risk"] = "high" }),
+            Observation("runtime", EventTypes.DockerRuntime, new(baseContainer) { ["engine"] = "falco", ["rule"] = "Fixture runtime alert", ["risk"] = "critical" }),
+        ], Platform: "linux"), ct);
+        upload.EnsureSuccessStatusCode();
+        using var clusterUpload = await operatorClient.PostAsJsonAsync("/api/agent/events", new EventBatch("test", cluster.ServerId, now,
+        [
+            deploy,
+            Observation("kube-runtime", EventTypes.KubernetesRuntime, new(baseWorkload) { ["kind"] = "pod", ["name"] = "fixture-pod",
+                ["workload"] = "default/pod/fixture-pod", ["engine"] = "falco", ["rule"] = "Fixture workload runtime alert", ["risk"] = "warning" }),
+        ], Platform: "kubernetes"), ct);
+        clusterUpload.EnsureSuccessStatusCode();
+        while (await db.Incidents.CountAsync(i => i.ServerId == local.ServerId || i.ServerId == cluster.ServerId, ct) < 7)
+            await Task.Delay(30, ct);
+        foreach (var (asset, module) in new[] { (database, "database"), (docker, "container"), (workload, "kubernetes") })
+        {
+            var view = await dashboard.GetFromJsonAsync<JsonElement>($"/api/guards/infrastructure/{module}/{asset.ServerId}", ct);
+            Assert.Equal(asset.Id, Assert.Single(view.GetProperty("inventory").EnumerateArray()).GetProperty("assetId").GetGuid());
+        }
+        await ApplyAsync(host, docker.Id, dockerId, ActionKinds.PauseContainer, ActionKinds.ResumeContainer);
+        await ApplyAsync(operatorClient, workload.Id, deploymentId, ActionKinds.PauseRollout, ActionKinds.ResumeRollout);
+
+        AgentEventDto Observation(string id, string type, Dictionary<string, string> attrs) =>
+            new(id, now, type[..type.IndexOf('.')], type, "info", null, attrs);
+
+        async Task ApplyAsync(HttpClient agent, Guid asset, string uid, string pause, string resume)
+        {
+            using var request = await dashboard.PostAsync($"/api/guards/infrastructure/assets/{asset}/pause", null, ct);
+            request.EnsureSuccessStatusCode();
+            var id = (await request.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct)).GetProperty("id").GetGuid();
+            await ApproveAsync(id, pause);
+            using var requestResume = await dashboard.PostAsync($"/api/guards/infrastructure/actions/{id}/resume", null, ct);
+            requestResume.EnsureSuccessStatusCode();
+            await ApproveAsync((await requestResume.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct)).GetProperty("id").GetGuid(), resume);
+            Assert.Equal(ActionStatus.Reverted, (await db.Actions.AsNoTracking().SingleAsync(a => a.Id == id, ct)).Status);
+
+            async Task ApproveAsync(Guid action, string kind)
+            {
+                Assert.Empty((await agent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands", ct))!);
+                using var approval = await dashboard.PostAsync($"/api/actions/{action}/approve", null, ct);
+                Assert.Equal(HttpStatusCode.NoContent, approval.StatusCode);
+                var command = Assert.Single((await agent.GetFromJsonAsync<CommandDto[]>("/api/agent/commands", ct))!);
+                Assert.Equal(kind, command.Kind);
+                Assert.Equal(uid, command.Params["uid"]);
+                Assert.Equal(id.ToString("D"), command.Params["controlId"]);
+                using var ack = await agent.PostAsJsonAsync($"/api/agent/commands/{command.Id}/ack", new CommandAck(true, "fixture verified"), ct);
+                Assert.Equal(HttpStatusCode.NoContent, ack.StatusCode);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Windows_activity_reaches_dashboard_and_scoped_approved_firewall_commands()
     {
         var (agent, enrolled) = await EnrollAsync("Windows 10.0.26100");

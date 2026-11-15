@@ -27,6 +27,10 @@ type Config struct {
 	WebSites          []WebSite     `yaml:"webSites"`
 	Voice             VoiceConfig   `yaml:"voice"`
 	Windows           WindowsConfig `yaml:"windows"`
+	Databases         []Database    `yaml:"databases"`
+	Docker            Docker        `yaml:"docker"`
+	Kubernetes        Kubernetes    `yaml:"kubernetes"`
+	Runtime           Runtime       `yaml:"runtime"`
 	FileIntegrity     struct {
 		Paths   []string `yaml:"paths"`
 		Exclude []string `yaml:"exclude"`
@@ -94,6 +98,28 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Actions.MaxBlockedIPs < 1 || c.Actions.MaxBlockedIPs > 5000 {
 		return nil, fmt.Errorf("maxBlockedIps must be between 1 and 5000")
+	}
+	if err := validateDatabases(c.Databases); err != nil {
+		return nil, err
+	}
+	if err := c.Docker.validate(); err != nil {
+		return nil, err
+	}
+	if err := c.Kubernetes.validate(); err != nil {
+		return nil, err
+	}
+	if err := c.Runtime.validate(c.Docker.Socket != "" || c.Kubernetes.Cluster != ""); err != nil {
+		return nil, err
+	}
+	if runtime.GOOS != "linux" && (len(c.Databases) > 0 || c.Docker.Socket != "" || c.Runtime.FalcoLog != "") {
+		return nil, fmt.Errorf("database, Docker and Falco collection requires the Linux agent build")
+	}
+	if c.Kubernetes.Cluster != "" && (runtime.GOOS != "linux" || len(c.Databases) > 0 || c.Docker.Socket != "" || len(c.WebSites) > 0 ||
+		len(c.FileIntegrity.Paths) > 0 || len(c.MonitoredServices) > 0) {
+		return nil, fmt.Errorf("Kubernetes operator configuration requires a dedicated Linux instance")
+	}
+	if c.Kubernetes.Cluster != "" && c.EnrollmentKey == "" {
+		c.EnrollmentKey = os.Getenv("KELLA_CLUSTER_ENROLLMENT_KEY")
 	}
 	if path := c.Actions.DovecotPasswdFile; path != "" &&
 		(!filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(path) != "/etc/dovecot") {

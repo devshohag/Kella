@@ -18,6 +18,7 @@ public static class EventAttribution
             "voice" => (AssetKind.SipTrunk, Value("trunk")),
             "database" => (AssetKind.Database, Value("database")),
             "container" => (AssetKind.Container, Value("container")),
+            "kubernetes" => (AssetKind.Container, Value("workload")),
             _ => (AssetKind.Domain, (string?)null),
         };
         var eligible = assets.Where(a => a.OrganizationId == evt.OrganizationId && a.ServerId == evt.ServerId).ToList();
@@ -34,7 +35,8 @@ public static class EventAttribution
                 : null;
             asset = Match(AssetKind.Domain, domain);
         }
-        if (evt.Module is not ("web" or "voice")) asset ??= Match(AssetKind.Domain, Value("domain"));
+        if (evt.Module is not ("web" or "voice" or "database" or "container" or "kubernetes"))
+            asset ??= Match(AssetKind.Domain, Value("domain"));
         if (asset is null) return;
         evt.TenantId = asset.TenantId;
         evt.WorkspaceId = asset.WorkspaceId;

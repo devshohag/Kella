@@ -160,10 +160,15 @@ func hasClamDetection(output string) bool {
 type scanOutput struct {
 	bytes.Buffer
 	overflow bool
+	limit    int
 }
 
 func (b *scanOutput) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > 256*1024 {
+	limit := b.limit
+	if limit == 0 {
+		limit = 256 * 1024
+	}
+	if b.Len()+len(p) > limit {
 		b.overflow = true
 		return 0, errors.New("scanner output limit")
 	}

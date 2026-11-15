@@ -16,11 +16,35 @@ public static partial class ActionPreconditions
     {
         var server = await db.Servers.AsNoTracking()
             .Where(s => s.Id == action.ServerId && s.Status != ServerStatus.Disabled)
-            .Select(s => new { s.PublicIp, s.Capabilities }).SingleOrDefaultAsync(ct);
+            .Select(s => new { s.PublicIp, s.Capabilities, s.Os }).SingleOrDefaultAsync(ct);
         if (server is null) return false;
         var organization = await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == action.OrganizationId, ct);
         if (organization is null || !Allows(action.Kind, action.Params, server.PublicIp,
             OrganizationIpAllowlist.Read(organization.Settings))) return false;
+        if (ActionKinds.IsInfrastructure(action.Kind))
+        {
+            var kube = action.Kind is ActionKinds.PauseRollout or ActionKinds.ResumeRollout;
+            if ((server.Os == "kubernetes") != kube || action.Mode != ActionMode.Approval) return false;
+            var assetId = Guid.Parse(action.Params["assetId"]);
+            var target = action.Params["target"];
+            var identifier = kube ? target.Replace("/", "/deployment/", StringComparison.Ordinal) : target;
+            if (!await db.Assets.AnyAsync(a => a.Id == assetId && a.ServerId == action.ServerId && a.Kind == AssetKind.Container && a.Identifier == identifier, ct))
+                return false;
+            var control = Guid.Parse(action.Params["controlId"]);
+            if (ActionPause.IsRecovery(action.Kind))
+            {
+                var originalKind = kube ? ActionKinds.PauseRollout : ActionKinds.PauseContainer;
+                var original = await db.Actions.AsNoTracking().SingleOrDefaultAsync(a => a.Id == control && a.ServerId == action.ServerId &&
+                    a.Kind == originalKind && (a.Status == ActionStatus.Succeeded || a.Status == ActionStatus.Failed), ct);
+                return original is not null && action.Params.All(p => original.Params.GetValueOrDefault(p.Key) == p.Value);
+            }
+            if (control != action.Id || server.Capabilities.GetValueOrDefault(kube ? "executor.rollout_control" : "executor.container_control") != "available")
+                return false;
+            var observation = await LatestInfrastructureTargetAsync(db, action.ServerId, assetId, kube, ct);
+            return observation is not null && observation.Attrs.GetValueOrDefault("uid") == action.Params["uid"] &&
+                observation.Attrs.GetValueOrDefault("responseEnabled") == "true" &&
+                observation.Attrs.GetValueOrDefault(kube ? "paused" : "state") == (kube ? "false" : "running");
+        }
         if (action.Kind == ActionKinds.BlockIp && (server.Capabilities.GetValueOrDefault("platform.windows") == "available" ||
             action.Params.GetValueOrDefault("scope") == "windows-rdp"))
         {
@@ -135,9 +159,29 @@ public static partial class ActionPreconditions
             case ActionKinds.RestoreVoiceTrunk:
                 return parameters.Count == 2 && parameters.GetValueOrDefault("trunk") is { Length: <= 64 } trunk &&
                     VoiceTrunkKey().IsMatch(trunk) && Guid.TryParseExact(parameters.GetValueOrDefault("controlId"), "D", out _);
+            case ActionKinds.PauseContainer:
+            case ActionKinds.ResumeContainer:
+            case ActionKinds.PauseRollout:
+            case ActionKinds.ResumeRollout:
+                if (parameters.Count != 4 || !Guid.TryParseExact(parameters.GetValueOrDefault("controlId"), "D", out _) ||
+                    !Guid.TryParseExact(parameters.GetValueOrDefault("assetId"), "D", out _) ||
+                    !parameters.TryGetValue("target", out var identity) || !parameters.TryGetValue("uid", out var uid)) return false;
+                if (kind is ActionKinds.PauseContainer or ActionKinds.ResumeContainer)
+                    return InfrastructureEvents.Key().IsMatch(identity) && InfrastructureEvents.DockerId().IsMatch(uid);
+                var segments = identity.Split('/');
+                return segments.Length == 2 && InfrastructureEvents.Label().IsMatch(segments[0]) &&
+                    InfrastructureEvents.KubernetesName().IsMatch(segments[1]) && Guid.TryParseExact(uid, "D", out _);
             default:
                 return false;
         }
+    }
+
+    public static Task<KellaEvent?> LatestInfrastructureTargetAsync(KellaDbContext db, Guid server, Guid asset, bool kube, CancellationToken ct)
+    {
+        var start = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var type = kube ? EventTypes.KubernetesInventory : EventTypes.DockerInventory;
+        return db.Events.AsNoTracking().Where(e => e.ServerId == server && e.AssetId == asset && e.Type == type && e.Ts >= start)
+            .OrderByDescending(e => e.Ts).ThenByDescending(e => e.Id).FirstOrDefaultAsync(ct);
     }
 
     public static bool TryIncidentAssetId(string incidentType, string rule, out Guid id)

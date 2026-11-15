@@ -26,6 +26,7 @@ import (
 const Version = "0.1.0"
 
 type Agent struct {
+	platformAgent
 	cfg      *config.Config
 	api      *client.Client
 	runner   *actuators.Runner
@@ -94,12 +95,16 @@ func (a *Agent) ensureEnrolled(ctx context.Context) error {
 		return errors.New("not enrolled and no enrollmentKey in config")
 	}
 	host, _ := os.Hostname()
+	osLabel, cpuCount, memory := osName(), runtime.NumCPU(), ramMb()
+	if a.cfg.Kubernetes.Cluster != "" {
+		host, osLabel, cpuCount, memory = a.cfg.Kubernetes.Cluster, "kubernetes", 0, 0
+	}
 	res, err := a.api.Enroll(ctx, model.EnrollRequest{
 		EnrollmentKey: a.cfg.EnrollmentKey,
 		Hostname:      host,
-		OS:            osName(),
-		CPUCount:      runtime.NumCPU(),
-		RAMMb:         ramMb(),
+		OS:            osLabel,
+		CPUCount:      cpuCount,
+		RAMMb:         memory,
 		AgentVersion:  Version,
 	})
 	if err != nil {
@@ -142,6 +147,19 @@ func (a *Agent) factsLoop(ctx context.Context) {
 }
 
 func (a *Agent) heartbeatLoop(ctx context.Context) {
+	if a.cfg.Kubernetes.Cluster != "" {
+		ticker := time.NewTicker(a.cfg.HeartbeatInterval)
+		defer ticker.Stop()
+		for ctx.Err() == nil {
+			a.push(model.Event{Ts: time.Now().UTC(), Module: "server", Type: model.TypeHeartbeat, Severity: "info"})
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+		return
+	}
 	const sampleInterval = 15 * time.Second
 	var cpu collect.CPUSampler
 	cpu.CPUPct() // prime
@@ -199,7 +217,11 @@ func (a *Agent) flush(ctx context.Context) {
 	if len(batch.Events) == 0 {
 		return
 	}
-	if err := a.api.SendEvents(ctx, model.EventBatch{AgentVersion: Version, ServerID: a.serverID, SentAt: time.Now().UTC(), Events: batch.Events, SchemaVersion: 1, Platform: runtime.GOOS}); err != nil {
+	platform := runtime.GOOS
+	if a.cfg.Kubernetes.Cluster != "" {
+		platform = "kubernetes"
+	}
+	if err := a.api.SendEvents(ctx, model.EventBatch{AgentVersion: Version, ServerID: a.serverID, SentAt: time.Now().UTC(), Events: batch.Events, SchemaVersion: 1, Platform: platform}); err != nil {
 		slog.Warn("send events", "err", err, "buffered", len(batch.Events))
 		return
 	}

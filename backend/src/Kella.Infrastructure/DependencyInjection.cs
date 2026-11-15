@@ -54,6 +54,8 @@ public static class DependencyInjection
         services.AddSingleton<IRule, WindowsRdpRule>();
         services.AddSingleton<IRule, WindowsActivityRule>();
         services.AddSingleton<IRule, WindowsDefenderRule>();
+        services.AddSingleton<IRule, DatabaseRule>();
+        services.AddSingleton<IRule, InfrastructureRule>();
         services.AddSingleton<IRule, ServiceAvailabilityRule>();
         services.AddSingleton<IRule, MailBruteForceIpRule>();
         services.AddSingleton<IRule, MailBruteForceAccountRule>();

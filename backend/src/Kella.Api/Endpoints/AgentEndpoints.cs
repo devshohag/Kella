@@ -130,6 +130,9 @@ public static class AgentEndpoints
             batch.SentAt == default || batch.SentAt > now.AddMinutes(5))
             return Results.Problem("Invalid event batch metadata.", statusCode: 400);
         if (batch.Events.Count > MaxEventsPerBatch) return Results.Problem($"Max {MaxEventsPerBatch} events per batch.", statusCode: 413);
+        var clusterOperator = server.Os == "kubernetes";
+        if ((batch.Platform == "kubernetes") != clusterOperator)
+            return Results.Problem("The batch platform does not match enrollment.", statusCode: 400);
         if (batch.Events.Any(e => e is null || string.IsNullOrWhiteSpace(e.Id) || e.Id.Length > 128 ||
             e.Ts < now.AddDays(-90) || e.Ts > now.AddMinutes(5) ||
             e.Type is null || !SupportedEventTypes.Contains(e.Type) || e.Type == EventTypes.MailCampaignConfirmed ||
@@ -140,6 +143,9 @@ public static class AgentEndpoints
             (e.Type.StartsWith("server.windows_", StringComparison.Ordinal) &&
                 (batch.Platform != "windows" || !ValidWindowsEvent(e))) ||
             (e.Module == Modules.Voice && !ValidVoiceEvent(e)) ||
+            (InfrastructureEvents.Supports(e.Module) && !InfrastructureEvents.Valid(e.Type, e.SourceIp, e.Attrs)) ||
+            (clusterOperator ? e.Module != "kubernetes" && e.Type != EventTypes.ServerHeartbeat ||
+                e.Module == "kubernetes" && e.Attrs?.GetValueOrDefault("cluster") != server.Hostname : e.Module == "kubernetes") ||
             (e.Module == "web" && e.SourceIp is not null) ||
             (e.Attrs is not null && (e.Attrs.Count > 64 || e.Attrs.Any(a => a.Key.Length > 128 || a.Value is null || a.Value.Length > 4096)))))
             return Results.Problem("The batch contains an invalid event.", statusCode: 400);
@@ -280,10 +286,12 @@ public static class AgentEndpoints
             if (ActionPause.IsPaused(policy))
                 eligible = eligible.Where(c => db.Actions.Any(a => a.Id == c.ActionId &&
                     (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp ||
-                        a.Kind == ActionKinds.RestoreSiteCpu || a.Kind == ActionKinds.RestoreVoiceTrunk || a.Kind == ActionKinds.RunCheck)));
+                        a.Kind == ActionKinds.RestoreSiteCpu || a.Kind == ActionKinds.RestoreVoiceTrunk || a.Kind == ActionKinds.RunCheck ||
+                        a.Kind == ActionKinds.ResumeContainer || a.Kind == ActionKinds.ResumeRollout)));
             var recoveryIds = db.Actions.Where(a => a.ServerId == server.Id &&
                 (a.Kind == ActionKinds.ReleaseSender || a.Kind == ActionKinds.UnblockIp ||
-                    a.Kind == ActionKinds.RestoreSiteCpu || a.Kind == ActionKinds.RestoreVoiceTrunk)).Select(a => a.Id);
+                    a.Kind == ActionKinds.RestoreSiteCpu || a.Kind == ActionKinds.RestoreVoiceTrunk ||
+                    a.Kind == ActionKinds.ResumeContainer || a.Kind == ActionKinds.ResumeRollout)).Select(a => a.Id);
             var queued = await eligible.OrderByDescending(c => recoveryIds.Contains(c.ActionId))
                 .ThenBy(c => c.CreatedAt).ThenBy(c => c.Id).Take(50).ToListAsync(ct);
 
@@ -316,12 +324,13 @@ public static class AgentEndpoints
                     continue;
                 }
                 var windowsBlock = payload.Kind == ActionKinds.BlockIp && payload.Params.GetValueOrDefault("scope") == "windows-rdp";
-                if (windowsBlock || payload.Kind is ActionKinds.CapSiteCpu or ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile or
+                var infrastructure = ActionKinds.IsInfrastructure(payload.Kind);
+                if (windowsBlock || infrastructure || payload.Kind is ActionKinds.CapSiteCpu or ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile or
                     ActionKinds.RestrictVoiceTrunk or ActionKinds.RestoreVoiceTrunk)
                 {
                     var action = await db.Actions.AsNoTracking().SingleOrDefaultAsync(a => a.Id == command.ActionId &&
                         a.ServerId == server.Id && a.Kind == payload.Kind, ct);
-                    if (action is null || (windowsBlock && string.IsNullOrEmpty(action.ApprovedBy)) ||
+                    if (action is null || ((windowsBlock || infrastructure) && string.IsNullOrEmpty(action.ApprovedBy)) ||
                         !await ActionPreconditions.CanTargetAsync(db, action, ct))
                     {
                         command.Status = "expired";

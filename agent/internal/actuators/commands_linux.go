@@ -21,6 +21,16 @@ func (r *Runner) initPlatform() { r.applyFirewall = applyFirewall }
 
 func (r *Runner) executePlatform(ctx context.Context, c model.Command) (string, error) {
 	switch c.Kind {
+	case "pause_container", "resume_container", "pause_rollout", "resume_rollout":
+		if r.InfrastructureAction == nil || r.DryRun {
+			return "", errors.New("infrastructure action disabled locally")
+		}
+		return r.InfrastructureAction(ctx, c)
+	}
+	if r.InfrastructureOnly {
+		return "", ErrUnknownKind
+	}
+	switch c.Kind {
 	case "block_ip":
 		if c.Params["scope"] != "" {
 			return "", ErrEnvelope

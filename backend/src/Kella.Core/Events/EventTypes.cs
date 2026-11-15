@@ -29,6 +29,20 @@ public static class EventTypes
     public const string VoiceSipAuthSucceeded = "voice.sip_auth_succeeded";
     public const string VoiceCallStarted = "voice.call_started";
     public const string VoiceCallEnded = "voice.call_ended";
+    public const string DatabaseHealth = "database.health";
+    public const string DatabaseAuthFailed = "database.auth_failed";
+    public const string DockerSource = "container.source";
+    public const string DockerInventory = "container.inventory";
+    public const string DockerLifecycle = "container.lifecycle";
+    public const string DockerScanner = "container.scanner";
+    public const string DockerVulnerability = "container.vulnerability";
+    public const string KubernetesSource = "kubernetes.source";
+    public const string KubernetesInventory = "kubernetes.inventory";
+    public const string KubernetesWarning = "kubernetes.warning";
+    public const string DockerRuntime = "container.runtime";
+    public const string DockerRuntimeStatus = "container.runtime_status";
+    public const string KubernetesRuntime = "kubernetes.runtime";
+    public const string KubernetesRuntimeStatus = "kubernetes.runtime_status";
 }
 
 public static class Modules

@@ -18,10 +18,17 @@ public static class ActionKinds
     public const string EnableSiteWaf = "enable_site_waf";
     public const string DisableSiteWaf = "disable_site_waf";
     public const string RunCheck = "run_check";
+    public const string PauseContainer = "pause_container";
+    public const string ResumeContainer = "resume_container";
+    public const string PauseRollout = "pause_rollout";
+    public const string ResumeRollout = "resume_rollout";
+
+    public static bool IsInfrastructure(string kind) => kind is PauseContainer or ResumeContainer or PauseRollout or ResumeRollout;
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>
     {
         BlockIp, UnblockIp, HoldSender, ReleaseSender, ResetMailboxPassword, DeleteHeldMessages, CapSiteCpu, RestoreSiteCpu,
         QuarantineSiteFile, RestoreSiteFile, RestrictVoiceTrunk, RestoreVoiceTrunk, RunCheck,
+        PauseContainer, ResumeContainer, PauseRollout, ResumeRollout,
     };
 }

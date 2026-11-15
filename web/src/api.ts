@@ -69,6 +69,16 @@ export interface KellaAction {
   label: string | null
   createdAt?: string
   executedAt?: string | null
+  resultJson?: string | null
+}
+
+export type InfrastructureModule = 'database' | 'container' | 'kubernetes'
+
+export interface InfrastructureView {
+  inventory: { id: string; assetId: string | null; ts: string; attrs: Record<string, string> }[]
+  activity: { id: string; assetId: string | null; ts: string; type: string; attrs: Record<string, string> }[]
+  actions: KellaAction[]
+  capabilities: Record<string, string>
 }
 
 export interface IncidentEvent {
@@ -248,6 +258,9 @@ export const api = {
   server: (id: string) => request<ServerListItem>(`/api/servers/${id}`),
   serverMetrics: (id: string) => request<HostMetrics[]>(`/api/servers/${id}/metrics`),
   windowsActivity: (id: string) => request<IncidentEvent[]>(`/api/servers/${id}/windows-activity`),
+  infrastructure: (module: InfrastructureModule, id: string) => request<InfrastructureView>(`/api/guards/infrastructure/${module}/${id}`),
+  pauseInfrastructure: (id: string) => request<{ id: string }>(`/api/guards/infrastructure/assets/${id}/pause`, { method: 'POST' }),
+  resumeInfrastructure: (id: string) => request<{ id: string }>(`/api/guards/infrastructure/actions/${id}/resume`, { method: 'POST' }),
   setMailSendingIp: (id: string, address: string | null) => request<void>(`/api/servers/${id}/mail-sending-ip`,
     { method: 'PUT', body: JSON.stringify({ address }) }),
   serverFileChanges: (id: string) => request<FileChangeItem[]>(`/api/servers/${id}/file-changes`),

@@ -13,6 +13,10 @@ import (
 
 // Follow sends each new line of path to out until ctx is cancelled. Missing files are retried.
 func Follow(ctx context.Context, path string, out chan<- string) {
+	FollowWithOpen(ctx, path, out, func() (*os.File, error) { return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) })
+}
+
+func FollowWithOpen(ctx context.Context, path string, out chan<- string, openFile func() (*os.File, error)) {
 	var (
 		f      *os.File
 		r      *bufio.Reader
@@ -20,7 +24,7 @@ func Follow(ctx context.Context, path string, out chan<- string) {
 		offset int64
 	)
 	open := func(seekEnd bool) bool {
-		nf, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		nf, err := openFile()
 		if err != nil {
 			return false
 		}

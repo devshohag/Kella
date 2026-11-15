@@ -1,0 +1,94 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kella-operator
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kella
+  namespace: kella-operator
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kella-config
+  namespace: kella-operator
+data:
+  agent.yaml: |
+    cloudUrl: https://kella.example
+    tokenPath: /state/token
+    statePath: /state
+    kubernetes:
+      cluster: cluster-one
+      namespaces: [default]
+    actions:
+      dryRun: true
+      requireSigned: true
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kella-state
+  namespace: kella-operator
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kella-operator
+  namespace: kella-operator
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: kella-operator
+  template:
+    metadata:
+      labels:
+        app: kella-operator
+    spec:
+      serviceAccountName: kella
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: kella-operator:local
+          imagePullPolicy: IfNotPresent
+          args: ["-config", "/config/agent.yaml"]
+          env:
+            - name: KELLA_CLUSTER_ENROLLMENT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: kella-enrollment
+                  key: enrollmentKey
+                  optional: true
+          resources:
+            requests: {cpu: 20m, memory: 48Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: state, mountPath: /state}
+      volumes:
+        - name: config
+          configMap:
+            name: kella-config
+        - name: state
+          persistentVolumeClaim:
+            claimName: kella-state

@@ -20,6 +20,10 @@ import (
 
 func (a *Agent) configurePlatform() {
 	runner, cfg := a.runner, a.cfg
+	if cfg.Kubernetes.Cluster != "" {
+		runner.StateDir = cfg.StatePath
+		return
+	}
 	runner.AllowlistPath = "/etc/kella/allowlist"
 	runner.MaxBlockedIPs = cfg.Actions.MaxBlockedIPs
 	runner.SiteCPUUnits = make(map[string]string)
@@ -42,6 +46,9 @@ func (a *Agent) configurePlatform() {
 }
 
 func (a *Agent) preparePlatform(ctx context.Context) func() {
+	if a.cfg.Kubernetes.Cluster != "" {
+		return a.prepareKubernetes()
+	}
 	if a.cfg.Logs.Auth == "auto" && detect.AuthSourceStatus(ctx, a.authLog) != "enabled" &&
 		detect.AuthSourceStatus(ctx, "journald") == "enabled" {
 		a.authLog = "journald"
@@ -55,6 +62,7 @@ func (a *Agent) preparePlatform(ctx context.Context) func() {
 	}
 	a.runner.FirewallStatePath = filepath.Join(a.cfg.StatePath, "firewall-"+a.serverID+".json")
 	a.runner.FirewallPolicy = a.api.FirewallPolicy
+	a.runner.InfrastructureAction = a.changeInfrastructure
 	if err := a.runner.EnsureFirewall(ctx); err != nil {
 		slog.Warn("initialize firewall", "err", err)
 	}
@@ -62,6 +70,25 @@ func (a *Agent) preparePlatform(ctx context.Context) func() {
 }
 
 func (a *Agent) startPlatform(start func(func(context.Context))) {
+	if a.cfg.Runtime.FalcoLog != "" {
+		start(a.collectRuntime)
+	}
+	if a.cfg.Kubernetes.Cluster != "" {
+		start(a.collectKubernetes)
+		return
+	}
+	if a.cfg.Docker.Socket != "" {
+		start(a.collectDocker)
+	}
+	if a.cfg.Docker.Scanner.Executable != "" {
+		start(a.collectVulnerabilities)
+	}
+	for _, database := range a.cfg.Databases {
+		start(func(ctx context.Context) { a.collectDatabase(ctx, database) })
+		if database.AuthLog != "" {
+			start(func(ctx context.Context) { a.followDatabaseAuth(ctx, database) })
+		}
+	}
 	if len(a.cfg.FileIntegrity.Paths) > 0 {
 		start(a.fileIntegrityLoop)
 	}
@@ -110,8 +137,14 @@ func (a *Agent) startPlatform(start func(func(context.Context))) {
 }
 
 func (a *Agent) platformFacts(ctx context.Context) ([]string, []string, map[string]string) {
+	if a.cfg.Kubernetes.Cluster != "" {
+		return a.kubernetesFacts(ctx)
+	}
 	d, g := detect.Run("/proc")
 	capabilities := detect.Capabilities(ctx, d, "/proc", a.authLog, a.mailLog, a.runner.SenderAccessPath, a.cfg.Actions.DryRun, len(a.runner.PublicKey) != 0)
+	if a.cfg.Docker.Socket != "" && len(a.cfg.Docker.PauseContainers) > 0 && !a.runner.DryRun && len(a.runner.PublicKey) != 0 {
+		capabilities["executor.container_control"] = "available"
+	}
 	detect.AddVoiceCapabilities(capabilities, d, a.cfg.Voice.Provider, a.cfg.Voice.SecurityLog, a.cfg.Voice.CallLog,
 		a.cfg.Voice.EventSocketPort != 0, len(a.runner.VoiceTrunks) > 0 && !a.runner.DryRun && len(a.runner.PublicKey) != 0)
 	return d, g, capabilities

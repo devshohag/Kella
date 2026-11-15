@@ -1,0 +1,2 @@
+{"time":"2023-05-25T13:44:05.478445995Z","priority":"Critical","rule":"Terminal shell in container","source":"syscall","output":"sanitized local detector output","output_fields":{"container.id":"ee97d9c4186f","k8s.ns.name":"default","k8s.pod.name":"fixture"}}
+{"time":"2023-05-25T13:44:07.478445995Z","priority":"Critical","rule":"Falco internal: syscall event drop","source":"internal","output_fields":{}}

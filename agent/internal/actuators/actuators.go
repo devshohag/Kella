@@ -34,29 +34,31 @@ var (
 
 type Runner struct {
 	platformRunner
-	mu                sync.Mutex
-	DryRun            bool
-	RequireSigned     bool
-	PublicKey         ed25519.PublicKey
-	ServerID          string
-	CheckSource       func(string) (string, error)
-	AllowlistPath     string
-	FirewallStatePath string
-	FirewallPolicy    func(context.Context) ([]string, bool, error)
-	MaxBlockedIPs     int
-	cloudHost         string
-	lookupIP          func(context.Context, string, string) ([]net.IP, error)
-	applyFirewall     func(context.Context, string) error
-	allow             []*net.IPNet
-	Exec              func(ctx context.Context, name string, args ...string) (string, error)
-	Now               func() time.Time
-	SenderAccessPath  string // default "/etc/postfix/sender_access"
-	CheckSenderAccess func(context.Context, string) error
-	ResetMailbox      func(context.Context, string) error
-	SiteCPUUnits      map[string]string
-	VoiceTrunks       map[string]bool
-	SiteScanRoots     map[string]string
-	StateDir          string
+	mu                   sync.Mutex
+	DryRun               bool
+	RequireSigned        bool
+	PublicKey            ed25519.PublicKey
+	ServerID             string
+	CheckSource          func(string) (string, error)
+	AllowlistPath        string
+	FirewallStatePath    string
+	FirewallPolicy       func(context.Context) ([]string, bool, error)
+	MaxBlockedIPs        int
+	cloudHost            string
+	lookupIP             func(context.Context, string, string) ([]net.IP, error)
+	applyFirewall        func(context.Context, string) error
+	allow                []*net.IPNet
+	Exec                 func(ctx context.Context, name string, args ...string) (string, error)
+	Now                  func() time.Time
+	SenderAccessPath     string // default "/etc/postfix/sender_access"
+	CheckSenderAccess    func(context.Context, string) error
+	ResetMailbox         func(context.Context, string) error
+	SiteCPUUnits         map[string]string
+	VoiceTrunks          map[string]bool
+	SiteScanRoots        map[string]string
+	StateDir             string
+	InfrastructureOnly   bool
+	InfrastructureAction func(context.Context, model.Command) (string, error)
 }
 
 // NewRunner builds a runner. cloudHost is always allowlisted so the agent never cuts itself off.

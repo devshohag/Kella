@@ -13,6 +13,9 @@ const guards = [
   { to: '/mail', label: 'Mail Guard' },
   { to: '/web', label: 'Web Guard' },
   { to: '/voice', label: 'Voice Guard' },
+  { to: '/database', label: 'Database Guard' },
+  { to: '/container', label: 'Docker Guard' },
+  { to: '/kubernetes', label: 'Kubernetes Guard' },
 ]
 const settings = [{ to: '/settings/alerts', label: 'Alerts' }]
 
