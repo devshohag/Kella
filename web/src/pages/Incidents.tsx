@@ -1,24 +1,45 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { api, severityClass, timeAgo } from '../api'
+import { api, severityClass, timeAgo, type IncidentStatus, type Severity } from '../api'
 
 export function Incidents() {
   const [params] = useSearchParams()
   const serverId = params.get('serverId') ?? undefined
-  const { data, error } = useQuery({ queryKey: ['incidents', serverId],
-    queryFn: () => api.incidents(undefined, undefined, serverId), refetchInterval: 10_000 })
+  const [status, setStatus] = useState<IncidentStatus | ''>('')
+  const [severity, setSeverity] = useState<Severity | ''>('')
+  const [search, setSearch] = useState('')
+  const [type, setType] = useState('')
+  const [page, setPage] = useState(0)
+  const pageSize = 25
+  const { data, error, isPending } = useQuery({ queryKey: ['incidents', serverId, status, severity, search, type, page],
+    queryFn: () => api.incidents(status || undefined, type || undefined, serverId,
+      { severity: severity || undefined, search, offset: page * pageSize, limit: pageSize + 1 }), refetchInterval: 10_000 })
   return (
     <div className="page">
       <h1>Incidents</h1>
       {serverId && <Link to="/incidents">View all incidents</Link>}
       <section className="panel">
+        <div className="row">
+          <label>Search incidents<input value={search} maxLength={120} onChange={e => { setSearch(e.target.value); setPage(0) }} /></label>
+          <label>Status<select value={status} onChange={e => { setStatus(e.target.value as IncidentStatus | ''); setPage(0) }}>
+            <option value="">All</option>{['Open', 'Contained', 'Resolved'].map(s => <option key={s}>{s}</option>)}
+          </select></label>
+          <label>Severity<select value={severity} onChange={e => { setSeverity(e.target.value as Severity | ''); setPage(0) }}>
+            <option value="">All</option>{['Info', 'Warning', 'Critical', 'Down'].map(s => <option key={s}>{s}</option>)}
+          </select></label>
+          <label>Guard<select value={type} onChange={e => { setType(e.target.value); setPage(0) }}>
+            <option value="">All</option>{['ssh', 'mail', 'web', 'voice', 'windows', 'database', 'container', 'kubernetes', 'server', 'service'].map(s => <option key={s}>{s}</option>)}
+          </select></label>
+        </div>
+        {isPending && <p role="status">Loading incidents…</p>}
         {error && <div className="error">Could not load incidents: {error.message}</div>}
         {data?.length === 0 && <div className="empty">No incidents yet.</div>}
         {!!data?.length && (
           <table>
             <thead><tr><th>Incident</th><th>What happened</th><th>Severity</th><th>Status</th><th>Opened</th></tr></thead>
             <tbody>
-              {data.map((i) => (
+              {data.slice(0, pageSize).map((i) => (
                 <tr key={i.id}>
                   <td><Link to={`/incidents/${i.id}`}>{i.number}</Link></td>
                   <td>{i.title}</td>
@@ -30,6 +51,11 @@ export function Incidents() {
             </tbody>
           </table>
         )}
+        {(page > 0 || (data?.length ?? 0) > pageSize) && <nav aria-label="Incident pagination" className="row">
+          <button className="btn" disabled={page === 0 || isPending} onClick={() => setPage(page - 1)}>Previous</button>
+          <span>Page {page + 1}</span>
+          <button className="btn" disabled={(data?.length ?? 0) <= pageSize || isPending} onClick={() => setPage(page + 1)}>Next</button>
+        </nav>}
       </section>
     </div>
   )
@@ -40,9 +66,18 @@ export function IncidentDetail() {
   const { id = '' } = useParams()
   const qc = useQueryClient()
   const session = useQuery({ queryKey: ['me'], queryFn: api.me })
-  const canRespond = ['Owner', 'Admin', 'Responder'].includes(session.data?.role ?? '')
-  const canAudit = ['Owner', 'Admin'].includes(session.data?.role ?? '')
-  const { data, error } = useQuery({ queryKey: ['incident', id], queryFn: () => api.incident(id), refetchInterval: 5_000 })
+  const canRespond = !session.data?.restricted && ['Owner', 'Admin', 'Responder'].includes(session.data?.role ?? '')
+  const canAudit = !session.data?.restricted && ['Owner', 'Admin'].includes(session.data?.role ?? '')
+  const { data, error, dataUpdatedAt } = useQuery({ queryKey: ['incident', id], queryFn: () => api.incident(id), refetchInterval: 5_000 })
+  const responders = useQuery({ queryKey: ['incidentResponders'], queryFn: api.incidentResponders, enabled: canRespond })
+  const lifecycle = useMutation({
+    mutationFn: ({ operation, assignee }: { operation: string; assignee?: string | null }) =>
+      api.updateIncident(id, operation, data!.incident.updatedAt, assignee),
+    onSettled: async () => {
+      await qc.invalidateQueries({ queryKey: ['incident', id] })
+      await qc.invalidateQueries({ queryKey: ['incidents'] })
+    },
+  })
   const approve = useMutation({
     mutationFn: ({ actionId, destructive }: { actionId: string; destructive: boolean }) =>
       api.approveAction(actionId, destructive),
@@ -99,6 +134,33 @@ export function IncidentDetail() {
         </div>
         <h1>{data.incident.title}</h1>
         <div className="sub">{data.incident.number}. Opened {timeAgo(data.incident.openedAt)}. {data.summary}</div>
+        {data.incident.acknowledgedAt && <p className="cap">Acknowledged {timeAgo(data.incident.acknowledgedAt)}</p>}
+        {data.scope && <ul>
+          {data.scope.serverId && <li><Link to={`/servers?serverId=${data.scope.serverId}`}>Affected server and capabilities</Link></li>}
+          {data.scope.workspaceId && <li>Workspace {data.scope.workspaceId}</li>}
+          {data.scope.tenantId && <li>Customer {data.scope.tenantId}</li>}
+          {data.scope.assetId && <li>Asset {data.scope.assetId}</li>}
+        </ul>}
+        {canRespond && <div className="row">
+          {data.incident.status !== 'Resolved' && !data.incident.acknowledgedAt &&
+            <button className="btn" disabled={lifecycle.isPending} onClick={() => lifecycle.mutate({ operation: 'acknowledge' })}>Acknowledge</button>}
+          {data.incident.status === 'Open' &&
+            <button className="btn" disabled={lifecycle.isPending} onClick={() => lifecycle.mutate({ operation: 'contain' })}>Mark contained</button>}
+          <button className="btn" disabled={lifecycle.isPending}
+            onClick={() => lifecycle.mutate({ operation: data.incident.status === 'Resolved' ? 'reopen' : 'resolve' })}>
+            {data.incident.status === 'Resolved' ? 'Reopen' : 'Resolve'}
+          </button>
+          {responders.data && <label>Responder <select value={data.incident.assignedToId ?? ''} disabled={lifecycle.isPending}
+            onChange={e => lifecycle.mutate({ operation: 'assign', assignee: e.target.value || null })}>
+            <option value="">Unassigned</option>
+            {data.incident.assignedToId && !responders.data.some(r => r.id === data.incident.assignedToId) &&
+              <option value={data.incident.assignedToId}>Unavailable responder</option>}
+            {responders.data.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select></label>}
+          {lifecycle.error && <p role="alert">{lifecycle.error.message}</p>}
+          {responders.error && <p role="alert">{responders.error.message}</p>}
+        </div>}
+        {canAudit && <Link to={`/settings/audit?incidentId=${id}`}>Incident audit log</Link>}
         {data.webSiteId && data.incident.status !== 'Resolved' && canAudit && <div>
           <button className="btn" disabled={waf.isPending} onClick={() => waf.mutate({ assetId: data.webSiteId!, mode: 'challenge' })}>Request Cloudflare challenge</button>
           <button className="btn" disabled={waf.isPending} onClick={() => waf.mutate({ assetId: data.webSiteId!, mode: 'rate-limit' })}>Request Cloudflare rate limit</button>
@@ -221,24 +283,44 @@ export function IncidentDetail() {
 
         {/* What Kella did + Approval Actions */}
         <div style={{ flex: 1.2, minWidth: 300, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {!!data.notifications?.length && <section className="panel">
+            <h2>Notification delivery</h2>
+            <table><thead><tr><th>Channel</th><th>Recipient</th><th>Outcome</th><th>Updated</th></tr></thead>
+              <tbody>{data.notifications.map(d => <tr key={d.id}>
+                <td>{d.channel}{d.isEscalation && <div className="cap">Escalation</div>}</td>
+                <td>{d.recipient}</td><td>{d.providerOutcome ?? d.status}{d.attempts > 0 && <div className="cap">{d.attempts} attempts</div>}</td>
+                <td>{d.status === 'pending' && d.nextAttemptAt ? new Date(d.nextAttemptAt).toLocaleString() : timeAgo(d.sentAt ?? d.createdAt)}</td>
+              </tr>)}</tbody>
+            </table>
+          </section>}
+          {!!data.history?.length && <section className="panel">
+            <h2>Incident and action history</h2>
+            <table><thead><tr><th>Change</th><th>Actor</th><th>Time</th></tr></thead><tbody>
+              {data.history.map(h => <tr key={h.id}><td>{h.verb}</td><td>{h.actorId}</td><td>{new Date(h.ts).toLocaleString()}</td></tr>)}
+            </tbody></table>
+          </section>}
           <section className="panel">
             <h2 style={{ marginBottom: 12 }}>Waiting for your decision</h2>
             {approve.error && <div className="error">{approve.error.message}</div>}
             {reject.error && <div className="error">{reject.error.message}</div>}
             {pending.length === 0 && <div className="cap">Nothing to approve.</div>}
             {pending.map((a) => {
-              const destructive = ['reset_mailbox_password', 'delete_held_messages', 'quarantine_site_file', 'restore_site_file'].includes(a.kind)
+              const destructive = data.actionRisks?.[a.id] === 'Destructive'
+              const adminOnly = data.adminApprovalActions?.includes(a.id)
+              const expired = a.expiresAt != null && Date.parse(a.expiresAt) <= dataUpdatedAt
               return (
               <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderBottom: '1px solid var(--line)' }}>
                 <div style={{ flex: 1 }}>
                   <div>{a.label ?? a.kind}</div>
+                  <div className="cap">{data.actionRisks?.[a.id]}{data.reversibleActions?.includes(a.id) ? ' · Recovery available' : ''}
+                    {a.expiresAt && ` · ${expired ? 'Expired' : 'Expires ' + new Date(a.expiresAt).toLocaleString()}`}</div>
                   {a.params && Object.keys(a.params).length > 0 && (
                     <div className="cap mono">{JSON.stringify(a.params)}</div>
                   )}
                 </div>
                 <button className="btn primary" onClick={() => {
                   if (!destructive || window.confirm(a.label ?? a.kind)) approve.mutate({ actionId: a.id, destructive })
-                }} disabled={!(destructive || a.kind === 'enable_site_waf' ? canAudit : canRespond) || approve.isPending || reject.isPending}>Approve</button>
+                }} disabled={expired || !(adminOnly ? canAudit : canRespond) || approve.isPending || reject.isPending}>Approve</button>
                 <button className="btn" onClick={() => reject.mutate(a.id)} disabled={!canRespond || approve.isPending || reject.isPending}>Reject</button>
               </div>
               )

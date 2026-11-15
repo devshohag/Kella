@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, timeAgo, type EnrollmentKey, type ServerListItem } from '../api'
 import { ServerMetrics } from './ServerMetrics'
 import { ServerFileChanges } from './ServerFileChanges'
@@ -128,7 +128,10 @@ function LiveDetection({ serverId }: { serverId: string }) {
 }
 
 export function Servers() {
+  const [params] = useSearchParams()
+  const selected = params.get('serverId')
   const servers = useQuery({ queryKey: ['servers'], queryFn: api.servers, refetchInterval: 5_000 })
+  const visibleServers = servers.data?.filter(server => !selected || server.id === selected)
   const session = useQuery({ queryKey: ['me'], queryFn: api.me })
   const canRespond = ['Owner', 'Admin', 'Responder'].includes(session.data?.role ?? '')
   const [key, setKey] = useState<EnrollmentKey | null>(null)
@@ -184,14 +187,15 @@ export function Servers() {
       </section>
 
       <section className="panel">
-        <div className="panel-head"><h2>All servers</h2><span className="cap">Services detected automatically at install</span></div>
+        <div className="panel-head"><h2>{selected ? 'Affected server' : 'All servers'}</h2>
+          {selected && <Link to="/servers">View all servers</Link>}</div>
         {servers.error && <div className="error">Could not load servers: {servers.error.message}</div>}
-        {servers.data?.length === 0 && <div className="empty">No servers yet. Create an install command above to add your first one.</div>}
-        {!!servers.data?.length && (
+        {visibleServers?.length === 0 && <div className="empty">{selected ? 'This server is unavailable.' : 'No servers yet.'}</div>}
+        {!!visibleServers?.length && (
           <table>
             <thead><tr><th>Server</th><th>Detected</th><th>Guard candidates</th><th>Status</th><th>Last seen</th></tr></thead>
             <tbody>
-              {servers.data.map((s) => (
+              {visibleServers.map((s) => (
                 <tr key={s.id}>
                   <td><b style={{ fontWeight: 500 }}>{s.name}</b><div className="cap mono">{s.publicIp ?? '—'}</div>
                     <ServerMetrics serverId={s.id} /><ServerFileChanges serverId={s.id} />

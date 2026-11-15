@@ -17,7 +17,7 @@ function AuditEntries({ incidentId }: { incidentId?: string }) {
   return (
     <section>
       <h1>Audit log</h1>
-      {incidentId && <Link to="/audit">View full audit log</Link>}
+      {incidentId && <Link to="/settings/audit">View full audit log</Link>}
       <h2>Event processing</h2>
       {processing.isPending && <p role="status">Loading processing status…</p>}
       {processing.isError && <p role="alert">Could not load processing status.</p>}

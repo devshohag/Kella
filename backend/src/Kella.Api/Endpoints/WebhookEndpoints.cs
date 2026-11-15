@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 using Kella.Core.Actions;
 using Kella.Core.Domain;
@@ -21,6 +22,7 @@ public static class WebhookEndpoints
     public static void MapWebhookEndpoints(this WebApplication app)
     {
         var g = app.MapGroup("/api/hooks").WithTags("Webhooks").RequireRateLimiting("webhook");
+        g.MapNotificationHooks();
 
         g.MapPost("/telegram", async (
             HttpContext http,
@@ -45,7 +47,7 @@ public static class WebhookEndpoints
                     return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
                 }
                 var logger = loggerFactory.CreateLogger("Kella.Api.Webhooks");
-                logger.LogWarning("Kella:Telegram:WebhookSecretToken is not configured. Webhook is unauthenticated in development.");
+                logger.LogWarning("Kella:Telegram:WebhookSecretToken is required to process messages.");
             }
             else
             {
@@ -58,11 +60,16 @@ public static class WebhookEndpoints
                 }
             }
 
-            using var reader = new StreamReader(http.Request.Body);
-            var body = await reader.ReadToEndAsync(ct);
-
-            using var doc = JsonDocument.Parse(body);
+            if (http.Request.ContentLength > 65536) return Results.StatusCode(413);
+            if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size)
+                size.MaxRequestBodySize = 65536;
+            JsonDocument parsed;
+            try { parsed = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: ct); }
+            catch (JsonException) { return Results.BadRequest(); }
+            catch (BadHttpRequestException ex) when (ex.StatusCode == 413) { return Results.StatusCode(413); }
+            using var doc = parsed;
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return Results.BadRequest();
 
             // Idempotency: repeated update_id does nothing
             long? updateId = null;
@@ -76,14 +83,21 @@ public static class WebhookEndpoints
 
             if (!root.TryGetProperty("message", out var msg))
                 return Results.Ok();
+            if (string.IsNullOrEmpty(expectedSecret)) return Results.Unauthorized();
+            if (msg.ValueKind != JsonValueKind.Object) return Results.BadRequest();
 
-            if (!msg.TryGetProperty("chat", out var chat) || !chat.TryGetProperty("id", out var chatIdElem))
+            if (!msg.TryGetProperty("chat", out var chat) || chat.ValueKind != JsonValueKind.Object ||
+                !chat.TryGetProperty("id", out var chatIdElem))
                 return Results.Ok();
 
             var chatId = chatIdElem.ToString();
-            var text = msg.TryGetProperty("text", out var t) ? t.GetString()?.Trim() : null;
+            if (chat.TryGetProperty("type", out var chatType) && chatType.ToString() != "private")
+                return Results.Ok();
+            if (msg.TryGetProperty("from", out var sender) && sender.ValueKind == JsonValueKind.Object && sender.TryGetProperty("id", out var senderId) &&
+                senderId.ToString() != chatId) return Results.Ok();
+            var text = msg.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString()?.Trim() : null;
 
-            if (string.IsNullOrWhiteSpace(text))
+            if (string.IsNullOrWhiteSpace(text) || text.Length > 30)
                 return Results.Ok();
 
             var organizationId = await CredentialOrganization.TelegramAsync(db, chatId, ct);
@@ -111,17 +125,17 @@ public static class WebhookEndpoints
             Incident? targetIncident = null;
             AlertDelivery? targetDelivery = null;
             var replyHadMessageId = false;
-            if (msg.TryGetProperty("reply_to_message", out var replyMsg))
+            if (msg.TryGetProperty("reply_to_message", out var replyMsg) && replyMsg.ValueKind == JsonValueKind.Object)
             {
                 if (replyMsg.TryGetProperty("message_id", out var midElem) && midElem.TryGetInt64(out var rmid))
                 {
                     replyHadMessageId = true;
                     // Telegram message ids are only unique per chat, so scope by both.
                     targetDelivery = await db.AlertDeliveries
-                        .FirstOrDefaultAsync(d => d.MessageId == rmid && d.ChatId == chatId, ct);
+                        .FirstOrDefaultAsync(d => d.Channel == "telegram" && d.MessageId == rmid && d.ChatId == chatId, ct);
                 }
 
-                if (replyMsg.TryGetProperty("text", out var replyText))
+                if (replyMsg.TryGetProperty("text", out var replyText) && replyText.ValueKind == JsonValueKind.String)
                 {
                     var replyStr = replyText.GetString() ?? "";
                     var match = IncidentNumberRegex.Match(replyStr);
@@ -157,15 +171,9 @@ public static class WebhookEndpoints
                         .FirstOrDefaultAsync(i => i.Id == targetDelivery.IncidentId, ct);
                 }
             }
-            else if (targetIncident != null)
-            {
-                targetDelivery = await db.AlertDeliveries
-                    .Where(d => d.IncidentId == targetIncident.Id &&
-                                d.Channel.ToLower() == "telegram" &&
-                                (d.ChatId == chatId || (d.ChatId == null && d.Recipient == user.Email)))
-                    .OrderByDescending(d => d.CreatedAt)
-                    .FirstOrDefaultAsync(ct);
-            }
+            else if (!isDev) targetIncident = null;
+            if (targetDelivery is { } matched && ((matched.UserId.HasValue && matched.UserId != user.Id) ||
+                targetIncident?.ReopenedAt > matched.CreatedAt)) targetIncident = null;
 
             // Handle reply commands (SPEC §12): "1", "2", "ack", "status"
             if (int.TryParse(text, out var optionNumber) && optionNumber >= 1)
@@ -176,21 +184,17 @@ public static class WebhookEndpoints
                     return Results.Ok();
                 }
 
-                // Map option N stably to the action ID list stored on the alert delivery (or pending actions fallback)
-                var actionIds = targetDelivery is { ActionIds.Count: > 0 }
-                    ? targetDelivery.ActionIds
-                    : await db.Actions
-                        .Where(a => a.IncidentId == targetIncident.Id && a.Status == ActionStatus.PendingApproval && (a.ExpiresAt == null || a.ExpiresAt > DateTimeOffset.UtcNow))
-                        .OrderBy(a => a.CreatedAt)
-                        .ThenBy(a => a.Id)
-                        .Select(a => a.Id)
-                        .ToListAsync(ct);
+                var actionIds = replyHadMessageId && targetDelivery is { Status: "sent" } delivery &&
+                    (delivery.UserId is null || delivery.UserId == user.Id) &&
+                    (delivery.SentAt ?? delivery.CreatedAt) >= DateTimeOffset.UtcNow.AddMinutes(-15) &&
+                    !(targetIncident.ReopenedAt > delivery.CreatedAt) && targetIncident.Status != IncidentStatus.Resolved
+                    ? delivery.ActionIds : [];
 
                 if (optionNumber <= actionIds.Count)
                 {
                     var targetActionId = actionIds[optionNumber - 1];
                     var pendingAction = await db.Actions
-                        .FirstOrDefaultAsync(a => a.Id == targetActionId, ct);
+                        .FirstOrDefaultAsync(a => a.Id == targetActionId && a.IncidentId == targetIncident.Id, ct);
 
                     if (pendingAction != null && pendingAction.Status == ActionStatus.PendingApproval &&
                         (pendingAction.ExpiresAt == null || pendingAction.ExpiresAt > DateTimeOffset.UtcNow))
@@ -217,6 +221,7 @@ public static class WebhookEndpoints
                             return Results.Conflict();
                         pendingAction.Status = ActionStatus.Queued;
                         pendingAction.ApprovedBy = $"telegram:{user.Email}";
+                        pendingAction.UpdatedAt = DateTimeOffset.UtcNow;
 
                         db.AgentCommands.Add(AgentCommands.Queue(
                             signer,
@@ -250,6 +255,8 @@ public static class WebhookEndpoints
 
                         try { await db.SaveChangesAsync(ct); }
                         catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+                        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
+                        { return Results.Ok(); }
                         if (ipTransaction is not null) await ipTransaction.CommitAsync(ct);
                         await telegram.SendMessageAsync(chatId, $"Approved action {optionNumber} for INC-{targetIncident.Number}.", ct);
                         return Results.Ok();
@@ -257,12 +264,8 @@ public static class WebhookEndpoints
                 }
 
                 // Invalid option number or action already approved/not pending
+                await RecordUpdateIdAsync();
                 await telegram.SendMessageAsync(chatId, $"No pending action {optionNumber}", ct);
-                if (updateId.HasValue)
-                {
-                    db.TelegramUpdates.Add(new TelegramUpdate { UpdateId = updateId.Value, ProcessedAt = DateTimeOffset.UtcNow });
-                    await db.SaveChangesAsync(ct);
-                }
                 return Results.Ok();
             }
             else if (text.Equals("ack", StringComparison.OrdinalIgnoreCase))
@@ -273,8 +276,14 @@ public static class WebhookEndpoints
                     return Results.Ok();
                 }
 
+                if (targetIncident.AcknowledgedAt.HasValue || targetIncident.Status == IncidentStatus.Resolved)
+                {
+                    await RecordUpdateIdAsync();
+                    return Results.Ok();
+                }
                 targetIncident.AcknowledgedAt = DateTimeOffset.UtcNow;
                 targetIncident.AcknowledgedBy = $"telegram:{user.Email}";
+                targetIncident.UpdatedAt = DateTimeOffset.UtcNow;
 
                 db.AuditLog.Add(new AuditEntry
                 {

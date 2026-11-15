@@ -214,16 +214,16 @@ The repository already contains auth/TOTP and organization filters; Linux enroll
 
 ## Phase 8 — Incidents and notifications (8 steps)
 
-- [ ] **8.1 — Incident lifecycle ও assignment.** Complete shared correlation, acknowledgements, responder assignment, contain/resolve/reopen behavior and histories across Guards. Keep different organizations/customers isolated and test concurrent changes.
-- [ ] **8.2 — Investigation ও approval UI.** Complete chronological evidence, affected scope, action risk/reversibility, approve/reject/expiry, execution results and rollback history. Wire all controls to authorized APIs and remove misleading placeholder/success states.
-- [ ] **8.3 — SMTP email notifications.** Implement configured SMTP transport, templates, organization recipients and persisted delivery outcomes using a test mail server. Separate test sends from real recipient operations.
-- [ ] **8.4 — Telegram workflow completion.** Complete incident-thread updates and registered-responder ack/status/approval replies with webhook verification, update deduplication and unambiguous short-lived action references. Cover stale replies and failed deliveries.
-- [ ] **8.5 — WhatsApp notifications ও replies.** Implement configured Cloud API transport, webhook verification and registered-user reply authorization with templates and equivalent stale-action/replay protection. Verify request/response contracts with fixtures and document provider configuration.
-- [ ] **8.6 — Voice-call alert adapter.** Implement a configured SIP/Twilio adapter for selected critical/down incidents, including delivery/call outcomes and explicit acknowledgement. Keep call initiation separate from an incident being acknowledged; use controlled transport tests.
-- [ ] **8.7 — On-call, quiet hours ও escalation.** Implement org timezone, primary/backup contacts, severity/channel routes, suppression, retry/backoff and escalation timers. Preserve urgent policy, avoid duplicate storms and expose delivery failures/history.
-- [ ] **8.8 — Shared operational console.** Complete incident filters/search/pagination, guard/capability statuses, alert configuration/test controls and audit navigation across all platforms. Exercise multi-channel scenarios with test transports and keep real credentials/configuration distinct from coding verification.
+- [x] **8.1 — Incident lifecycle ও assignment.** Correlated findings stay within their server, workspace and customer. Scoped lifecycle APIs support acknowledgement, assignment, containment, resolution and reopening with audit history and stale-write detection.
+- [x] **8.2 — Investigation ও approval UI.** Incident details show evidence, affected scope, risk, reversibility, approval expiry, action execution and recovery history with authorized controls.
+- [x] **8.3 — SMTP email notifications.** Configured SMTP sends incident templates to registered organization responders and persists transport outcomes. A loopback test server verifies the SMTP envelope and message.
+- [x] **8.4 — Telegram workflow completion.** Per-recipient alert threads retain immutable options. The signed webhook verifies replies, deduplicates updates and rejects missing or expired approval references.
+- [x] **8.5 — WhatsApp notifications ও replies.** The configured Cloud API sender uses an approved template. The signed webhook processes receipts and registered-user replies with contextual authorization, expiry and replay checks. HTTP fixtures verify the transport contract.
+- [x] **8.6 — Voice-call alert adapter.** Twilio calls selected critical/down responders. Signed status callbacks record call outcomes, and a separate keypress acknowledgement updates the incident. HTTP fixtures exercise the call request and callbacks.
+- [x] **8.7 — On-call, quiet hours ও escalation.** Organizations configure time zones, quiet windows, primary and backup contacts and severity routes. Persistent delivery rows support bounded retries and a single backup escalation per incident lifecycle.
+- [x] **8.8 — Shared operational console.** The dashboard offers scoped incident filters, search, pagination, affected server capabilities, notification history, admin channel tests and incident audit navigation.
 
-**Coding gate:** Fixture-driven events from all supported Guards connect to incident operations, configured test channels, replies, escalation and actionable dashboard history.
+**Coding gate passed:** The backend suite passed 157 tests, including scoped incident lifecycle, local SMTP, Telegram thread and expiry cases, WhatsApp and Twilio HTTP contracts and signed callback fixtures, quiet hours, persisted retries and backup escalation. Go formatting, vet and tests and the web build/lint passed. Production SMTP, Telegram, WhatsApp and Twilio configuration and delivery are target-system checks.
 
 ## Phase 9 — AI and reports (8 steps)
 

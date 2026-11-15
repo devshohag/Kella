@@ -1,6 +1,87 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api, type AlertRoute, type SshRuleParameters } from '../api'
+import { api, type AlertContact, type AlertRoute, type OnCallPolicy, type SshRuleParameters } from '../api'
+
+const deliveryChannels = ['telegram', 'email', 'whatsapp', 'voice'] as const
+
+function ContactEditor({ contact, onSaved }: { contact: AlertContact; onSaved: () => Promise<void> }) {
+  const [draft, setDraft] = useState<AlertContact | null>(null)
+  const values = draft ?? contact
+  const save = useMutation({ mutationFn: api.saveAlertContact, onSuccess: async () => { await onSaved(); setDraft(null) } })
+  return <tr>
+    <td>{contact.name}<div className="cap">{contact.email}</div></td>
+    <td><input type="tel" aria-label={`Phone for ${contact.name}`} value={values.phone ?? ''} maxLength={16}
+      onChange={e => setDraft({ ...values, phone: e.target.value })} /></td>
+    <td><input aria-label={`Telegram chat for ${contact.name}`} inputMode="numeric" value={values.telegramChatId ?? ''} maxLength={19}
+      onChange={e => setDraft({ ...values, telegramChatId: e.target.value })} /></td>
+    <td><button className="btn" disabled={!draft || save.isPending} onClick={() => save.mutate(values)}>Save contact</button>
+      {save.error && <p role="alert">{save.error.message}</p>}</td>
+  </tr>
+}
+
+function OnCall({ userId }: { userId: string }) {
+  const qc = useQueryClient()
+  const query = useQuery({ queryKey: ['onCall'], queryFn: api.onCall })
+  const [draft, setDraft] = useState<OnCallPolicy | null>(null)
+  const [channel, setChannel] = useState('')
+  const refresh = () => qc.invalidateQueries({ queryKey: ['onCall'] })
+  const save = useMutation({ mutationFn: api.saveOnCall, onSuccess: async () => { await refresh(); setDraft(null) } })
+  const test = useMutation({ mutationFn: api.testAlert })
+  if (query.isPending) return <p role="status">Loading on-call settings…</p>
+  if (query.error) return <p role="alert">{query.error.message}</p>
+  const { contacts, configured, policy } = query.data
+  const values = draft ?? policy
+  const self = contacts.find(c => c.id === userId)
+  const destination = channel === 'email' ? self?.email : channel === 'telegram' ? self?.telegramChatId : self?.phone
+
+  return <>
+    <section className="panel">
+      <h2>On-call and quiet hours</h2>
+      <form onSubmit={event => { event.preventDefault(); save.mutate(values) }}>
+        <div className="row">
+          <label>Time zone <input value={values.timeZone} required onChange={e => setDraft({ ...values, timeZone: e.target.value })} /></label>
+          <label>Quiet from <input type="time" value={values.quietStart?.slice(0, 5) ?? ''}
+            onChange={e => setDraft({ ...values, quietStart: e.target.value ? e.target.value + ':00' : null })} /></label>
+          <label>Quiet until <input type="time" value={values.quietEnd?.slice(0, 5) ?? ''}
+            onChange={e => setDraft({ ...values, quietEnd: e.target.value ? e.target.value + ':00' : null })} /></label>
+          <label>Escalate after (minutes) <input type="number" required min={1} max={1440}
+            value={Number.isNaN(values.escalationMinutes) ? '' : values.escalationMinutes}
+            onChange={e => setDraft({ ...values, escalationMinutes: e.target.valueAsNumber })} /></label>
+        </div>
+        <p className="cap">Critical and down incidents bypass quiet hours. Backup responders receive unacknowledged critical and down incidents after the escalation window.</p>
+        <label>Primary responders<select multiple value={values.primary}
+          onChange={e => setDraft({ ...values, primary: Array.from(e.target.selectedOptions, option => option.value) })}>
+          {contacts.map(c => <option key={c.id} value={c.id} disabled={values.backup.includes(c.id)}>{c.name}</option>)}
+        </select></label>
+        <label>Backup responders<select multiple value={values.backup}
+          onChange={e => setDraft({ ...values, backup: Array.from(e.target.selectedOptions, option => option.value) })}>
+          {contacts.map(c => <option key={c.id} value={c.id} disabled={values.primary.includes(c.id)}>{c.name}</option>)}
+        </select></label>
+        <button className="btn primary" disabled={!draft || save.isPending}>Save on-call policy</button>
+      </form>
+      {save.error && <p role="alert">{save.error.message}</p>}
+      {save.isSuccess && !draft && <p role="status">On-call policy saved.</p>}
+    </section>
+    <section className="panel">
+      <h2>Responder contacts</h2>
+      <table><thead><tr><th>Responder</th><th>Phone (E.164)</th><th>Private Telegram chat ID</th><th>Action</th></tr></thead>
+        <tbody>{contacts.map(contact => <ContactEditor key={contact.id} contact={contact} onSaved={refresh} />)}</tbody>
+      </table>
+    </section>
+    <section className="panel">
+      <h2>Test notification channel</h2>
+      <p className="sub">The test uses the contact registered on your account.</p>
+      <label>Channel <select value={channel} onChange={e => { setChannel(e.target.value); test.reset() }} disabled={test.isPending}>
+        <option value="">Select a channel</option>
+        {deliveryChannels.map(item => <option key={item} value={item} disabled={!configured[item]}>{item}{configured[item] ? '' : ' (unavailable)'}</option>)}
+      </select></label>
+      <button className="btn" disabled={!channel || !destination || test.isPending} onClick={() => test.mutate(channel)}>Send test</button>
+      {channel && !destination && <p role="status">Set a contact on your account first.</p>}
+      {test.error && <p role="alert">{test.error.message}</p>}
+      {test.isSuccess && <p role="status">The transport accepted the test.</p>}
+    </section>
+  </>
+}
 
 const sshFields = [
   { key: 'failureThreshold', label: 'Failed logins', max: 4096 },
@@ -139,12 +220,10 @@ export function Alerts() {
   })
   const [draft, setDraft] = useState<AlertRoute[] | null>(null)
   const save = useMutation({ mutationFn: api.saveAlertSettings, onSuccess: async () => { await qc.invalidateQueries({ queryKey: ['alertSettings'] }); setDraft(null) } })
-  const test = useMutation({ mutationFn: api.testAlert })
   const routes = draft ?? query.data?.routes ?? []
   return <div className="page"><div><h1>Alert settings</h1><p className="sub">Choose which channels receive each severity. Dashboard alerts are always enabled.</p></div>
     {query.error && <p className="error">{query.error.message}</p>}
     <section className="panel"><h2>Severity and channels</h2><table><thead><tr><th>Severity</th>{['dashboard','telegram','email','whatsapp','voice'].map(c => <th key={c}>{c === 'whatsapp' ? 'WhatsApp' : c[0].toUpperCase() + c.slice(1)}</th>)}</tr></thead><tbody>{routes.map(route => <tr key={route.severity}><td>{route.severity}</td>{['dashboard','telegram','email','whatsapp','voice'].map(channel => <td key={channel}><input type="checkbox" aria-label={`${route.severity} ${channel}`} checked={route.channels.includes(channel)} disabled={!canEdit || channel === 'dashboard' || save.isPending || !query.data?.supportedChannels.includes(channel)} onChange={e => { setDraft(routes.map(r => r.severity === route.severity ? { ...r, channels: e.target.checked ? [...r.channels, channel] : r.channels.filter(c => c !== channel) } : r)); save.reset() }} /></td>)}</tr>)}</tbody></table>
-      <p className="cap">Telegram is available. Email, WhatsApp and voice delivery are pending their integrations.</p>
       {canEdit && <button className="btn primary" disabled={!draft || save.isPending} onClick={() => save.mutate(routes)}>Save alert routing</button>}
       {save.error && <p className="error">{save.error.message}</p>}{save.isSuccess && <p role="status">Alert routing saved.</p>}
     </section>
@@ -161,6 +240,6 @@ export function Alerts() {
     {canEdit && <RuleSettings />}
     {canEdit && <SshRuleSettings />}
     {canEdit && <IpAllowlistSettings />}
-    {canEdit && <section className="panel"><h2>Test Telegram</h2><p className="sub">Send a test to the Telegram chat registered on your account.</p><button className="btn" disabled={test.isPending} onClick={() => test.mutate()}>Send test alert</button>{test.error && <p className="error">{test.error.message}</p>}{test.isSuccess && <p role="status">Test alert sent.</p>}</section>}
+    {canEdit && me.data && <OnCall userId={me.data.id} />}
   </div>
 }

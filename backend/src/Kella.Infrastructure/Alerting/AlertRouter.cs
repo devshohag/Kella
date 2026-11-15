@@ -1,199 +1,131 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Kella.Core;
 using Kella.Core.Domain;
 using Kella.Infrastructure.Data;
+using Kella.Infrastructure.Pipeline;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 
 namespace Kella.Infrastructure.Alerting;
 
-/// <summary>
-/// Routes one incident to the organization's configured channels and records every delivery
-/// (SPEC §12). The dashboard is always an implicit channel. A channel without an implementation
-/// (email/WhatsApp/voice in Phase 1) is recorded as skipped instead of silently disappearing.
-/// </summary>
-public sealed class AlertRouter(
-    KellaDbContext db,
-    IEnumerable<IAlertChannel> channels,
-    ILogger<AlertRouter> log) : IAlertRouter
+public sealed class AlertRouter(KellaDbContext db, OrgContext org, IEnumerable<IAlertChannel> channels, AlertDispatcher dispatcher) : IAlertRouter
 {
-    private static readonly IReadOnlyDictionary<Severity, string[]> Defaults =
-        new Dictionary<Severity, string[]>
-        {
-            [Severity.Info] = ["dashboard"],
-            [Severity.Warning] = ["dashboard", "telegram"],
-            [Severity.Critical] = ["dashboard", "email", "telegram", "whatsapp"],
-            [Severity.Down] = ["dashboard", "email", "telegram", "whatsapp", "voice"],
-        };
-
-    private readonly IAlertChannel[] _channels = channels.ToArray();
-
-    public async Task RouteAsync(Incident incident, CancellationToken ct)
+    public static string[] Defaults(Severity severity) => severity switch
     {
-        if (!await db.IsOrganizationActiveAsync(incident.OrganizationId, ct)) return;
+        Severity.Info => ["dashboard"],
+        Severity.Warning => ["dashboard", "telegram"],
+        Severity.Critical => ["dashboard", "email", "telegram", "whatsapp"],
+        _ => ["dashboard", "email", "telegram", "whatsapp", "voice"],
+    };
 
-        var pendingActions = await db.Actions
-            .Where(a => a.IncidentId == incident.Id && a.Status == ActionStatus.PendingApproval)
-            .OrderBy(a => a.CreatedAt).ThenBy(a => a.Id)
-            .ToListAsync(ct);
-        var pendingActionIds = pendingActions.Select(a => a.Id).ToList();
-        var approvals = pendingActions
-            .Select(a => a.Label ?? a.Kind)
-            .ToList();
+    public Task RouteAsync(Incident incident, CancellationToken ct) => RouteAsync(incident, false, ct);
 
-        var priorDeliveries = await db.AlertDeliveries
-            .Where(d => d.IncidentId == incident.Id && d.Status == "sent")
-            .OrderBy(d => d.CreatedAt)
-            .ToListAsync(ct);
+    public async Task RouteAsync(Incident incident, bool escalation, CancellationToken ct)
+    {
+        if (incident.OrganizationId != org.OrganizationId) return;
+        var deliveries = await PlanAsync(incident.Id, incident.OrganizationId, escalation, ct);
+        foreach (var id in deliveries)
+            await dispatcher.DispatchAsync(id, DateTimeOffset.UtcNow, ct);
+    }
+
+    private async Task<List<Guid>> PlanAsync(Guid id, Guid organizationId, bool escalation, CancellationToken ct)
+    {
+        await using var transaction = await IpActionGate.LockDeliveryAsync(db, organizationId, ct);
+        var organization = await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == organizationId && o.DisabledAt == null, ct);
+        var incident = await db.Incidents.AsNoTracking().SingleOrDefaultAsync(i => i.Id == id, ct);
+        if (organization is null || incident is null) return [];
+        var policy = NotificationPolicy.Read(organization.Settings);
+        var now = DateTimeOffset.UtcNow;
+        if (escalation && (incident.Status == IncidentStatus.Resolved || incident.AcknowledgedAt.HasValue ||
+            incident.Severity < Severity.Critical || policy.Backup.Length == 0 ||
+            (incident.ReopenedAt ?? incident.OpenedAt).AddMinutes(policy.EscalationMinutes) > now))
+            return [];
+
         var recovery = incident.Subtype == "server.down" && incident.Status == IncidentStatus.Resolved;
+        if (!recovery && incident.Status == IncidentStatus.Resolved) return [];
 
-        if (recovery && priorDeliveries.Any(d => d.Severity == Severity.Info)) return;
-        if (!recovery && priorDeliveries.Count > 0)
+        var actions = await db.Actions.AsNoTracking()
+            .Where(a => a.IncidentId == id && a.Status == ActionStatus.PendingApproval &&
+                (!a.ExpiresAt.HasValue || a.ExpiresAt > now))
+            .OrderBy(a => a.CreatedAt).ThenBy(a => a.Id).ToListAsync(ct);
+        // Retain every ID for deduplication. Only the first eight choices are printed in provider messages.
+        var actionIds = actions.Select(a => a.Id).ToList();
+        var history = await db.AlertDeliveries.AsNoTracking().Where(d => d.IncidentId == id).ToListAsync(ct);
+        var generation = history.Where(d => d.IsEscalation == escalation &&
+            (incident.ReopenedAt is null || d.CreatedAt >= incident.ReopenedAt)).ToList();
+        if (escalation && generation.Count > 0) return [];
+        if (recovery && generation.Any(d => d.Severity == Severity.Info)) return [];
+        if (!recovery && generation.Count > 0 && incident.Severity <= generation.Max(d => d.Severity ?? Severity.Info))
         {
-            var maxPriorSeverity = priorDeliveries.Max(d => d.Severity ?? Severity.Info);
-            bool severityIncreased = incident.Severity > maxPriorSeverity;
-
-            var priorActionIds = priorDeliveries.SelectMany(d => d.ActionIds).ToHashSet();
-            bool newApprovalAction = pendingActionIds.Any(id => !priorActionIds.Contains(id));
-
-            if (!severityIncreased && !newApprovalAction)
-            {
-                return;
-            }
+            var announced = generation.SelectMany(d => d.ActionIds).ToHashSet();
+            if (actionIds.All(announced.Contains)) return [];
         }
 
-        var configured = await db.AlertRoutes
-            .Where(r => r.Severity == incident.Severity)
-            .Select(r => r.Channels)
-            .FirstOrDefaultAsync(ct);
-        var selected = configured is { Count: > 0 } ? configured : Defaults[incident.Severity].ToList();
+        var route = await db.AlertRoutes.AsNoTracking().SingleOrDefaultAsync(r => r.Severity == incident.Severity, ct);
+        var selected = (route?.Channels ?? [.. Defaults(incident.Severity)])
+            .Append("dashboard").Distinct(StringComparer.OrdinalIgnoreCase);
+        var users = await db.Users.AsNoTracking()
+            .Where(u => u.Role != UserRole.Viewer && u.WorkspaceAccessId == null && u.TenantAccessId == null)
+            .OrderBy(u => u.Email).ToListAsync(ct);
+        var roster = escalation ? policy.Backup : policy.Primary;
+        if (escalation || roster.Length > 0)
+            users = users.Where(u => roster.Contains(u.Id)).ToList();
 
-        var server = incident.ServerId is { } serverId
-            ? await db.Servers.FirstOrDefaultAsync(s => s.Id == serverId, ct)
-            : null;
+        var server = await db.Servers.AsNoTracking().FirstOrDefaultAsync(s => s.Id == incident.ServerId, ct);
+        var body = incident.Summary + (server is null ? "" : $"\nServer: {server.Name} ({server.PublicIp ?? server.Hostname})");
+        var title = recovery ? $"Server {server?.Name ?? "reporting agent"} resumed reporting" : incident.Title;
+        if (escalation) title = "Escalation: " + title;
+        var message = new AlertMessage(id, incident.Number, recovery ? Severity.Info : incident.Severity, title, body,
+            actions.Take(8).Select(a => a.Label ?? a.Kind).ToList());
 
-        var message = new AlertMessage(
-            incident.Id,
-            incident.Number,
-            recovery ? Severity.Info : incident.Severity,
-            recovery ? $"Server {server?.Name ?? "reporting agent"} resumed reporting" : incident.Title,
-            BuildBody(incident, server),
-            approvals);
-
-        foreach (var raw in selected.Distinct(StringComparer.OrdinalIgnoreCase))
+        var created = new List<Guid>();
+        foreach (var raw in selected)
         {
-            if (raw.Equals("dashboard", StringComparison.OrdinalIgnoreCase))
+            var channelName = raw.ToLowerInvariant();
+            if (channelName == "dashboard")
             {
-                var d = Delivery(incident, "dashboard", "dashboard", "sent");
-                d.Severity = message.Severity;
-                d.ActionIds = pendingActionIds;
-                db.AlertDeliveries.Add(d);
+                Add(channelName, "dashboard", "sent", null, null);
                 continue;
             }
 
-            if (!Enum.TryParse<AlertChannelKind>(raw, true, out var kind))
+            if (!Enum.TryParse<AlertChannelKind>(channelName, true, out var kind) || !Enum.IsDefined(kind) ||
+                channels.LastOrDefault(c => c.Kind == kind) is not { } channel || !AlertDispatcher.Configured(channel) ||
+                (kind == AlertChannelKind.Voice && message.Severity < Severity.Critical))
             {
-                log.LogWarning("Unknown alert channel {Channel} for INC-{Number}", raw, incident.Number);
-                var d = Delivery(incident, raw, "(unknown channel)", "skipped");
-                d.Severity = message.Severity;
-                d.ActionIds = pendingActionIds;
-                db.AlertDeliveries.Add(d);
+                Add(channelName, "Unavailable", "skipped", null, null);
                 continue;
             }
 
-            var channel = _channels.FirstOrDefault(c => c.Kind == kind);
-            if (channel is null)
-            {
-                // SPEC §12 defaults include email/WhatsApp/voice for critical and down, but Phase 1
-                // only ships Telegram. Keep the row so the UI can show what is not configured yet.
-                log.LogWarning("Alert channel {Channel} is not implemented yet (INC-{Number})", raw, incident.Number);
-                var d = Delivery(incident, raw, "(not implemented)", "skipped");
-                d.Severity = message.Severity;
-                d.ActionIds = pendingActionIds;
-                db.AlertDeliveries.Add(d);
-                continue;
-            }
-
-            var recipients = await RecipientsAsync(kind, ct);
-            if (recipients.Count == 0)
-            {
-                log.LogWarning("No {Channel} recipient configured for INC-{Number}", raw, incident.Number);
-                var d = Delivery(incident, raw, "(no recipient)", "skipped");
-                d.Severity = message.Severity;
-                d.ActionIds = pendingActionIds;
-                db.AlertDeliveries.Add(d);
-                continue;
-            }
-
-            foreach (var recipient in recipients)
-            {
-                var delivery = Delivery(incident, raw, recipient.Email, "pending");
-                delivery.Severity = message.Severity;
-                delivery.ActionIds = pendingActionIds;
-                delivery.ChatId = kind == AlertChannelKind.Telegram ? recipient.TelegramChatId : null;
-                db.AlertDeliveries.Add(delivery);
-                try
-                {
-                    long? replyTo = null;
-                    if (kind == AlertChannelKind.Telegram && !string.IsNullOrWhiteSpace(recipient.TelegramChatId))
-                    {
-                        replyTo = priorDeliveries
-                            .Where(d => d.Channel.Equals("telegram", StringComparison.OrdinalIgnoreCase) &&
-                                        d.MessageId != null &&
-                                        (string.Equals(d.ChatId, recipient.TelegramChatId, StringComparison.Ordinal) ||
-                                         (d.ChatId == null && string.Equals(d.Recipient, recipient.Email, StringComparison.OrdinalIgnoreCase))))
-                            .OrderByDescending(d => d.CreatedAt)
-                            .ThenByDescending(d => d.MessageId)
-                            .Select(d => d.MessageId)
-                            .FirstOrDefault();
-                    }
-
-                    var outbound = replyTo.HasValue ? message with { ReplyToMessageId = replyTo } : message;
-                    var sentMid = await channel.SendAsync(recipient, outbound, ct);
-                    delivery.Status = "sent";
-                    delivery.SentAt = DateTimeOffset.UtcNow;
-                    delivery.MessageId = sentMid;
-                }
-                catch (Exception ex)
-                {
-                    delivery.Status = "failed";
-                    log.LogError(ex, "Sending {Channel} alert for INC-{Number} to {Recipient} failed",
-                        raw, incident.Number, recipient.Email);
-                }
-            }
+            var targets = users.Select(u => (User: u, Address: AlertDispatcher.Destination(kind, u)))
+                .Where(x => !string.IsNullOrWhiteSpace(x.Address)).ToList();
+            if (targets.Count == 0) Add(channelName, "No recipient", "skipped", null, null);
+            foreach (var target in targets)
+                Add(channelName, target.User.Email, "pending", target.User, target.Address);
         }
 
         await db.SaveChangesAsync(ct);
-    }
+        if (transaction is not null) await transaction.CommitAsync(ct);
+        return created;
 
-    private async Task<List<User>> RecipientsAsync(AlertChannelKind kind, CancellationToken ct)
-    {
-        // Responder and above may receive alerts (SPEC §12). The org filter scopes this query.
-        var users = await db.Users
-            .Where(u => u.Role != UserRole.Viewer)
-            .OrderBy(u => u.Role).ThenBy(u => u.Email)
-            .ToListAsync(ct);
-
-        return kind == AlertChannelKind.Telegram
-            ? users.Where(u => !string.IsNullOrWhiteSpace(u.TelegramChatId)).ToList()
-            : users;
-    }
-
-    private static AlertDelivery Delivery(Incident incident, string channel, string recipient, string status) => new()
-    {
-        OrganizationId = incident.OrganizationId,
-        IncidentId = incident.Id,
-        Channel = channel,
-        Recipient = recipient,
-        Status = status,
-        SentAt = status == "sent" ? DateTimeOffset.UtcNow : null,
-    };
-
-    private static string BuildBody(Incident incident, Server? server)
-    {
-        var lines = new List<string>();
-        if (!string.IsNullOrWhiteSpace(incident.Summary)) lines.Add(incident.Summary);
-        if (server is not null)
-            lines.Add($"Server: {server.Name} ({server.PublicIp ?? server.Hostname})");
-        return string.Join('\n', lines);
+        void Add(string channel, string recipient, string status, User? user, string? address)
+        {
+            var input = $"{id:N}|{incident.ReopenedAt?.UtcTicks}|{escalation}|{recovery}|{incident.Severity}|{string.Join(',', actionIds)}|{channel}|{user?.Id:N}";
+            var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
+            var delivery = new AlertDelivery
+            {
+                OrganizationId = organizationId, IncidentId = id, Channel = channel, Recipient = recipient,
+                Status = status, Severity = message.Severity, ActionIds = user is null ? actionIds : actionIds.Take(8).ToList(), UserId = user?.Id,
+                Destination = address, ChatId = channel == "telegram" ? address : null, DeliveryKey = key,
+                SentAt = status == "sent" ? now : null, IsEscalation = escalation, CreatedAt = now, UpdatedAt = now,
+            };
+            if (status == "pending")
+            {
+                delivery.NextAttemptAt = channel == "email" ? now : policy.NextAllowed(now, message.Severity);
+                delivery.PayloadJson = JsonSerializer.Serialize(message with { OrganizationId = organizationId, DeliveryId = delivery.Id });
+                created.Add(delivery.Id);
+            }
+            db.AlertDeliveries.Add(delivery);
+        }
     }
 }

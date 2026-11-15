@@ -12,7 +12,7 @@ public sealed class TelegramAlertChannel : IAlertChannel, IDisposable
     private readonly HttpClient _http;
 
     public TelegramAlertChannel(TelegramOptions options)
-        : this(options, new HttpClientHandler())
+        : this(options, new HttpClientHandler { AllowAutoRedirect = false })
     {
     }
 
@@ -23,6 +23,7 @@ public sealed class TelegramAlertChannel : IAlertChannel, IDisposable
     }
 
     public AlertChannelKind Kind => AlertChannelKind.Telegram;
+    public bool Configured => !string.IsNullOrWhiteSpace(_options.BotToken);
 
     public async Task<long?> SendAsync(User recipient, AlertMessage message, CancellationToken ct)
     {
@@ -46,8 +47,7 @@ public sealed class TelegramAlertChannel : IAlertChannel, IDisposable
         using var response = await _http.PostAsJsonAsync(url, body, ct);
         if (!response.IsSuccessStatusCode)
         {
-            var detail = await response.Content.ReadAsStringAsync(ct);
-            throw new HttpRequestException($"Telegram returned {(int)response.StatusCode}: {Truncate(detail, 300)}");
+            response.EnsureSuccessStatusCode();
         }
 
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
@@ -80,8 +80,7 @@ public sealed class TelegramAlertChannel : IAlertChannel, IDisposable
         using var response = await _http.PostAsJsonAsync(url, body, ct);
         if (!response.IsSuccessStatusCode)
         {
-            var detail = await response.Content.ReadAsStringAsync(ct);
-            throw new HttpRequestException($"Telegram returned {(int)response.StatusCode}: {Truncate(detail, 300)}");
+            response.EnsureSuccessStatusCode();
         }
     }
 
@@ -94,13 +93,14 @@ public sealed class TelegramAlertChannel : IAlertChannel, IDisposable
             Severity.Warning => "🟠",
             _ => "ℹ️",
         };
-        var text = $"{icon} {message.Severity}: INC-{message.IncidentNumber} - {message.Title}\n{message.Body}";
+        var text = $"{icon} {message.Severity}: INC-{message.IncidentNumber} - {Limit(message.Title, 300)}\n{Limit(message.Body, 2300)}";
         if (message.ReplyOptions.Count > 0)
-            text += "\n\n" + string.Join('\n', message.ReplyOptions.Select((r, i) => $"Reply {i + 1} to {r}"));
+            text += "\n\n" + string.Join('\n', message.ReplyOptions.Select((r, i) => $"Reply {i + 1} to {Limit(r, 100)}"));
         return text.Trim();
     }
 
-    private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
+    private static string Limit(string text, int length) => text.Length <= length ? text :
+        text[..(char.IsHighSurrogate(text[length - 1]) ? length - 1 : length)] + "…";
 
     public void Dispose() => _http.Dispose();
 }

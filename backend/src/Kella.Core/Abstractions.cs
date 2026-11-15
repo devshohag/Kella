@@ -49,7 +49,9 @@ public sealed record AlertMessage(
     string Title,
     string Body,
     IReadOnlyList<string> ReplyOptions,
-    long? ReplyToMessageId = null);
+    long? ReplyToMessageId = null,
+    Guid? OrganizationId = null,
+    Guid? DeliveryId = null);
 
 public interface IAlertChannel
 {

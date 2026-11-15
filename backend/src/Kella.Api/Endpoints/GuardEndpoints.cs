@@ -173,9 +173,10 @@ public static class GuardEndpoints
             var saved = await db.AlertRoutes.AsNoTracking().ToListAsync(ct);
             string[] Defaults(Severity severity) => severity switch { Severity.Info => ["dashboard"], Severity.Warning => ["dashboard", "telegram"], Severity.Critical => ["dashboard", "telegram", "email", "whatsapp"], _ => ["dashboard", "telegram", "email", "whatsapp", "voice"] };
             var routes = Enum.GetValues<Severity>().Select(s => new AlertRouteInput(s.ToString(), saved.FirstOrDefault(r => r.Severity == s)?.Channels ?? Defaults(s).ToList()));
-            return Results.Ok(new { routes, supportedChannels = new[] { "dashboard", "telegram" } });
+            return Results.Ok(new { routes, supportedChannels = new[] { "dashboard", "telegram", "email", "whatsapp", "voice" } });
         });
         var admin = g.MapGroup("").AddEndpointFilter<AdminFilter>();
+        admin.MapGroup("").RequireAuthorization().MapNotificationSettings();
         admin.MapPost("/guards/web/findings/{id:guid}/quarantine", async (Guid id, KellaDbContext db, HttpContext http,
             CancellationToken ct) =>
         {
@@ -278,17 +279,8 @@ public static class GuardEndpoints
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
-        admin.MapPost("/settings/alerts/test", async (KellaDbContext db, HttpContext http, IEnumerable<IAlertChannel> channels, CancellationToken ct) =>
-        {
-            var id = http.User.FindFirst("sub")?.Value;
-            var user = await db.Users.FirstOrDefaultAsync(u => u.Id.ToString() == id, ct);
-            if (user is null || string.IsNullOrWhiteSpace(user.TelegramChatId)) return Results.Problem("Your account needs a registered Telegram chat ID.", statusCode: 400);
-            var channel = channels.First(c => c.Kind == AlertChannelKind.Telegram);
-            await channel.SendAsync(user, new AlertMessage(Guid.Empty, 0, Severity.Info, "Test alert", "Your Telegram alert connection is working.", []), ct);
-            TenantEndpoints.Audit(db, user.OrganizationId, http, "alerts.tested", "telegram");
-            await db.SaveChangesAsync(ct);
-            return Results.NoContent();
-        });
+        admin.MapPost("/settings/alerts/test", (KellaDbContext db, HttpContext http, IEnumerable<IAlertChannel> channels, CancellationToken ct) =>
+            NotificationSettingsEndpoints.TestAsync("telegram", db, http, channels, ct)).RequireRateLimiting("webhook");
     }
 
     private static async Task<IResult> RequestSiteFileActionAsync(KellaDbContext db, HttpContext http, Guid organization,

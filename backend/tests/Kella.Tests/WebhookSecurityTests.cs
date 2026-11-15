@@ -157,6 +157,12 @@ public class WebhookSecurityTests(WebApplicationFactory<Program> factory) : ICla
             };
             db.Actions.AddRange(act1, act2);
 
+            db.AlertDeliveries.Add(new AlertDelivery
+            {
+                OrganizationId = org.Id, IncidentId = inc2.Id, Channel = "telegram", Recipient = "responder@test.org",
+                Status = "sent", ChatId = "123456", MessageId = 2002, ActionIds = [act2.Id],
+            });
+
             await db.SaveChangesAsync();
 
             orgId = org.Id;
@@ -171,6 +177,43 @@ public class WebhookSecurityTests(WebApplicationFactory<Program> factory) : ICla
         var alertMessage = new AlertMessage(inc2Id, 2002, Severity.Critical, "Spike 2", "Spike 2 body", ["hold user2@bad.com"]);
         var formattedAlert = Kella.Infrastructure.Alerting.TelegramAlertChannel.Format(alertMessage);
 
+        using (var stale = new HttpRequestMessage(HttpMethod.Post, "/api/hooks/telegram")
+        {
+            Content = JsonContent.Create(new
+            {
+                message = new { chat = new { id = "123456" }, text = "1", reply_to_message = new { text = formattedAlert } },
+            }),
+        })
+        {
+            stale.Headers.Add("X-Telegram-Bot-Api-Secret-Token", SecretToken);
+            Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(stale)).StatusCode);
+            using var scope = _factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+            Assert.Equal(ActionStatus.PendingApproval, (await db.Actions.IgnoreQueryFilters().SingleAsync(a => a.Id == act2Id)).Status);
+            db.AlertDeliveries.Add(new AlertDelivery
+            {
+                OrganizationId = orgId, IncidentId = inc2Id, Channel = "telegram", Recipient = "responder@test.org",
+                Status = "sent", ChatId = "123456", MessageId = 2003, ActionIds = [act2Id],
+                SentAt = DateTimeOffset.UtcNow.AddMinutes(-16),
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using (var expired = new HttpRequestMessage(HttpMethod.Post, "/api/hooks/telegram")
+        {
+            Content = JsonContent.Create(new
+            {
+                message = new { chat = new { id = "123456" }, text = "1", reply_to_message = new { message_id = 2003, text = formattedAlert } },
+            }),
+        })
+        {
+            expired.Headers.Add("X-Telegram-Bot-Api-Secret-Token", SecretToken);
+            Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(expired)).StatusCode);
+            using var scope = _factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+            Assert.Equal(ActionStatus.PendingApproval, (await db.Actions.IgnoreQueryFilters().SingleAsync(a => a.Id == act2Id)).Status);
+        }
+
         // Send a webhook reply "1" replying to the formatted alert message
         var payload = new
         {
@@ -180,6 +223,7 @@ public class WebhookSecurityTests(WebApplicationFactory<Program> factory) : ICla
                 text = "1",
                 reply_to_message = new
                 {
+                    message_id = 2002,
                     text = formattedAlert
                 }
             }
@@ -268,6 +312,11 @@ public class WebhookSecurityTests(WebApplicationFactory<Program> factory) : ICla
                 ExpiresAt = DateTimeOffset.UtcNow.AddHours(24)
             };
             db.Actions.AddRange(act1, act2);
+            db.AlertDeliveries.Add(new AlertDelivery
+            {
+                OrganizationId = org.Id, IncidentId = inc.Id, Channel = "telegram", Recipient = "registered",
+                Status = "sent", ChatId = "555555", MessageId = 3001, ActionIds = [act1.Id, act2.Id],
+            });
             await db.SaveChangesAsync();
 
             incId = inc.Id;
@@ -285,7 +334,7 @@ public class WebhookSecurityTests(WebApplicationFactory<Program> factory) : ICla
             {
                 chat = new { id = "555555" },
                 text = "1",
-                reply_to_message = new { text = alertText }
+                reply_to_message = new { message_id = 3001, text = alertText }
             }
         };
 

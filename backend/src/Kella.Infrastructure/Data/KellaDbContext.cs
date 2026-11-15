@@ -30,6 +30,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     public DbSet<Rule> Rules => Set<Rule>();
     public DbSet<AlertRoute> AlertRoutes => Set<AlertRoute>();
     public DbSet<AlertDelivery> AlertDeliveries => Set<AlertDelivery>();
+    public DbSet<NotificationReply> NotificationReplies => Set<NotificationReply>();
     public DbSet<Baseline> Baselines => Set<Baseline>();
     public DbSet<AuditEntry> AuditLog => Set<AuditEntry>();
     public DbSet<TelegramUpdate> TelegramUpdates => Set<TelegramUpdate>();
@@ -100,6 +101,8 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
 
         b.Entity<Incident>().ToTable("incidents").HasIndex(x => new { x.OrganizationId, x.Number }).IsUnique();
         b.Entity<Incident>().Property(x => x.AiAnalysisJson).HasColumnType("jsonb");
+        b.Entity<Incident>().Property(x => x.UpdatedAt).IsConcurrencyToken();
+        b.Entity<Incident>().Property(x => x.Status).IsConcurrencyToken();
 
         b.Entity<KellaAction>().ToTable("actions");
         b.Entity<KellaAction>().Property(x => x.Status).IsConcurrencyToken();
@@ -122,6 +125,12 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
         b.Entity<AlertDelivery>().ToTable("alert_deliveries").HasIndex(x => new { x.OrganizationId, x.IncidentId });
         b.Entity<AlertDelivery>().ToTable("alert_deliveries").HasIndex(x => new { x.OrganizationId, x.ChatId, x.MessageId });
         b.Entity<AlertDelivery>().PrimitiveCollection(x => x.ActionIds).HasColumnType("uuid[]");
+        b.Entity<AlertDelivery>().Property(x => x.UpdatedAt).IsConcurrencyToken();
+        b.Entity<AlertDelivery>().Property(x => x.PayloadJson).HasColumnType("jsonb");
+        b.Entity<AlertDelivery>().HasIndex(x => new { x.OrganizationId, x.DeliveryKey }).IsUnique();
+        b.Entity<AlertDelivery>().HasIndex(x => new { x.OrganizationId, x.Status, x.NextAttemptAt });
+        b.Entity<AlertDelivery>().HasIndex(x => new { x.OrganizationId, x.Channel, x.ProviderId });
+        b.Entity<NotificationReply>().ToTable("notification_replies").HasIndex(x => new { x.OrganizationId, x.Provider, x.EventKey }).IsUnique();
 
         b.Entity<Baseline>().ToTable("baselines").HasIndex(x => new { x.OrganizationId, x.EntityKind, x.EntityId, x.HourOfWeek }).IsUnique();
 

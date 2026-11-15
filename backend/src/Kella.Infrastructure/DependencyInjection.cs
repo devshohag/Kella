@@ -47,6 +47,15 @@ public static class DependencyInjection
         services.AddSingleton(sp => Alerting.AlertSettings.Telegram(sp.GetRequiredService<IConfiguration>()));
         services.AddSingleton<Alerting.TelegramAlertChannel>();
         services.AddSingleton<IAlertChannel>(sp => sp.GetRequiredService<Alerting.TelegramAlertChannel>());
+        services.AddSingleton(new Alerting.NotificationOptions(config));
+        services.AddSingleton(_ => new Alerting.NotificationHttpClient(new HttpClient(
+            new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
+            { Timeout = TimeSpan.FromSeconds(15) }));
+        services.AddSingleton<IAlertChannel, Alerting.SmtpNotification>();
+        services.AddSingleton<Alerting.WhatsAppNotification>();
+        services.AddSingleton<IAlertChannel>(sp => sp.GetRequiredService<Alerting.WhatsAppNotification>());
+        services.AddSingleton<IAlertChannel, Alerting.TwilioNotification>();
+        services.AddScoped<Alerting.AlertDispatcher>();
 
         // Built-in rules (SPEC §9). Add new rules here.
         var holdTtlSeconds = config.GetValue("Kella:Mail:HoldTtlSeconds", MailDefaults.HoldTtlSeconds);
@@ -120,6 +129,7 @@ public static class DependencyInjection
         services.AddSingleton<HoldExpiryService>();
         services.AddHostedService(sp => sp.GetRequiredService<HoldExpiryService>());
         services.AddHostedService<PendingActionExpiryService>();
+        services.AddHostedService<Alerting.AlertDeliveryWorker>();
         services.AddHostedService<WebWafActions>();
         if (services.Any(service => service.ServiceType == typeof(VictoriaHostMetrics)))
             services.AddHostedService<HostMetricsExportService>();

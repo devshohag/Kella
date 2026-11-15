@@ -141,6 +141,8 @@ public sealed class Incident : Entity, IOrgScoped
     public DateTimeOffset? ResolvedAt { get; set; }
     public DateTimeOffset? AcknowledgedAt { get; set; }
     public string? AcknowledgedBy { get; set; }
+    public Guid? AssignedToId { get; set; }
+    public DateTimeOffset? ReopenedAt { get; set; }
     public string? AiAnalysisJson { get; set; }
 }
 
@@ -227,6 +229,22 @@ public sealed class AlertDelivery : Entity, IOrgScoped
     public string? ChatId { get; set; }
     public Severity? Severity { get; set; }
     public List<Guid> ActionIds { get; set; } = [];
+    public Guid? UserId { get; set; }
+    public string? DeliveryKey { get; set; }
+    public string? PayloadJson { get; set; }
+    public string? ProviderId { get; set; }
+    public string? Destination { get; set; }
+    public int Attempts { get; set; }
+    public DateTimeOffset? NextAttemptAt { get; set; }
+    public bool IsEscalation { get; set; }
+    public string? ProviderOutcome { get; set; }
+}
+
+public sealed class NotificationReply : Entity, IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public required string Provider { get; set; }
+    public required string EventKey { get; set; }
 }
 
 /// <summary>Rolling hourly percentiles per entity (SPEC §9).</summary>

@@ -10,7 +10,8 @@ using Kella.Infrastructure.Security;
 namespace Kella.Api.Endpoints;
 
 public sealed record OverviewDto(int ServersOnline, int ServersTotal, int Tenants, int OpenIncidents, int PendingApprovals, IReadOnlyList<IncidentListItem> ActiveIncidents);
-public sealed record IncidentListItem(Guid Id, string Number, string Title, string Severity, string Status, DateTimeOffset OpenedAt, string Type);
+public sealed record IncidentListItem(Guid Id, string Number, string Title, string Severity, string Status, DateTimeOffset OpenedAt, string Type,
+    DateTimeOffset UpdatedAt, Guid? AssignedToId, DateTimeOffset? AcknowledgedAt);
 public sealed record ServerListItem(Guid Id, string Name, string? PublicIp, string Status, IReadOnlyList<string> Detected, IReadOnlyList<string> Guards, DateTimeOffset? LastSeenAt,
     IReadOnlyDictionary<string, string>? Capabilities = null, DateTimeOffset? LastHeartbeatAt = null);
 public sealed record EnrollmentKeyResponse(string Key, DateTimeOffset ExpiresAt, string InstallCommand, Guid Id);
@@ -190,7 +191,8 @@ public static class DashboardEndpoints
             return new EnrollmentKeyResponse(key, entity.ExpiresAt, $"curl -sSL {installUrl} | sudo sh -s -- --key {key}", entity.Id);
         });
 
-        g.MapGet("/incidents", async (KellaDbContext db, HttpContext http, string? status, string? type, Guid? serverId, CancellationToken ct) =>
+        g.MapGet("/incidents", async (KellaDbContext db, HttpContext http, string? status, string? type, Guid? serverId,
+            string? severity, string? search, int? offset, int? limit, CancellationToken ct) =>
         {
             var access = DashboardScope.From(http);
             var q = db.Incidents.AsQueryable();
@@ -198,12 +200,23 @@ public static class DashboardEndpoints
             if (access.TenantId is Guid tenant) q = q.Where(i => i.TenantId == tenant);
             if (serverId is Guid server) q = q.Where(i => i.ServerId == server);
             if (Enum.TryParse<IncidentStatus>(status, true, out var st)) q = q.Where(i => i.Status == st);
+            if (Enum.TryParse<Severity>(severity, true, out var level)) q = q.Where(i => i.Severity == level);
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim().ToLowerInvariant();
+                if (term.Length > 120) return Results.BadRequest();
+                if (term.StartsWith("inc-", StringComparison.Ordinal) && int.TryParse(term[4..], out var number))
+                    q = q.Where(i => i.Number == number);
+                else
+                    q = q.Where(i => i.Title.ToLower().Contains(term) || i.Type.ToLower().Contains(term));
+            }
             if (!string.IsNullOrWhiteSpace(type))
             {
                 var family = type.Contains('.') ? type.Split('.')[0] : type;
                 q = q.Where(i => i.Type == type || i.Type == family || i.Type.StartsWith(family + "."));
             }
-            return (await q.OrderByDescending(i => i.OpenedAt).Take(200).ToListAsync(ct)).Select(ToListItem);
+            return Results.Ok((await q.OrderByDescending(i => i.OpenedAt).ThenByDescending(i => i.Id)
+                .Skip(Math.Max(0, offset ?? 0)).Take(Math.Clamp(limit ?? 200, 1, 200)).ToListAsync(ct)).Select(ToListItem));
         }).WithMetadata(new ScopedDashboardRead());
 
         g.MapGet("/incidents/{id:guid}", async (Guid id, KellaDbContext db, HttpContext http, CancellationToken ct) =>
@@ -241,9 +254,25 @@ public static class DashboardEndpoints
                     ActionKinds.ResetMailboxPassword or ActionKinds.DeleteHeldMessages or
                     ActionKinds.CapSiteCpu or ActionKinds.RestoreSiteCpu or ActionKinds.EnableSiteWaf or ActionKinds.DisableSiteWaf or
                     ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile or ActionKinds.RestrictVoiceTrunk or
-                    ActionKinds.RestoreVoiceTrunk)
+                    ActionKinds.RestoreVoiceTrunk or ActionKinds.PauseContainer or ActionKinds.ResumeContainer or
+                    ActionKinds.PauseRollout or ActionKinds.ResumeRollout)
                 .ToDictionary(a => a.Id, a => ReadCommandResult(a.ResultJson));
-            return Results.Ok(new { incident = ToListItem(inc), inc.Summary, findings, actions, actionResults, events,
+            var actionTargets = actions.Select(a => $"action:{a.Id}").Append($"incident:{id}").ToArray();
+            var history = await db.AuditLog.Where(a => actionTargets.Contains(a.Target))
+                .OrderBy(a => a.Ts).ThenBy(a => a.Id).Select(a => new { a.Id, a.Ts, a.Verb, a.ActorId }).ToListAsync(ct);
+            var canRespond = http.User.FindFirst("role")?.Value is "Owner" or "Admin" or "Responder";
+            var notifications = await db.AlertDeliveries.Where(d => canRespond && d.IncidentId == id)
+                .OrderByDescending(d => d.CreatedAt).Take(200)
+                .Select(d => new { d.Id, d.Channel, d.Recipient, d.Status, d.ProviderOutcome, d.IsEscalation, d.Attempts, d.NextAttemptAt, d.CreatedAt, d.SentAt })
+                .ToListAsync(ct);
+            var actionRisks = actions.ToDictionary(a => a.Id, a => ActionRisk.Classify(a.Kind).ToString());
+            var adminApprovalActions = actions.Where(a => ActionRisk.Classify(a.Kind) == ActionRiskTier.Destructive ||
+                ActionKinds.IsInfrastructure(a.Kind) || a.Kind == ActionKinds.EnableSiteWaf).Select(a => a.Id).ToArray();
+            var reversibleActions = actions.Where(a => a.Kind is ActionKinds.HoldSender or ActionKinds.BlockIp or
+                ActionKinds.CapSiteCpu or ActionKinds.EnableSiteWaf or ActionKinds.QuarantineSiteFile or
+                ActionKinds.RestrictVoiceTrunk or ActionKinds.PauseContainer or ActionKinds.PauseRollout).Select(a => a.Id).ToArray();
+            return Results.Ok(new { incident = ToListItem(inc), inc.Summary, findings, actions, actionResults, events, history, notifications, actionRisks, reversibleActions, adminApprovalActions,
+                scope = new { inc.ServerId, inc.WorkspaceId, inc.TenantId, assetId = incidentAsset },
                 webSiteId = inc.Type.StartsWith("web.spike:", StringComparison.Ordinal) ? webSiteId : null,
                 voiceTrunkId = inc.Type.StartsWith("voice.toll_fraud:", StringComparison.Ordinal) ? voiceTrunkId : null });
         }).WithMetadata(new ScopedDashboardRead());
@@ -554,7 +583,8 @@ public static class DashboardEndpoints
     }
 
     private static IncidentListItem ToListItem(Incident i) =>
-        new(i.Id, $"INC-{i.Number}", i.Title, i.Severity.ToString(), i.Status.ToString(), i.OpenedAt, i.Type);
+        new(i.Id, $"INC-{i.Number}", i.Title, i.Severity.ToString(), i.Status.ToString(), i.OpenedAt, i.Type,
+            i.UpdatedAt, i.AssignedToId, i.AcknowledgedAt);
 }
 
 public sealed class RequireOrgFilter(Infrastructure.OrgContext org) : IEndpointFilter

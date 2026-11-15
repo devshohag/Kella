@@ -297,8 +297,7 @@ public sealed class RuleEngineService(
             return;
         var signer = scope.ServiceProvider.GetRequiredService<CommandSigner>();
         var router = scope.ServiceProvider.GetRequiredService<IAlertRouter>();
-        await using var ipTransaction = match.Actions.Any(a => a.Kind == ActionKinds.BlockIp)
-            ? await IpActionGate.LockServerAsync(db, evt.ServerId, ct) : null;
+        await using var ipTransaction = await IpActionGate.LockServerAsync(db, evt.ServerId, ct);
         if (deliveryFindingId is Guid lockedFindingId && ipTransaction is not null &&
             await db.Findings.AnyAsync(f => f.Id == lockedFindingId, ct)) return;
 
@@ -320,7 +319,9 @@ public sealed class RuleEngineService(
         if (incidentKey is not null)
         {
             if (await scopedIncidents.AnyAsync(i => i.Type == incidentKey &&
-                (i.Status != IncidentStatus.Resolved || i.ResolvedAt >= evt.Ts), ct)) return;
+                i.Status == IncidentStatus.Resolved && i.ResolvedAt >= evt.Ts, ct)) return;
+            incident = await scopedIncidents.Where(i => i.Type == incidentKey && i.Status != IncidentStatus.Resolved)
+                .OrderByDescending(i => i.OpenedAt).FirstOrDefaultAsync(ct);
         }
         else
         {

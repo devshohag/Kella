@@ -12,6 +12,9 @@ export interface IncidentListItem {
   status: IncidentStatus
   openedAt: string
   type?: string
+  updatedAt: string
+  assignedToId: string | null
+  acknowledgedAt: string | null
 }
 
 export interface Overview {
@@ -69,6 +72,7 @@ export interface KellaAction {
   label: string | null
   createdAt?: string
   executedAt?: string | null
+  expiresAt?: string | null
   resultJson?: string | null
 }
 
@@ -100,6 +104,13 @@ export interface IncidentDetail {
   actions: KellaAction[]
   actionResults?: Record<string, string | null>
   events?: IncidentEvent[]
+  scope?: { serverId: string | null; workspaceId: string | null; tenantId: string | null; assetId: string | null }
+  actionRisks?: Record<string, string>
+  reversibleActions?: string[]
+  adminApprovalActions?: string[]
+  history?: { id: string; ts: string; verb: string; actorId: string }[]
+  notifications?: { id: string; channel: string; recipient: string; status: string; providerOutcome: string | null;
+    isEscalation: boolean; attempts: number; nextAttemptAt: string | null; createdAt: string; sentAt: string | null }[]
 }
 
 export interface AuthUser {
@@ -163,6 +174,10 @@ export interface GuardData {
 }
 export interface AlertRoute { severity: Severity; channels: string[] }
 export interface AlertSettings { routes: AlertRoute[]; supportedChannels: string[] }
+export interface AlertContact { id: string; name: string; email: string; phone: string | null; telegramChatId: string | null }
+export interface OnCallPolicy { timeZone: string; quietStart: string | null; quietEnd: string | null;
+  primary: string[]; backup: string[]; escalationMinutes: number }
+export interface OnCallSettings { policy: OnCallPolicy; contacts: AlertContact[]; configured: Record<string, boolean> }
 export interface AuditEntry { id: string; ts: string; actorType: string; actorId: string; verb: string; target: string }
 
 let refreshingSession: Promise<boolean> | undefined
@@ -240,7 +255,11 @@ export const api = {
     { method: 'PUT', body: JSON.stringify({ actions }) }),
   setActionPause: (paused: boolean) => request<void>('/api/settings/actions', { method: 'PUT', body: JSON.stringify({ paused }) }),
   saveAlertSettings: (routes: AlertRoute[]) => request<void>('/api/settings/alerts', { method: 'PUT', body: JSON.stringify({ routes }) }),
-  testAlert: () => request<void>('/api/settings/alerts/test', { method: 'POST' }),
+  testAlert: (channel: string) => request<void>(`/api/settings/alerts/test/${channel}`, { method: 'POST' }),
+  onCall: () => request<OnCallSettings>('/api/settings/alerts/on-call'),
+  saveOnCall: (policy: OnCallPolicy) => request<void>('/api/settings/alerts/on-call', { method: 'PUT', body: JSON.stringify(policy) }),
+  saveAlertContact: ({ id, phone, telegramChatId }: AlertContact) => request<void>(`/api/settings/alerts/contacts/${id}`,
+    { method: 'PUT', body: JSON.stringify({ phone, telegramChatId }) }),
   me: () => request<AuthUser>('/api/auth/me'),
   login: (email: string, password: string, totpCode?: string) =>
     request<LoginResult>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password, totpCode: totpCode || null }) }),
@@ -268,15 +287,25 @@ export const api = {
     `/api/servers/${id}/package-updates`)) ?? null,
   createEnrollmentKey: () => request<EnrollmentKey>('/api/servers/enrollment-keys', { method: 'POST' }),
   enrollmentServer: async (id: string) => (await request<ServerListItem | undefined>(`/api/servers/enrollment-keys/${id}/server`)) ?? null,
-  incidents: (status?: IncidentStatus, type?: string, serverId?: string) => {
+  incidents: (status?: IncidentStatus, type?: string, serverId?: string,
+    options?: { severity?: Severity; search?: string; offset: number; limit: number }) => {
     const params = new URLSearchParams()
     if (status) params.set('status', status)
     if (type) params.set('type', type)
     if (serverId) params.set('serverId', serverId)
+    if (options?.severity) params.set('severity', options.severity)
+    if (options?.search) params.set('search', options.search)
+    if (options) {
+      params.set('offset', String(options.offset))
+      params.set('limit', String(options.limit))
+    }
     const qs = params.toString()
     return request<IncidentListItem[]>(`/api/incidents${qs ? `?${qs}` : ''}`)
   },
   incident: (id: string) => request<IncidentDetail>(`/api/incidents/${id}`),
+  incidentResponders: () => request<{ id: string; name: string }[]>('/api/incidents/responders'),
+  updateIncident: (id: string, operation: string, updatedAt: string, assignedToId?: string | null) =>
+    request<void>(`/api/incidents/${id}/lifecycle`, { method: 'POST', body: JSON.stringify({ operation, updatedAt, assignedToId }) }),
   approveAction: (id: string, confirmDestructive = false) => request<void>(`/api/actions/${id}/approve`, {
     method: 'POST', ...(confirmDestructive ? { body: JSON.stringify({ confirmDestructive }) } : {}),
   }),

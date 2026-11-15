@@ -139,7 +139,7 @@ public class ThreadedAlertsTests : IClassFixture<WebApplicationFactory<Program>>
 
         var deliveries = await db.AlertDeliveries.IgnoreQueryFilters()
             .Where(d => d.IncidentId == incident.Id && d.Channel == "telegram")
-            .OrderBy(d => d.CreatedAt)
+            .OrderBy(d => d.Recipient)
             .ToListAsync();
         Assert.Equal(2, deliveries.Count);
         // Stored message ids follow the send order (admin, second admin).

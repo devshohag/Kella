@@ -25,6 +25,7 @@ public class SenderHoldTests(WebApplicationFactory<Program> factory) : IClassFix
         b.UseSetting("Kella:RunPipelineInApi", "true");
         b.UseSetting("Kella:Jwt:Key", "kella-testing-only-signing-key-32b");
         b.UseSetting("Kella:Seed:OwnerPassword", "test-owner-password");
+        b.UseSetting("Kella:Telegram:WebhookSecretToken", "sender-hold-fixture");
         b.UseSetting("Kella:Commands:PrivateKey", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
     });
 
@@ -255,7 +256,9 @@ public class SenderHoldTests(WebApplicationFactory<Program> factory) : IClassFix
                 reply_to_message = new { text = alertText },
             },
         };
-        var res = await client.PostAsJsonAsync("/api/hooks/telegram", payload);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/hooks/telegram") { Content = JsonContent.Create(payload) };
+        request.Headers.Add("X-Telegram-Bot-Api-Secret-Token", "sender-hold-fixture");
+        var res = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
 
         using (var scope = _factory.Services.CreateScope())

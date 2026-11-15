@@ -82,6 +82,9 @@ namespace Kella.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("uuid[]");
 
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Channel")
                         .IsRequired()
                         .HasColumnType("text");
@@ -92,14 +95,35 @@ namespace Kella.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("DeliveryKey")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Destination")
+                        .HasColumnType("text");
+
                     b.Property<Guid>("IncidentId")
                         .HasColumnType("uuid");
+
+                    b.Property<bool>("IsEscalation")
+                        .HasColumnType("boolean");
 
                     b.Property<long?>("MessageId")
                         .HasColumnType("bigint");
 
+                    b.Property<DateTimeOffset?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("PayloadJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("ProviderId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderOutcome")
+                        .HasColumnType("text");
 
                     b.Property<string>("Recipient")
                         .IsRequired()
@@ -119,13 +143,24 @@ namespace Kella.Infrastructure.Migrations
                         .HasColumnType("text");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
+                        .IsConcurrencyToken()
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("OrganizationId", "DeliveryKey")
+                        .IsUnique();
+
                     b.HasIndex("OrganizationId", "IncidentId");
 
+                    b.HasIndex("OrganizationId", "Channel", "ProviderId");
+
                     b.HasIndex("OrganizationId", "ChatId", "MessageId");
+
+                    b.HasIndex("OrganizationId", "Status", "NextAttemptAt");
 
                     b.ToTable("alert_deliveries", (string)null);
                 });
@@ -465,6 +500,9 @@ namespace Kella.Infrastructure.Migrations
                     b.Property<string>("AiAnalysisJson")
                         .HasColumnType("jsonb");
 
+                    b.Property<Guid?>("AssignedToId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset?>("ContainedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -480,6 +518,9 @@ namespace Kella.Infrastructure.Migrations
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ReopenedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("ResolvedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -490,6 +531,7 @@ namespace Kella.Infrastructure.Migrations
                         .HasColumnType("integer");
 
                     b.Property<int>("Status")
+                        .IsConcurrencyToken()
                         .HasColumnType("integer");
 
                     b.Property<string>("Subtype")
@@ -511,6 +553,7 @@ namespace Kella.Infrastructure.Migrations
                         .HasColumnType("text");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
+                        .IsConcurrencyToken()
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid?>("WorkspaceId")
@@ -702,6 +745,37 @@ namespace Kella.Infrastructure.Migrations
                     b.HasIndex("OrganizationId", "LastSeenAt");
 
                     b.ToTable("mailbox_countries", (string)null);
+                });
+
+            modelBuilder.Entity("Kella.Core.Domain.NotificationReply", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EventKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "Provider", "EventKey")
+                        .IsUnique();
+
+                    b.ToTable("notification_replies", (string)null);
                 });
 
             modelBuilder.Entity("Kella.Core.Domain.Organization", b =>

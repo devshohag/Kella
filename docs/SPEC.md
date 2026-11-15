@@ -91,7 +91,7 @@ Key decisions:
 | Web | React 19 + TypeScript + Vite, React Router, TanStack Query, plain CSS modules with design tokens (see §15). No UI kit. |
 | Auth | Email + password (ASP.NET Identity), TOTP 2FA, JWT access + refresh cookies. Agents authenticate with per-server keys. |
 | AI | `IAiProvider` interface; implementations: Anthropic, OpenAI, Gemini, Ollama (local). |
-| Alerts | SMTP email, Telegram Bot API, WhatsApp Cloud API, voice call via SIP/Twilio adapter (`IVoiceCaller`). |
+| Alerts | SMTP email, Telegram Bot API, WhatsApp Cloud API and Twilio Programmable Voice. |
 | Infra | Docker Compose for dev; containers for prod. |
 
 ---
@@ -407,11 +407,23 @@ Severity → channels is configured per organization (`alert_routes`). Defaults:
 | down | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 Rules:
-- One message per incident; updates are replies in the same thread.
-- Night mode (org setting) suppresses warning/info on phone channels.
-- Escalation: if the primary on-call does not acknowledge in 10 min, notify backup.
-- Reply commands (Telegram + WhatsApp): `1`, `2` … map to the incident's pending approval actions in listed order; `ack` acknowledges; `status` returns the incident summary. Replies are accepted only from the registered phone / chat id of a user with Responder role or higher.
-- Daily summary email at 09:00 org time.
+- The dashboard keeps delivery records per incident. Telegram posts increases in severity and newly offered approvals as replies within each recipient's conversation.
+- The organization timezone and quiet window defer informational and warning notifications on phone channels. Critical and down notifications bypass the quiet window.
+- Configure primary and backup responders in Alert settings. The default escalation window is 10 minutes. After that window, an unacknowledged critical or down incident is sent once to the backup roster.
+- Reply commands (Telegram and WhatsApp) require a registered organization-wide Responder, Admin or Owner and a reply to a corresponding delivery in production. `ack` acknowledges and `status` returns the incident summary. Numbers map to the immutable choices in that delivery for up to 15 minutes, subject to the action's own expiry and approval policy. Use the dashboard for destructive and infrastructure approval.
+- The delivery worker resumes queued records after restart. An explicit SMTP 4xx or HTTP 429 is retried up to three times with backoff. Interrupted requests with an unknown outcome appear as uncertain. Twilio call completion and DTMF acknowledgement are distinct.
+- Scheduled summary emails are covered by Phase 9.7.
+
+Provider settings are read from the API and Worker service environments. The settings screen shows which transports are available. Test sends go to the signed-in admin's own registered contact and appear in the audit log.
+
+| Provider | Settings |
+|---|---|
+| SMTP | `Kella__Smtp__Host`, `Kella__Smtp__Port`, `Kella__Smtp__From`. STARTTLS is enabled by default. Supply `Kella__Smtp__Username` and `Kella__Smtp__Password` for authenticated relays. Use `Kella__Smtp__StartTls=false` only for an unauthenticated test relay or a trusted local relay on the same host. |
+| Telegram | `Kella__Telegram__BotToken` and `Kella__Telegram__WebhookSecretToken`. Register `/api/hooks/telegram` with Telegram using the matching secret and enter each responder's private chat ID in the dashboard. |
+| WhatsApp | `Kella__WhatsApp__OrganizationId`, `Kella__WhatsApp__PhoneId`, `Kella__WhatsApp__Version`, `Kella__WhatsApp__Token`, `Kella__WhatsApp__Template`, `Kella__WhatsApp__Language`, `Kella__WhatsApp__AppSecret` and `Kella__WhatsApp__VerifyToken`. Configure one approved template with one positional body parameter and subscribe to messages on `/api/hooks/whatsapp/{organizationId}`. The configured sender is bound to one organization in this deployment. [WhatsApp Cloud API](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/) |
+| Twilio Voice | `Kella__Voice__AccountSid`, `Kella__Voice__AuthToken`, `Kella__Voice__From` (E.164) and `Kella__Voice__CallbackBase` (public HTTPS URL on port 443). The adapter constructs the signed status and DTMF callback paths for each call. [Twilio webhook validation](https://www.twilio.com/docs/usage/security) |
+
+For restricted database deployments, apply the notification migration and reapply `deploy/postgres-runtime-grants.sql` before starting the API and Worker.
 
 Message template (critical):
 ```
@@ -531,7 +543,7 @@ The authoritative commandable checklist is [ROADMAP.md](ROADMAP.md), with **10 p
 | 5 | Voice / call-center Guard | 5.1–5.8 | Pending verification/completion |
 | 6 | Windows agent | 6.1–6.8 | Implemented. Elevated Windows service and filtering verification pending. |
 | 7 | Database, Docker, Kubernetes; vulnerability/runtime integrations | 7.1–7.8 | Implemented and verified in controlled fixtures. Real-system acceptance pending. |
-| 8 | Incidents and notifications | 8.1–8.8 | Pending verification/completion |
+| 8 | Incidents and notifications | 8.1–8.8 | See Phase 8 coding gate in [ROADMAP.md](ROADMAP.md#phase-8--incidents-and-notifications-8-steps) |
 | 9 | AI and reports | 9.1–9.8 | Pending verification/completion |
 | 10 | Deployable build and handoff | 10.1–10.8 | Pending verification/completion |
 
