@@ -2,6 +2,10 @@
 
 You are building **Kella**, a multi-tenant security and reliability platform. Read `docs/SPEC.md` fully before starting any task. The spec is the source of truth; if a task needs a spec change, change the spec in the same commit and say so.
 
+## Current assignment
+
+Phases 1–8 and Graph G1–G4 are done. **Phase 9 and Phase 10 (16 steps) are authorized to run end to end without per-step approval; read `docs/HANDOFF-PHASE-9-10.md` first.** Graph G5 is not part of that assignment.
+
 ## Repository layout
 
 ```

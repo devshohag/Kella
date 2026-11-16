@@ -233,6 +233,8 @@ The repository already contains auth/TOTP and organization filters; Linux enroll
 
 ## Phase 9 — AI and reports (8 steps)
 
+> Phases 9 and 10 are authorized to be done in one run; see [HANDOFF-PHASE-9-10.md](HANDOFF-PHASE-9-10.md) for context, decisions and constraints.
+
 - [ ] **9.1 — Authorized context ও redaction.** Build bounded incident context with evidence references, affected scope and action results. Enforce org/customer/workspace authorization before redaction; test secret, body and unrelated-customer exclusion.
 - [ ] **9.2 — AI provider adapters ও controls.** Implement Anthropic/OpenAI/Gemini/Ollama adapters behind the existing abstraction, scoped provider/model configuration, encrypted secret handling, disablement, timeouts and bounded retries. Use contract tests; model/API versions are selected and documented at implementation time.
 - [ ] **9.3 — Structured explanation workflow.** Add asynchronous scheduling, schema validation, Bangla/English output, confidence and evidence references, with retry/failure states. Record provider/model/context version without logging sensitive prompts; AI cannot authorize actions.
