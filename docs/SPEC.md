@@ -444,11 +444,15 @@ Reply 2 to open the incident
 ## 13. AI Analyst
 
 - Triggered asynchronously when an incident is opened or escalates, and for the daily summary.
-- Input: a **context pack** built by code — incident, findings, top evidence (max 50 rows), tenant name, server facts, actions taken. Never raw logs.
-- **Masking** before sending: passwords, tokens, message bodies, email local-parts of non-affected mailboxes, phone numbers. Implemented in `Kella.Core/Ai/Redactor.cs` with unit tests.
-- Output (JSON schema enforced): `{ "what_happened": str, "impact": str, "recommended_actions": [str], "customer_note": str, "confidence": "low|medium|high" }`. Shown in the Incident page "Analysis" box. Language follows the organization's language (`en` or `bn`).
-- Provider is chosen per organization; Ollama option for customers who forbid external AI.
+- Input is a versioned context pack built from an authorized incident, affected scope IDs, limited server status and capacity facts, up to 50 finding/event evidence rows, and up to 30 action outcomes. Evidence includes stable references and allowlisted typed facts. Customer- and workspace-restricted requests omit shared server facts.
+- The projection excludes raw logs, free-form incident text, arbitrary collector attributes, action parameters, raw command output, customer names and mailbox addresses. It checks organization, customer and workspace ownership before collecting evidence. `Kella.Core/Ai/Redactor.cs` supplies the text redaction rules.
+- The worker stores one analysis job per incident and queues a fresh job after a severity increase or reopen. Results include `what_happened`, `impact`, `recommended_actions`, `customer_note`, `confidence` and `evidence_refs`. The worker validates field types, length limits, confidence and references before persistence. The incident view labels generated text and displays the worker state. Language follows the organization's `en` or `bn` setting.
+- Organization-wide admins choose the provider via `/api/settings/ai`. AI is initially disabled. Configure the same `Kella__Ai__KeyEncryptionKey` on the API and Worker for hosted-provider credentials, or configure `Kella__Ai__OllamaUrl` for a trusted local model. [Provider defaults](decisions/OPEN_QUESTIONS.md#phase-92-provider-defaults)
 - The AI never triggers actions by itself.
+
+Operational reports at `/reports` show observed incident, finding, command outcome and health references for an authorized range. Reports distinguish AI-generated explanations from observations. CSV, HTML and PDF export observed facts. Downloads require the active account and scope that issued the five-minute link. Site, mailbox and trunk reports target their registered asset; cluster reports target the server reporting Kubernetes data.
+
+Admins can set daily and weekly summary email times and recipients under Reports. The worker derives periods from the organization's alert timezone and records a delivery per recipient and period. Optional narrative uses existing successful explanations. Unavailable AI does not delay factual summaries.
 
 ---
 

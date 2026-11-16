@@ -242,9 +242,11 @@ The repository already contains auth/TOTP and organization filters; Linux enroll
 - [x] **9.5 — Deterministic report data.** Build org/customer/server/site/mailbox/trunk/cluster report queries for health, findings, incident history, acknowledgement/containment timings and action results. Scope every query/export and distinguish observed facts from AI text.
 - [x] **9.6 — Report rendering ও export.** Provide dashboard report views and downloadable HTML/PDF/CSV as appropriate, with date ranges, source references and protected short-lived downloads. Apply retention/access rules and test report isolation and readable layouts.
 - [x] **9.7 — Scheduled summaries.** Implement organization-timezone daily/weekly summaries, configured recipients, optional AI narrative, delivery history and retry/deduplication. Test daylight/timezone boundaries and AI/provider outages without blocking factual reports.
-- [ ] **9.8 — Full reporting flow.** Connect Linux/Windows/mail/web/voice/database/container/cluster scenarios to incident analysis and reports, including empty data, missing evidence and failed integrations. Ensure no business/pricing/plan dependency is introduced.
+- [x] **9.8 — Full reporting flow.** Connect Linux/Windows/mail/web/voice/database/container/cluster scenarios to incident analysis and reports, including empty data, missing evidence and failed integrations. Ensure no business/pricing/plan dependency is introduced.
 
-**Coding gate:** Authorized events and action outcomes generate reproducible factual reports and optional schema-valid AI explanations; automated tests use test providers/recipients.
+**Step evidence:** Focused tests verify organization/workspace/customer redaction and the 50-row cap, four provider HTTP contracts, encrypted keys, worker failure states and evidence citations, tenant-isolated reports and user-bound exports, DST and duplicate-free SMTP delivery, and normalized fixtures from eight Guard sources. The HTML export rendered successfully in headless Chrome. Hosted-model calls and production delivery remain target-system checks.
+
+**Coding gate passed:** The complete backend suite passed 206 tests, including real PostgreSQL, JetStream and the Postfix/Dovecot fixture. The Go formatting, vet and tests, web build/lint/tests, and EF model/migration check passed. Phase 9 automation uses test providers and recipients.
 
 ## Phase 10 — Deployable build and handoff (8 steps)
 

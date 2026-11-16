@@ -58,22 +58,33 @@ public class MailGuardPostfixFixtureTests
         factory.StartServer();
         var publicKey = factory.Services.GetRequiredService<CommandSigner>().PublicKeyBase64;
 
-        var image = new ImageFromDockerfileBuilder()
-            .WithDockerfileDirectory(Path.Combine(RepositoryRoot(), "agent"))
-            .WithDockerfile("fixtures/mail/Dockerfile")
-            .WithName("kella-mail-fixture:test")
-            .WithCleanUp(false)
-            .Build();
-        await image.CreateAsync(ct);
-        await using var mail = new ContainerBuilder(image)
-            .WithEnvironment("KELLA_CLOUD_URL", $"http://127.0.0.1:{port}")
+        var bridge = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
+        if (bridge) await TestcontainersSettings.ExposeHostPortsAsync((ushort)port, ct);
+        var prebuilt = Environment.GetEnvironmentVariable("KELLA_TEST_MAIL_IMAGE");
+        ContainerBuilder container;
+        if (string.IsNullOrWhiteSpace(prebuilt))
+        {
+            var image = new ImageFromDockerfileBuilder()
+                .WithDockerfileDirectory(Path.Combine(RepositoryRoot(), "agent"))
+                .WithDockerfile("fixtures/mail/Dockerfile")
+                .WithName("kella-mail-fixture:test")
+                .WithCleanUp(false)
+                .Build();
+            await image.CreateAsync(ct);
+            container = new ContainerBuilder(image);
+        }
+        else container = new ContainerBuilder(prebuilt);
+
+        var apiHost = bridge ? "host.testcontainers.internal" : "127.0.0.1";
+        await using var mail = container
+            .WithEnvironment("KELLA_CLOUD_URL", $"http://{apiHost}:{port}")
             .WithEnvironment("KELLA_ENROLLMENT_KEY", DatabaseSeeder.DevEnrollmentKey)
             .WithEnvironment("KELLA_COMMAND_PUBLIC_KEY", publicKey)
             .WithCreateParameterModifier(p =>
             {
-                p.HostConfig!.NetworkMode = "host";
+                if (!bridge) p.HostConfig!.NetworkMode = "host";
                 // Like root on a real host, the agent reads /proc/<pid>/exe of Postfix's master.
-                p.HostConfig.CapAdd = ["SYS_PTRACE"];
+                p.HostConfig!.CapAdd = ["SYS_PTRACE"];
             })
             .WithWaitStrategy(Wait.ForUnixContainer().UntilFileExists("/var/lib/kella/token", FileSystem.Container))
             .Build();
