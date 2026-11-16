@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Kella.Core;
+using Kella.Core.Ai;
 using Kella.Core.Domain;
 
 namespace Kella.Infrastructure.Data;
@@ -25,6 +26,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     public DbSet<EventReceipt> EventReceipts => Set<EventReceipt>();
     public DbSet<Finding> Findings => Set<Finding>();
     public DbSet<Incident> Incidents => Set<Incident>();
+    public DbSet<IncidentAnalysisJob> IncidentAnalysisJobs => Set<IncidentAnalysisJob>();
     public DbSet<KellaAction> Actions => Set<KellaAction>();
     public DbSet<AgentCommand> AgentCommands => Set<AgentCommand>();
     public DbSet<Rule> Rules => Set<Rule>();
@@ -106,6 +108,12 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
 
         b.Entity<Incident>().ToTable("incidents").HasIndex(x => new { x.OrganizationId, x.Number }).IsUnique();
         b.Entity<Incident>().Property(x => x.AiAnalysisJson).HasColumnType("jsonb");
+        var analysis = b.Entity<IncidentAnalysisJob>().ToTable("incident_analysis_jobs");
+        analysis.HasIndex(x => new { x.OrganizationId, x.IncidentId }).IsUnique();
+        analysis.HasIndex(x => new { x.OrganizationId, x.Status, x.DueAt });
+        analysis.Property(x => x.Status).HasConversion<string>();
+        analysis.Property(x => x.UpdatedAt).IsConcurrencyToken();
+        analysis.Property(x => x.AnalysisJson).HasColumnType("jsonb");
         b.Entity<Incident>().Property(x => x.UpdatedAt).IsConcurrencyToken();
         b.Entity<Incident>().Property(x => x.Status).IsConcurrencyToken();
 

@@ -9,6 +9,9 @@ if (string.IsNullOrWhiteSpace(builder.Configuration["Nats:Url"]))
 
 builder.Services.AddKellaInfrastructure(builder.Configuration);
 builder.Services.AddKellaPipeline();
+builder.Services.AddSingleton<Kella.Infrastructure.Ai.AiKeyCipher>();
+builder.Services.AddSingleton<Kella.Infrastructure.Ai.IAiProviderFactory, Kella.Infrastructure.Ai.AiProviderFactory>();
+builder.Services.AddHostedService<Kella.Infrastructure.Ai.IncidentAnalysisWorker>();
 
 var host = builder.Build();
 host.Run();
