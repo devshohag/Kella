@@ -17,6 +17,7 @@ public static class DependencyInjection
     {
         services.AddScoped<OrgContext>();
         services.AddScoped<IOrgContext>(sp => sp.GetRequiredService<OrgContext>());
+        services.AddScoped<Ai.IncidentContextBuilder>();
 
         var cs = config.GetConnectionString("Postgres");
         // Unique name per host: EF's in-memory store is process-wide, so a fixed name would leak rows
