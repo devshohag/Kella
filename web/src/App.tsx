@@ -14,6 +14,7 @@ import { Alerts } from './pages/Alerts'
 import { Audit } from './pages/Audit'
 import { Infrastructure } from './pages/Infrastructure'
 import { RiskMap } from './pages/RiskMap'
+import { Reports } from './pages/Reports'
 import { AiSettings } from './pages/AiSettings'
 
 function DashboardHome() {
@@ -38,6 +39,7 @@ export default function App() {
         <Route path="servers" element={<Servers />} />
         <Route path="tenants" element={<Tenants />} />
         <Route path="risk-map" element={<RiskMap />} />
+        <Route path="reports" element={<Reports />} />
         <Route path="mail" element={<Guard module="mail" />} />
         <Route path="web" element={<Guard module="web" />} />
         <Route path="voice" element={<Guard module="voice" />} />

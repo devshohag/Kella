@@ -130,6 +130,18 @@ export interface IncidentDetail {
     isEscalation: boolean; attempts: number; nextAttemptAt: string | null; createdAt: string; sentAt: string | null }[]
 }
 
+export interface ReportRange { from: string; to: string; kind: string; targetId: string | null }
+export interface OperationalReport {
+  range: ReportRange
+  incidents: { id: string; number: number; type: string; severity: Severity; status: IncidentStatus; openedAt: string;
+    acknowledgementSeconds: number | null; containmentSeconds: number | null }[]
+  findings: { id: string; incidentId: string | null; rule: string; severity: Severity; at: string }[]
+  actions: { id: string; incidentId: string | null; kind: string; outcome: string; executedAt: string | null }[]
+  health: { serverId: string; eventType: string; severity: Severity; at: string }[]
+  aiAnalyses: { incidentId: string; provider: string | null; explanation: NonNullable<IncidentAnalysisState['analysis']> }[]
+  truncated: boolean
+}
+
 export interface AuthUser {
   id: string
   email: string
@@ -364,6 +376,13 @@ export const api = {
   },
   incident: (id: string) => request<IncidentDetail>(`/api/incidents/${id}`),
   incidentAnalysis: (id: string) => request<IncidentAnalysisState>(`/api/incidents/${id}/analysis`),
+  operationalReport: (range: ReportRange) => {
+    const query = new URLSearchParams({ from: range.from, to: range.to, kind: range.kind })
+    if (range.targetId) query.set('targetId', range.targetId)
+    return request<OperationalReport>(`/api/reports?${query}`)
+  },
+  reportExportLink: (range: ReportRange, format: 'csv' | 'html' | 'pdf') => request<{ url: string }>('/api/reports/export-link',
+    { method: 'POST', body: JSON.stringify({ range, format }) }),
   regenerateIncidentAnalysis: (id: string) => request<void>(`/api/incidents/${id}/analysis/regenerate`, { method: 'POST' }),
   aiProviderSettings: () => request<AiProviderSettings>('/api/settings/ai'),
   saveAiProviderSettings: (input: { enabled: boolean; provider: string; model: string; apiKey: string | null; clearApiKey: boolean }) =>

@@ -9,6 +9,7 @@ const nav = [
   { to: '/servers', label: 'Servers' },
   { to: '/tenants', label: 'Tenants' },
   { to: '/risk-map', label: 'Risk Map' },
+  { to: '/reports', label: 'Reports' },
 ]
 const guards = [
   { to: '/mail', label: 'Mail Guard' },
@@ -52,7 +53,7 @@ export function Layout() {
           Kella
         </div>
         <nav aria-label="Main">
-          {nav.filter((n) => !session.data?.restricted || ['/incidents', '/risk-map'].includes(n.to)).map((n) => <Item key={n.to} {...n} />)}
+          {nav.filter((n) => !session.data?.restricted || ['/incidents', '/risk-map', '/reports'].includes(n.to)).map((n) => <Item key={n.to} {...n} />)}
           {!session.data?.restricted && <>
             <div className={styles.group}>Guards</div>
             {guards.map((n) => <Item key={n.to} {...n} />)}
