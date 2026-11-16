@@ -95,6 +95,22 @@ export interface IncidentEvent {
   attrs: Record<string, string>
 }
 
+export interface IncidentAnalysisState {
+  enabled: boolean
+  status: 'Disabled' | 'Pending' | 'Running' | 'Failed' | 'Unsupported' | 'Succeeded'
+  model: string | null
+  analysis: { whatHappened: string; impact: string; recommendedActions: string[]; customerNote: string
+    confidence: 'low' | 'medium' | 'high'; evidenceReferences: string[] } | null
+}
+
+export interface AiProviderSettings {
+  enabled: boolean
+  provider: string
+  model: string
+  hasKey: boolean
+  models: Record<string, string>
+}
+
 export interface IncidentDetail {
   graph?: { impact: string | null; focus: string | null; highlight: string[] } | null
   webSiteId?: string | null
@@ -347,6 +363,11 @@ export const api = {
     return request<IncidentListItem[]>(`/api/incidents${qs ? `?${qs}` : ''}`)
   },
   incident: (id: string) => request<IncidentDetail>(`/api/incidents/${id}`),
+  incidentAnalysis: (id: string) => request<IncidentAnalysisState>(`/api/incidents/${id}/analysis`),
+  regenerateIncidentAnalysis: (id: string) => request<void>(`/api/incidents/${id}/analysis/regenerate`, { method: 'POST' }),
+  aiProviderSettings: () => request<AiProviderSettings>('/api/settings/ai'),
+  saveAiProviderSettings: (input: { enabled: boolean; provider: string; model: string; apiKey: string | null; clearApiKey: boolean }) =>
+    request<void>('/api/settings/ai', { method: 'PUT', body: JSON.stringify(input) }),
   incidentResponders: () => request<{ id: string; name: string }[]>('/api/incidents/responders'),
   updateIncident: (id: string, operation: string, updatedAt: string, assignedToId?: string | null) =>
     request<void>(`/api/incidents/${id}/lifecycle`, { method: 'POST', body: JSON.stringify({ operation, updatedAt, assignedToId }) }),

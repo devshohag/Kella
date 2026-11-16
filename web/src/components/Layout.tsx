@@ -52,14 +52,17 @@ export function Layout() {
           Kella
         </div>
         <nav aria-label="Main">
-          {nav.filter((n) => !session.data?.restricted || n.to === '/incidents' || n.to === '/risk-map').map((n) => <Item key={n.to} {...n} />)}
+          {nav.filter((n) => !session.data?.restricted || ['/incidents', '/risk-map'].includes(n.to)).map((n) => <Item key={n.to} {...n} />)}
           {!session.data?.restricted && <>
             <div className={styles.group}>Guards</div>
             {guards.map((n) => <Item key={n.to} {...n} />)}
             <hr className={styles.rule} />
             {settings.map((n) => <Item key={n.to} {...n} />)}
           </>}
-          {(session.data?.role === 'Owner' || session.data?.role === 'Admin') && <Item to="/settings/audit" label="Audit log" />}
+          {(session.data?.role === 'Owner' || session.data?.role === 'Admin') && <>
+            <Item to="/settings/ai" label="AI settings" />
+            <Item to="/settings/audit" label="Audit log" />
+          </>}
         </nav>
         <div className={styles.account}>
           <div className={styles.who}>{session.data?.name ?? 'Signed in'}</div>

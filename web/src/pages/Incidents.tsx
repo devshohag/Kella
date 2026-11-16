@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api, severityClass, timeAgo, type IncidentStatus, type Severity } from '../api'
+import { IncidentAnalysis } from './IncidentAnalysis'
 
 export function Incidents() {
   const [params] = useSearchParams()
@@ -209,6 +210,7 @@ export function IncidentDetail() {
         </div>)}
       {siteFile.error && <p role="alert">{siteFile.error.message}</p>}
       <div className="row">
+        <IncidentAnalysis id={id} canRegenerate={canAudit} />
         {/* Timeline (Events, Findings, and Actions) */}
         <section className="panel" style={{ flex: 1.5, minWidth: 320 }}>
           <h2 style={{ marginBottom: 12 }}>Incident Timeline</h2>

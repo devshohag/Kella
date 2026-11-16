@@ -14,6 +14,7 @@ import { Alerts } from './pages/Alerts'
 import { Audit } from './pages/Audit'
 import { Infrastructure } from './pages/Infrastructure'
 import { RiskMap } from './pages/RiskMap'
+import { AiSettings } from './pages/AiSettings'
 
 function DashboardHome() {
   const session = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: 30_000 })
@@ -45,6 +46,7 @@ export default function App() {
         <Route path="kubernetes" element={<Infrastructure key="kubernetes" module="kubernetes" />} />
         <Route path="settings/alerts" element={<Alerts />} />
         <Route path="settings/audit" element={<Audit />} />
+        <Route path="settings/ai" element={<AiSettings />} />
         <Route path="*" element={<Soon title="Page not found" phase="no phase — check the address" />} />
       </Route>
     </Routes>

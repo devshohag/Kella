@@ -118,6 +118,7 @@ builder.Services.AddRateLimiter(o =>
     AddPolicy("session", "SessionPermitLimit", 60);
     AddPolicy("enrollment", "EnrollmentPermitLimit", 30);
     AddPolicy("webhook", "WebhookPermitLimit", 300);
+    AddPolicy("analysis", "AnalysisPermitLimit", 12);
 
     void AddPolicy(string name, string configKey, int defaultLimit)
     {
@@ -197,6 +198,7 @@ app.MapAgentEndpoints();
 app.MapDashboardEndpoints(requireAuth: !devBypass);
 app.MapIncidentEndpoints();
 app.MapAiSettingsEndpoints();
+app.MapIncidentAnalysisEndpoints();
 app.MapTenantEndpoints(requireAuth: !devBypass);
 app.MapOwnershipEndpoints(requireAuth: !devBypass);
 app.MapGuardEndpoints(requireAuth: !devBypass);
