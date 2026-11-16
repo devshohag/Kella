@@ -65,7 +65,8 @@ public interface IAlertRouter
     Task RouteAsync(Incident incident, CancellationToken ct);
 }
 
-public sealed record AiAnalysis(string WhatHappened, string Impact, IReadOnlyList<string> RecommendedActions, string CustomerNote, string Confidence);
+public sealed record AiAnalysis(string WhatHappened, string Impact, IReadOnlyList<string> RecommendedActions,
+    string CustomerNote, string Confidence, IReadOnlyList<string>? EvidenceReferences = null);
 
 public interface IAiProvider
 {

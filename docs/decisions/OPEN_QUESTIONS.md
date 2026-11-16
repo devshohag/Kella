@@ -26,3 +26,16 @@ When the spec is ambiguous, add an entry here, pick the simplest reasonable opti
 | 2026-11-08 | Incident acknowledgement mechanism | Stored via `acknowledged_at` (timestamptz nullable) and `acknowledged_by` (text nullable) on `incidents` table rather than overloading `status` (SPEC §6 strictly specifies `open|contained|resolved`). Supports 10-min escalation timer per SPEC §12. | Decided |
 | 2026-11-09 | Server outbound IP reputation monitoring | Server facts currently do not expose a distinct list of outbound sending IPs; `IpReputationService` checks `servers.PublicIp` as the sending IP per SPEC §9 & §17. | Decided |
 | 2026-11-09 | Postfix smtpd SASL authentication failures and account takeover | Standard Postfix smtpd logs `warning: ... SASL <method> authentication failed` and `disconnect ... auth=0/1` with client IP, but does not log the attempted username. If a username is available in the log line, the agent extracts it into `Attrs["user"]`; where no username is available, SMTP-only brute force does not feed `mail.account_takeover` (which requires target mailbox username per SPEC §9). SMTP-only failures feed `mail.bruteforce_ip` by source IP. Dovecot authentication failures log `user=<...>` and feed `mail.account_takeover`. | Decided |
+
+## Phase 9.2 provider defaults
+
+AI starts disabled in every organization. An organization admin can select a provider and override the model. The API and Worker use the same `Kella__Ai__KeyEncryptionKey` (32 bytes, Base64) for external-provider credentials. Ollama uses the service-level `Kella__Ai__OllamaUrl` on a trusted private network.
+
+| Provider | Default model | REST contract |
+|---|---|---|
+| OpenAI | `gpt-5-mini` | `POST /v1/chat/completions` ([model and supported endpoints](https://developers.openai.com/api/docs/models/gpt-5-mini)) |
+| Anthropic | `claude-haiku-5-5` | `POST /v1/messages` with API version `2026-10-21` ([model](https://platform.claude.com/docs/en/claude_api_primer), [Messages](https://platform.claude.com/docs/en/api/messages/create)) |
+| Gemini | `gemini-3.1-flash-lite` | `POST /v1beta/models/{model}:generateContent` ([model](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite), [generate content](https://ai.google.dev/api/generate-content)) |
+| Ollama | `gemma3:4b` | `POST /api/chat` with streaming disabled ([model](https://ollama.com/library/gemma3), [chat](https://docs.ollama.com/api/chat)) |
+
+Contract tests use local HTTP fixtures. The selected hosted models and Ollama inference still need an operator smoke test with real credentials or the local model installed.

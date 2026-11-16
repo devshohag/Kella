@@ -20,6 +20,8 @@ if (args is ["org-admin", .. var command])
 }
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddSingleton<Kella.Infrastructure.Ai.AiKeyCipher>();
+builder.Services.AddSingleton<Kella.Infrastructure.Ai.AiProviderFactory>();
 
 builder.Services.AddKellaInfrastructure(builder.Configuration);
 builder.Services.AddProblemDetails();
@@ -194,6 +196,7 @@ app.MapAuthEndpoints();
 app.MapAgentEndpoints();
 app.MapDashboardEndpoints(requireAuth: !devBypass);
 app.MapIncidentEndpoints();
+app.MapAiSettingsEndpoints();
 app.MapTenantEndpoints(requireAuth: !devBypass);
 app.MapOwnershipEndpoints(requireAuth: !devBypass);
 app.MapGuardEndpoints(requireAuth: !devBypass);
