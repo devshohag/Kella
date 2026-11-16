@@ -53,7 +53,8 @@ public static class DependencyInjection
         services.AddSingleton(_ => new Alerting.NotificationHttpClient(new HttpClient(
             new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
             { Timeout = TimeSpan.FromSeconds(15) }));
-        services.AddSingleton<IAlertChannel, Alerting.SmtpNotification>();
+        services.AddSingleton<Alerting.SmtpNotification>();
+        services.AddSingleton<IAlertChannel>(sp => sp.GetRequiredService<Alerting.SmtpNotification>());
         services.AddSingleton<Alerting.WhatsAppNotification>();
         services.AddSingleton<IAlertChannel>(sp => sp.GetRequiredService<Alerting.WhatsAppNotification>());
         services.AddSingleton<IAlertChannel, Alerting.TwilioNotification>();

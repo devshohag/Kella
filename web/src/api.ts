@@ -131,6 +131,13 @@ export interface IncidentDetail {
 }
 
 export interface ReportRange { from: string; to: string; kind: string; targetId: string | null }
+export interface ReportSummarySettings {
+  schedule: { daily: boolean; weekly: boolean; sendAt: string; recipients: string[]; includeAi: boolean }
+  contacts: { id: string; name: string; email: string }[]
+  deliveries: { periodKey: string; recipientEmail: string; status: string; attempts: number; updatedAt: string }[]
+  timeZone: string
+  smtpConfigured: boolean
+}
 export interface OperationalReport {
   range: ReportRange
   incidents: { id: string; number: number; type: string; severity: Severity; status: IncidentStatus; openedAt: string;
@@ -383,6 +390,9 @@ export const api = {
   },
   reportExportLink: (range: ReportRange, format: 'csv' | 'html' | 'pdf') => request<{ url: string }>('/api/reports/export-link',
     { method: 'POST', body: JSON.stringify({ range, format }) }),
+  reportSummarySettings: () => request<ReportSummarySettings>('/api/reports/summary'),
+  saveReportSummarySettings: (schedule: ReportSummarySettings['schedule']) => request<void>('/api/reports/summary',
+    { method: 'PUT', body: JSON.stringify(schedule) }),
   regenerateIncidentAnalysis: (id: string) => request<void>(`/api/incidents/${id}/analysis/regenerate`, { method: 'POST' }),
   aiProviderSettings: () => request<AiProviderSettings>('/api/settings/ai'),
   saveAiProviderSettings: (input: { enabled: boolean; provider: string; model: string; apiKey: string | null; clearApiKey: boolean }) =>

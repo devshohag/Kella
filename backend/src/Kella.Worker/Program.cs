@@ -12,6 +12,8 @@ builder.Services.AddKellaPipeline();
 builder.Services.AddSingleton<Kella.Infrastructure.Ai.AiKeyCipher>();
 builder.Services.AddSingleton<Kella.Infrastructure.Ai.IAiProviderFactory, Kella.Infrastructure.Ai.AiProviderFactory>();
 builder.Services.AddHostedService<Kella.Infrastructure.Ai.IncidentAnalysisWorker>();
+builder.Services.AddScoped<Kella.Infrastructure.Reports.OperationalReports>();
+builder.Services.AddHostedService<Kella.Infrastructure.Reports.ReportSummaryWorker>();
 
 var host = builder.Build();
 host.Run();

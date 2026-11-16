@@ -2,6 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type ReportRange } from '../api'
+import { ReportSummaries } from './ReportSummaries'
 
 const scopes = ['organization', 'customer', 'server', 'site', 'mailbox', 'trunk', 'cluster']
 const idPattern = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
@@ -12,6 +13,8 @@ function initialDates() {
 }
 
 export function Reports() {
+  const session = useQuery({ queryKey: ['me'], queryFn: api.me })
+  const canConfigure = !session.data?.restricted && ['Owner', 'Admin'].includes(session.data?.role ?? '')
   const [dates, setDates] = useState(initialDates)
   const [kind, setKind] = useState('organization')
   const [targetId, setTargetId] = useState('')
@@ -76,5 +79,6 @@ export function Reports() {
       {data.aiAnalyses.map(row => <article key={row.incidentId}><Link to={`/incidents/${row.incidentId}`}>Incident details</Link>
         <p>{row.explanation.whatHappened}</p></article>)}
     </section>}
+    {canConfigure && <ReportSummaries />}
   </div>
 }

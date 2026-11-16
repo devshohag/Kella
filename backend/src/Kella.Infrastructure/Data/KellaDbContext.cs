@@ -27,6 +27,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     public DbSet<Finding> Findings => Set<Finding>();
     public DbSet<Incident> Incidents => Set<Incident>();
     public DbSet<IncidentAnalysisJob> IncidentAnalysisJobs => Set<IncidentAnalysisJob>();
+    public DbSet<ReportSummaryDelivery> ReportSummaryDeliveries => Set<ReportSummaryDelivery>();
     public DbSet<KellaAction> Actions => Set<KellaAction>();
     public DbSet<AgentCommand> AgentCommands => Set<AgentCommand>();
     public DbSet<Rule> Rules => Set<Rule>();
@@ -114,6 +115,10 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
         analysis.Property(x => x.Status).HasConversion<string>();
         analysis.Property(x => x.UpdatedAt).IsConcurrencyToken();
         analysis.Property(x => x.AnalysisJson).HasColumnType("jsonb");
+        var summaries = b.Entity<ReportSummaryDelivery>().ToTable("report_summary_deliveries");
+        summaries.HasIndex(x => new { x.OrganizationId, x.PeriodKey, x.RecipientId }).IsUnique();
+        summaries.HasIndex(x => new { x.OrganizationId, x.Status, x.NextAttemptAt });
+        summaries.Property(x => x.UpdatedAt).IsConcurrencyToken();
         b.Entity<Incident>().Property(x => x.UpdatedAt).IsConcurrencyToken();
         b.Entity<Incident>().Property(x => x.Status).IsConcurrencyToken();
 

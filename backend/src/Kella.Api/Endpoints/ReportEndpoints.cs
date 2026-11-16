@@ -61,7 +61,35 @@ public static class ReportEndpoints
             return Results.File(export.Content, export.ContentType, $"kella-report.{value.Format}");
         }).WithMetadata(new ScopedDashboardRead());
 
+        var admin = group.MapGroup("/summary").AddEndpointFilter<AdminFilter>();
+        admin.MapGet("", async (OrgContext org, KellaDbContext db, SmtpNotification smtp, CancellationToken ct) =>
+        {
+            var organization = await db.Organizations.AsNoTracking().SingleAsync(o => o.Id == org.OrganizationId, ct);
+            var contacts = await EligibleRecipients(db).OrderBy(u => u.Email).Take(250)
+                .Select(u => new { u.Id, u.Name, u.Email }).ToListAsync(ct);
+            var deliveries = await db.ReportSummaryDeliveries.AsNoTracking().OrderByDescending(d => d.CreatedAt)
+                .Take(100).Select(d => new { d.PeriodKey, d.RecipientEmail, d.Status, d.Attempts, d.UpdatedAt }).ToListAsync(ct);
+            return Results.Ok(new { schedule = SummarySchedule.Read(organization), contacts, deliveries,
+                timeZone = NotificationPolicy.Read(organization.Settings).TimeZone, smtpConfigured = smtp.Configured });
+        });
+        admin.MapPut("", async (SummarySchedule schedule, OrgContext org, KellaDbContext db,
+            HttpContext http, CancellationToken ct) =>
+        {
+            if (schedule.Recipients is not { Length: <= 30 } || schedule.Recipients.Distinct().Count() != schedule.Recipients.Length ||
+                ((schedule.Daily || schedule.Weekly) && schedule.Recipients.Length == 0)) return Results.BadRequest();
+            if (await EligibleRecipients(db).CountAsync(u => schedule.Recipients.Contains(u.Id), ct) != schedule.Recipients.Length)
+                return Results.BadRequest();
+            var organization = await db.Organizations.SingleAsync(o => o.Id == org.OrganizationId, ct);
+            organization.Settings[SummarySchedule.SettingsKey] = JsonSerializer.Serialize(schedule);
+            TenantEndpoints.Audit(db, organization.Id, http, "reports.summary_updated", $"organization:{organization.Id}");
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+            return Results.NoContent();
+        });
     }
+
+    private static IQueryable<User> EligibleRecipients(KellaDbContext db) =>
+        db.Users.Where(u => u.Role != UserRole.Viewer && u.WorkspaceAccessId == null && u.TenantAccessId == null);
 
     private static ReportScope Scope(OrgContext org, HttpContext http)
     {

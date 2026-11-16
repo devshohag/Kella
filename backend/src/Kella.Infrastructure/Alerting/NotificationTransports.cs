@@ -47,6 +47,13 @@ public sealed class SmtpNotification(NotificationOptions options) : INotificatio
 
     public async Task<string?> DeliverAsync(User user, AlertMessage message, CancellationToken ct)
     {
+        await SendMailAsync(user.Email, $"Kella {message.Severity} INC-{message.IncidentNumber}",
+            TelegramAlertChannel.Format(message with { ReplyOptions = [] }), ct);
+        return null;
+    }
+
+    public async Task SendMailAsync(string recipient, string subject, string body, CancellationToken ct)
+    {
         if (!Configured) throw new InvalidOperationException("SMTP is not configured.");
         var username = options.Value("Smtp:Username");
         using var client = new SmtpClient(options.Value("Smtp:Host"), int.Parse(options.Value("Smtp:Port")))
@@ -56,13 +63,12 @@ public sealed class SmtpNotification(NotificationOptions options) : INotificatio
         };
         if (username.Length > 0 && !client.EnableSsl)
             throw new InvalidOperationException("SMTP credentials require STARTTLS.");
-        using var mail = new MailMessage(options.Value("Smtp:From"), user.Email)
+        using var mail = new MailMessage(options.Value("Smtp:From"), recipient)
         {
-            Subject = $"Kella {message.Severity} INC-{message.IncidentNumber}",
-            Body = TelegramAlertChannel.Format(message with { ReplyOptions = [] }),
+            Subject = subject,
+            Body = body,
         };
         await client.SendMailAsync(mail, ct);
-        return null;
     }
 }
 
