@@ -1,0 +1,10 @@
+.git
+**/.dev
+**/bin
+**/obj
+**/dist
+**/node_modules
+**/.env
+**/*.pem
+**/*.key
+out

@@ -55,3 +55,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:KELLA_TEST_WINDOWS_SERVICE_BINARY = $fixtureBinary
           go test -count=1 ./...
+
+  release-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.24.7" }
+      - name: Scan dependency manifests
+        run: |
+          docker run --rm -v "$PWD:/src:ro" aquasec/trivy:0.74.0 fs \
+            --scanners vuln --severity HIGH,CRITICAL --exit-code 1 /src
+      - name: Build versioned images and verify signed artifacts
+        run: |
+          key="$RUNNER_TEMP/kella-fixture-release.pem"
+          umask 077
+          openssl genpkey -algorithm ED25519 -out "$key"
+          KELLA_RELEASE_SIGNING_KEY="$key" bash deploy/build-release.sh 0.0.0-ci "$RUNNER_TEMP/kella-release"
+          cd "$RUNNER_TEMP/kella-release"
+          sh ./verify-bundle.sh . ./release-public.pem
+      - name: Scan runtime images
+        run: |
+          for image in kella-api kella-worker kella-web kella-operator; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.74.0 image \
+              --scanners vuln --severity HIGH,CRITICAL --exit-code 1 "$image:0.0.0-ci"
+          done

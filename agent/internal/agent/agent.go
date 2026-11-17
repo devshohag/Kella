@@ -23,7 +23,7 @@ import (
 	"github.com/devshohag/kella/agent/internal/queue"
 )
 
-const Version = "0.1.0"
+var Version = "0.1.0"
 
 type Agent struct {
 	platformAgent

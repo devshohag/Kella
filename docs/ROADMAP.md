@@ -250,7 +250,7 @@ The repository already contains auth/TOTP and organization filters; Linux enroll
 
 ## Phase 10 — Deployable build and handoff (8 steps)
 
-- [ ] **10.1 — Build artifacts ও support matrix.** Produce versioned Linux amd64/arm64 and supported Windows agent artifacts, checksums/signatures, central images and Kubernetes operator manifests. Document supported versions and dependency/adapter licenses; add appropriate dependency/image scanning.
+- [x] **10.1 — Build artifacts ও support matrix.** Produce versioned Linux amd64/arm64 and supported Windows agent artifacts, checksums/signatures, central images and Kubernetes operator manifests. Document supported versions and dependency/adapter licenses; add appropriate dependency/image scanning.
 - [ ] **10.2 — Installer/configuration completion.** Finish verified-download Linux and Windows installers, configuration validation, enrollment UX, uninstall and local diagnostics. Never overwrite unrelated application/PBX/mail configuration blindly; preserve secrets and file permissions.
 - [ ] **10.3 — Updates ও rollback.** Implement signed update manifests, compatibility checks, config/data migration behavior, restart/recovery and rollback for supported agents/operator/deployment artifacts. Test interrupted installation/update and the emergency disable path.
 - [ ] **10.4 — Central deployment ও co-location.** Supply configurable single-server deployment with API/worker/web/Postgres/NATS/metrics, HTTPS, persistent storage, health checks and secrets. Allow coexistence with Meghly/other apps via configurable ports/domains/storage; keep internal services private. Include manual org provisioning and document single-host outage limitations.
