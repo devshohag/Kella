@@ -1,4 +1,5 @@
 using System.Net;
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.Sockets;
@@ -20,6 +21,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Xunit.Abstractions;
 
 namespace Kella.Tests;
 
@@ -30,7 +32,7 @@ namespace Kella.Tests;
 /// detect, signed commands change the live Postfix/Dovecot configuration and the
 /// incident timeline records each step. Requires Docker with host networking (Linux).
 /// </summary>
-public class MailGuardPostfixFixtureTests
+public class MailGuardPostfixFixtureTests(ITestOutputHelper output)
 {
     private const string Alice = "alice@tenant-a.test";
     private const string AlicePassword = "alice-fixture-password";
@@ -140,11 +142,23 @@ public class MailGuardPostfixFixtureTests
         Assert.Contains("not owned by user alice@tenant-a.test", forged);
 
         // Restart recovery: the agent stops mid-burst and resumes from its saved log position.
+        var ingestClock = Stopwatch.StartNew();
         Assert.Equal(60, CountOk(await Exec(mail, ct, "smtp", Alice, AlicePassword, Alice, "60")));
         await QueuedCount(db, server.Id, Alice, 60, ct);
+        ingestClock.Stop();
+        var recoveryClock = Stopwatch.StartNew();
         await Shell(mail, ct, "pkill -x kella-agent");
         Assert.Equal(50, CountOk(await Exec(mail, ct, "smtp", Alice, AlicePassword, Alice, "50")));
         await QueuedCount(db, server.Id, Alice, 110, ct);
+        recoveryClock.Stop();
+        var agentRss = (await Shell(mail, ct, "ps -C kella-agent -o rss=")).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Select(int.Parse).Max();
+        var postfixRss = (await Shell(mail, ct, "ps -C master -o rss=")).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Select(int.Parse).Max();
+        output.WriteLine($"Linux agent RSS {agentRss} KiB; Postfix master RSS {postfixRss} KiB; " +
+            $"60 SMTP deliveries through database ingest {ingestClock.Elapsed.TotalSeconds:F2}s; " +
+            $"agent restart plus 50-message replay {recoveryClock.Elapsed.TotalSeconds:F2}s.");
+        Assert.InRange(agentRss, 1, 50 * 1024 - 1);
 
         var spike = await Until(async () => await db.Findings.AsNoTracking()
             .FirstOrDefaultAsync(f => f.RuleCode == "mail.outbound_spike" && f.IncidentId != null, ct), ct, "outbound spike finding");
