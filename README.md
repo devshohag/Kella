@@ -80,7 +80,7 @@ docs/      SPEC.md, design, decisions
 
 ## Status
 
-The existing foundation includes migrations/auth/org isolation, Linux telemetry and disk queue, NATS transport, selected SSH/mail rules/actions, incidents, Telegram and data-backed dashboard screens. The approved functional scope now includes Linux/Windows, Mail/Web/Voice, basic Database/Docker/Kubernetes and reviewed security integrations, followed by notifications, AI/reports and a deployable build. Follow [docs/ROADMAP.md](docs/ROADMAP.md) for the 10-phase / 80-step coding checklist; expanded completion criteria are not yet verified. Real-system installation/testing is user-run after coding. Billing, packages and commercial onboarding are excluded.
+The [roadmap](docs/ROADMAP.md) records coding and real-system verification for Linux/Windows, Mail/Web/Voice, Database/Docker/Kubernetes, notifications, AI and reports. For installation and maintenance, use the [operator guide](docs/OPERATOR-GUIDE.md), [support matrix](docs/SUPPORT-MATRIX.md) and [deployment handoff](docs/DEPLOYMENT-HANDOFF.md).
 
 ## Telegram Webhook Setup
 
