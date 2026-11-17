@@ -38,14 +38,17 @@ build_agent() {
 build_agent linux amd64 kella-agent-linux-amd64
 build_agent linux arm64 kella-agent-linux-arm64
 build_agent windows amd64 kella-agent-windows-amd64.exe
-cp "$root/deploy/install.sh" "$root/deploy/install-windows.ps1" "$root/deploy/release-verify.sh" "$root/deploy/update-agent.sh" "$root/deploy/verify-bundle.sh" "$root/deploy/kella-agent.service" "$root/deploy/windows-agent.example.yaml" "$stage/"
+cp "$root/deploy/install.sh" "$root/deploy/install-windows.ps1" "$root/deploy/release-verify.sh" "$root/deploy/update-agent.sh" "$root/deploy/verify-bundle.sh" "$root/deploy/kella-agent.service" "$stage/"
 mkdir "$stage/kubernetes"
 cp "$root/deploy/kubernetes/"*.yaml "$stage/kubernetes/"
 sed "s|image: kella-operator:local|image: kella-operator:$version|" "$root/deploy/kubernetes/operator.yaml" >"$stage/kubernetes/operator.yaml"
 mkdir "$stage/docs"
-for file in SUPPORT-MATRIX.md SPEC.md ROADMAP.md; do
+for file in SUPPORT-MATRIX.md OPERATOR-GUIDE.md DEPLOYMENT-HANDOFF.md SPEC.md ROADMAP.md; do
     cp "$root/docs/$file" "$stage/docs/"
 done
+mkdir "$stage/docs/evidence"
+cp "$root/docs/evidence/PHASE-10.md" "$stage/docs/evidence/"
+cp "$root/deploy/windows-agent.example.yaml" "$stage/"
 
 if [[ $mode == full ]]; then
     docker build -t "kella-api:$version" --build-arg PROJECT=Kella.Api "$root/backend"
@@ -53,6 +56,11 @@ if [[ $mode == full ]]; then
     docker build -t "kella-web:$version" "$root/web"
     docker build -t "kella-operator:$version" --build-arg VERSION="$version" -f "$root/deploy/kubernetes/Dockerfile" "$root"
     docker image save --output "$stage/kella-images.tar" "kella-api:$version" "kella-worker:$version" "kella-web:$version" "kella-operator:$version"
+    mkdir "$stage/central"
+    for file in compose.yml Caddyfile roles.sh backup.sh restore-drill.sh retention.sh prepare-partitions.sh recover-events.sql central.env.example providers.env.example; do
+        cp "$root/deploy/central/$file" "$stage/central/"
+    done
+    cp "$root/deploy/postgres-runtime-grants.sql" "$stage/"
 fi
 
 python3 - "$stage" "$version" "$mode" <<'PY'

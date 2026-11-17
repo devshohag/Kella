@@ -550,8 +550,8 @@ The authoritative commandable checklist is [ROADMAP.md](ROADMAP.md), with **10 p
 | 6 | Windows agent | 6.1–6.8 | Implemented. Elevated Windows service and filtering verification pending. |
 | 7 | Database, Docker, Kubernetes; vulnerability/runtime integrations | 7.1–7.8 | Implemented and verified in controlled fixtures. Real-system acceptance pending. |
 | 8 | Incidents and notifications | 8.1–8.8 | See Phase 8 coding gate in [ROADMAP.md](ROADMAP.md#phase-8--incidents-and-notifications-8-steps) |
-| 9 | AI and reports | 9.1–9.8 | Pending verification/completion |
-| 10 | Deployable build and handoff | 10.1–10.8 | Pending verification/completion |
+| 9 | AI and reports | 9.1–9.8 | Implemented. Controlled reporting, provider and delivery checks passed. |
+| 10 | Deployable build and handoff | 10.1–10.8 | Implemented. Local release and integration checks passed. Real-system acceptance pending. |
 
 The old foundation completion and incomplete real-system criteria are preserved in [archive/SPEC-v0.1.md](archive/SPEC-v0.1.md). Existing implementation is reused. New checkboxes begin unchecked because their expanded criteria have not been verified; this is not a claim that existing functionality was removed.
 

@@ -257,9 +257,11 @@ The repository already contains auth/TOTP and organization filters; Linux enroll
 - [x] **10.5 — Backup, restore ও retention.** Implement database/report/metrics retention jobs as appropriate, scoped export/deletion behavior, backup scripts and automated restore/migration drills. Document what is and is not recoverable, including pending events and command state.
 - [x] **10.6 — Full automated verification.** Run all repository checks and controlled Linux/Windows/Postfix/Dovecot/PBX/Kubernetes plus scanner/notification/AI-adapter scenarios. Measure base-agent and auxiliary-tool resource use, ingest/queue lag and recovery; retain evidence. Fix coding failures without skipping tests.
 - [x] **10.7 — Operator documentation ও examples.** Provide install/configuration examples for central Kella, Linux, mail/PBX, Windows and Kubernetes; required ports/permissions, credentials, capabilities, diagnostics and rollback. Explain that a protected server runs an agent while the central panel can share another app's host.
-- [ ] **10.8 — Deployable handoff.** Assemble artifacts, migration notes, configuration templates, checksums and a step-by-step user test checklist. Confirm every included step is implemented, report known limitations and leave the real-system verification register pending until the user supplies results. Do not mark a release production-validated or deploy to user hosts without a request.
+- [x] **10.8 — Deployable handoff.** Assemble artifacts, migration notes, configuration templates, checksums and a step-by-step user test checklist. Confirm every included step is implemented, report known limitations and leave the real-system verification register pending until the user supplies results. Do not mark a release production-validated or deploy to user hosts without a request.
 
 **Coding gate:** All 80 steps and automated integration checks pass, documentation matches actual behavior, and the user can install the supplied artifacts and begin real-system testing.
+
+**Phase 10 verification:** The release build, 207 backend tests, Go and web checks, central smoke, native fixtures and signed bundle verification passed. The elevated Windows checks and real-system acceptance are tracked below. [Phase 10 evidence](evidence/PHASE-10.md)
 
 ## Real-system verification (user-run after coding completion)
 
