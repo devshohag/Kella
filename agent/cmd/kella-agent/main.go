@@ -17,10 +17,19 @@ func main() {
 	version := flag.Bool("version", false, "print version and exit")
 	service := flag.Bool("service", false, "run under the Windows Service Control Manager")
 	replaceCredentials := flag.Bool("replace-credentials", false, "import a credential rotation response from stdin and exit")
+	validateConfig := flag.Bool("validate-config", false, "validate configuration without enrolling or starting collectors")
 	flag.Parse()
 
 	if *version {
 		fmt.Println(agent.Version)
+		return
+	}
+	if *validateConfig {
+		if _, err := config.Load(*cfgPath); err != nil {
+			fmt.Fprintln(os.Stderr, "Invalid agent configuration.")
+			os.Exit(1)
+		}
+		fmt.Println("Agent configuration is valid.")
 		return
 	}
 

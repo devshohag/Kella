@@ -38,7 +38,7 @@ build_agent() {
 build_agent linux amd64 kella-agent-linux-amd64
 build_agent linux arm64 kella-agent-linux-arm64
 build_agent windows amd64 kella-agent-windows-amd64.exe
-cp "$root/deploy/verify-bundle.sh" "$stage/"
+cp "$root/deploy/install.sh" "$root/deploy/install-windows.ps1" "$root/deploy/release-verify.sh" "$root/deploy/verify-bundle.sh" "$root/deploy/kella-agent.service" "$root/deploy/windows-agent.example.yaml" "$stage/"
 mkdir "$stage/kubernetes"
 cp "$root/deploy/kubernetes/"*.yaml "$stage/kubernetes/"
 sed "s|image: kella-operator:local|image: kella-operator:$version|" "$root/deploy/kubernetes/operator.yaml" >"$stage/kubernetes/operator.yaml"
