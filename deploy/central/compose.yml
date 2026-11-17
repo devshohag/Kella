@@ -1,0 +1,138 @@
+name: ${KELLA_STACK_NAME:-kella}
+
+x-app: &app
+  restart: unless-stopped
+  env_file:
+    - ${KELLA_PROVIDER_ENV_FILE:-./providers.env}
+  environment: &app-env
+    ASPNETCORE_ENVIRONMENT: Production
+    DOTNET_ENVIRONMENT: Production
+    ConnectionStrings__Postgres: Host=postgres;Database=kella;Username=kella_app;Password=${KELLA_RUNTIME_PASSWORD:?Set KELLA_RUNTIME_PASSWORD}
+    Nats__Url: nats://nats:4222
+    Kella__Database__UseRestrictedRole: "true"
+    Kella__RunPipelineInApi: "false"
+    Kella__DevOrg__Enabled: "false"
+    Kella__Jwt__Key: ${KELLA_JWT_KEY:?Set KELLA_JWT_KEY}
+    Kella__Jwt__SecureCookies: "true"
+    Kella__Commands__PrivateKey: ${KELLA_COMMAND_KEY:?Set KELLA_COMMAND_KEY}
+    Kella__PublicApiUrl: ${KELLA_PUBLIC_URL:?Set KELLA_PUBLIC_URL}
+    Kella__WebOrigins__0: ${KELLA_PUBLIC_URL:?Set KELLA_PUBLIC_URL}
+    Kella__HostMetrics__VictoriaMetricsUrl: http://metrics:8428
+  depends_on:
+    roles: { condition: service_completed_successfully }
+    nats: { condition: service_healthy }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: kella_owner
+      POSTGRES_DB: kella
+      POSTGRES_PASSWORD: ${KELLA_POSTGRES_PASSWORD:?Set KELLA_POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U kella_owner -d kella']
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  migrate:
+    image: kella-api:${KELLA_VERSION:?Set KELLA_VERSION}
+    command: [db-migrate]
+    environment: &owner-connection
+      ConnectionStrings__Postgres: Host=postgres;Database=kella;Username=kella_owner;Password=${KELLA_POSTGRES_PASSWORD:?Set KELLA_POSTGRES_PASSWORD}
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  roles:
+    image: postgres:16-alpine
+    entrypoint: [sh, /bootstrap/roles.sh]
+    environment:
+      PGHOST: postgres
+      PGUSER: kella_owner
+      PGDATABASE: kella
+      PGPASSWORD: ${KELLA_POSTGRES_PASSWORD:?Set KELLA_POSTGRES_PASSWORD}
+      KELLA_RUNTIME_PASSWORD: ${KELLA_RUNTIME_PASSWORD:?Set KELLA_RUNTIME_PASSWORD}
+    volumes:
+      - ./roles.sh:/bootstrap/roles.sh:ro
+      - ../postgres-runtime-grants.sql:/bootstrap/postgres-runtime-grants.sql:ro
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: "no"
+
+  nats:
+    image: nats:2.10-alpine
+    restart: unless-stopped
+    command: [-js, -sd, /data, -m, '8222']
+    volumes:
+      - nats:/data
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8222/healthz']
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  metrics:
+    image: victoriametrics/victoria-metrics:v1.106.1
+    restart: unless-stopped
+    command: ['-retentionPeriod=${KELLA_METRICS_RETENTION:-30d}', '-dedup.minScrapeInterval=1ms']
+    volumes:
+      - metrics:/victoria-metrics-data
+
+  api:
+    <<: *app
+    image: kella-api:${KELLA_VERSION:?Set KELLA_VERSION}
+    environment:
+      <<: *app-env
+      ASPNETCORE_URLS: http://+:5080
+    healthcheck:
+      test: [CMD, dotnet, Kella.Api.dll, health-probe]
+      interval: 10s
+      timeout: 6s
+      retries: 10
+
+  worker:
+    <<: *app
+    image: kella-worker:${KELLA_VERSION:?Set KELLA_VERSION}
+    healthcheck:
+      test: [CMD-SHELL, 'kill -0 1']
+      interval: 15s
+      timeout: 3s
+      retries: 4
+
+  web:
+    image: kella-web:${KELLA_VERSION:?Set KELLA_VERSION}
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1/']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  gateway:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      KELLA_DOMAIN: ${KELLA_DOMAIN:?Set KELLA_DOMAIN}
+    ports:
+      - "${KELLA_BIND_ADDRESS:-0.0.0.0}:${KELLA_HTTP_PORT:-80}:80"
+      - "${KELLA_BIND_ADDRESS:-0.0.0.0}:${KELLA_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api: { condition: service_healthy }
+      web: { condition: service_healthy }
+
+volumes:
+  postgres: { name: "${KELLA_POSTGRES_VOLUME:-kella-postgres}" }
+  nats: { name: "${KELLA_NATS_VOLUME:-kella-nats}" }
+  metrics: { name: "${KELLA_METRICS_VOLUME:-kella-metrics}" }
+  caddy-data: { name: "${KELLA_TLS_VOLUME:-kella-tls}" }
+  caddy-config: { name: "${KELLA_GATEWAY_CONFIG_VOLUME:-kella-gateway-config}" }

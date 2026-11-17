@@ -13,6 +13,33 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
+if (args is ["db-migrate"])
+{
+    var connection = Environment.GetEnvironmentVariable("ConnectionStrings__Postgres");
+    if (string.IsNullOrWhiteSpace(connection))
+    {
+        Console.Error.WriteLine("Set ConnectionStrings__Postgres to the database owner connection.");
+        Environment.ExitCode = 2;
+        return;
+    }
+    await using var database = new KellaDbContext(
+        new DbContextOptionsBuilder<KellaDbContext>().UseNpgsql(connection).Options, new OrgContext());
+    await database.Database.MigrateAsync();
+    return;
+}
+
+if (args is ["health-probe"])
+{
+    using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+    try
+    {
+        using var response = await http.GetAsync("http://127.0.0.1:5080/health");
+        Environment.ExitCode = response.IsSuccessStatusCode ? 0 : 1;
+    }
+    catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException) { Environment.ExitCode = 1; }
+    return;
+}
+
 if (args is ["org-admin", .. var command])
 {
     Environment.ExitCode = await OrganizationAdminCommand.RunAsync(command, CancellationToken.None);

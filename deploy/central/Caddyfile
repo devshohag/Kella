@@ -1,0 +1,15 @@
+{
+	admin off
+}
+
+{$KELLA_DOMAIN} {
+	handle /api/* {
+		reverse_proxy api:5080
+	}
+	handle /health {
+		reverse_proxy api:5080
+	}
+	handle {
+		reverse_proxy web:80
+	}
+}
