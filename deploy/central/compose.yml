@@ -12,6 +12,7 @@ x-app: &app
     Kella__Database__UseRestrictedRole: "true"
     Kella__RunPipelineInApi: "false"
     Kella__DevOrg__Enabled: "false"
+    Kella__Graph__EnabledByDefault: "true"
     Kella__Jwt__Key: ${KELLA_JWT_KEY:?Set KELLA_JWT_KEY}
     Kella__Jwt__SecureCookies: "true"
     Kella__Commands__PrivateKey: ${KELLA_COMMAND_KEY:?Set KELLA_COMMAND_KEY}

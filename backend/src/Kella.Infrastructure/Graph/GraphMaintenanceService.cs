@@ -13,7 +13,7 @@ namespace Kella.Infrastructure.Graph;
 /// deletes graph data of disabled organizations (G1.5, G1.6). Changes are audited.
 /// </summary>
 public sealed class GraphMaintenanceService(IServiceScopeFactory scopes, GraphInventory inventory,
-    ILogger<GraphMaintenanceService> log, IServiceProvider services) : BackgroundService
+    ILogger<GraphMaintenanceService> log, IServiceProvider services, GraphOptions options) : BackgroundService
 {
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(10);
 
@@ -29,19 +29,42 @@ public sealed class GraphMaintenanceService(IServiceScopeFactory scopes, GraphIn
 
     public async Task RunOnceAsync(CancellationToken ct)
     {
-        List<(Guid Id, bool Enabled, bool Disabled)> organizations;
+        List<(Guid Id, bool Enabled, bool Disabled, bool NeverSet)> organizations;
         using (var discovery = scopes.CreateScope())
         {
             var db = discovery.ServiceProvider.GetRequiredService<KellaDbContext>();
             organizations = (await db.Organizations.IgnoreQueryFilters().AsNoTracking()
                     .Select(o => new { o.Id, o.Settings, o.DisabledAt }).ToListAsync(ct))
-                .Select(o => (o.Id, GraphOptions.Enabled(o.Settings), o.DisabledAt.HasValue)).ToList();
+                .Select(o => (o.Id, GraphOptions.Enabled(o.Settings) || (options.EnabledByDefault && GraphOptions.NeverSet(o.Settings)),
+                    o.DisabledAt.HasValue, NeverSet: GraphOptions.NeverSet(o.Settings))).ToList();
         }
         foreach (var organization in organizations)
         {
             if (organization.Disabled) await PurgeAsync(organization.Id, ct);
-            else if (organization.Enabled) await ReconcileAsync(organization.Id, "system", "graph-maintenance", ct);
+            else if (organization.Enabled)
+            {
+                if (options.EnabledByDefault && organization.NeverSet) await EnableByDefaultAsync(organization.Id, ct);
+                await ReconcileAsync(organization.Id, "system", "graph-maintenance", ct);
+            }
         }
+    }
+
+    /// <summary>Turns the Risk Map on for an organization that never chose, and audits it.</summary>
+    private async Task EnableByDefaultAsync(Guid organizationId, CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope();
+        scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
+        var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var organization = await db.Organizations.SingleAsync(o => o.Id == organizationId, ct);
+        if (!GraphOptions.NeverSet(organization.Settings)) return;
+        organization.Settings = new(organization.Settings) { [GraphOptions.EnabledSetting] = "true" };
+        db.AuditLog.Add(new AuditEntry
+        {
+            OrganizationId = organizationId, ActorType = "system", ActorId = "graph-maintenance",
+            Verb = "graph.enabled", Target = $"organization:{organizationId}",
+            DataJson = JsonSerializer.Serialize(new { reason = "enabled_by_default" }),
+        });
+        await db.SaveChangesAsync(ct);
     }
 
     /// <summary>Backfills or repairs one organization's graph and audits any change.</summary>

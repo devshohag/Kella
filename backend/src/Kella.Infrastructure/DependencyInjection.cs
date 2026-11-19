@@ -102,7 +102,8 @@ public static class DependencyInjection
             Math.Clamp(config.GetValue("Kella:Graph:MaxEdges", 500_000), 100, 50_000_000),
             Math.Clamp(config.GetValue("Kella:Graph:MaxAttackers", 10_000), 10, 1_000_000),
             Math.Clamp(config.GetValue("Kella:Graph:AttackerTtlDays", 30), 1, 365),
-            Math.Clamp(config.GetValue("Kella:Graph:LoginTtlDays", 90), 1, 730));
+            Math.Clamp(config.GetValue("Kella:Graph:LoginTtlDays", 90), 1, 730),
+            config.GetValue("Kella:Graph:EnabledByDefault", false));
         services.AddSingleton(graphOptions);
         services.AddSingleton<GraphEventProjector>();
         services.AddSingleton<GraphBudget>();

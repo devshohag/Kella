@@ -501,7 +501,7 @@ The roadmap extends this surface for manual organization provisioning, scoped se
 
 ## 15. Web app
 
-The public landing page is at `/` and includes a sample incident demo. Hourly charts (Overview attack attempts, Mail and Voice failed/successful logins, Web events) count every event of the last 24 UTC hours, returned as `attacks` on `GET /api/overview` and `hourly` on `GET /api/guards/{module}`, and are drawn as in `docs/design/kella-screens.html`. At `/login`, Owner and Admin accounts enter the administration panel at `/admin`. The authenticated operations overview is at `/panel`. Each panel uses the existing organization and role permissions.
+The public landing page is at `/` and includes a sample incident demo. Hourly charts (Overview attack attempts, Mail and Voice failed/successful logins, Web events) count every event of the last 24 UTC hours, returned as `attacks` on `GET /api/overview` and `hourly` on `GET /api/guards/{module}`, and are drawn as in `docs/design/kella-screens.html`. The Risk Map is on by default: with `Kella:Graph:EnabledByDefault` (set for the worker and the central deployment) graph maintenance turns it on, audited as `graph.enabled`, for every organization that has never set the flag; an Owner or Admin can still turn it off. At `/login`, Owner and Admin accounts enter the administration panel at `/admin`. The authenticated operations overview is at `/panel`. Each panel uses the existing organization and role permissions.
 
 Screens (see `docs/design/Kella-Frontend-Design.pdf`):
 1. Overview — status headline, tenant grid (one square per tenant), active incident card, servers table, attacks-blocked chart.
