@@ -1,138 +1,198 @@
-# Kella কে Meghly সার্ভারে চালু করার গাইড
+# Kella deploy গাইড: 103.169.160.240 সার্ভার (Meghly panel)
 
-এই গাইডে শুরু থেকে শেষ পর্যন্ত ধাপে ধাপে দেখানো হয়েছে, কীভাবে Kella কে Meghly-র সার্ভারে চালু করবে। Meghly panel, YoMail আর MeghlyVoice যেভাবে চলছে সেভাবেই চলবে, কিছু বদলাতে হবে না। শেষে আছে আমাদের 240 সার্ভারে (4 GB RAM) Kella চালালে কী কী সমস্যা হতে পারে।
+এই গাইডে শুরু থেকে শেষ পর্যন্ত, একটার পর একটা ধাপে লেখা আছে কীভাবে Kella চালু করবে **103.169.160.240** সার্ভারে। এটা Meghly panel-এর সার্ভার: 4 GB RAM, আর প্রতিটা অ্যাপ cgroup দিয়ে আলাদা ভাগে চলে।
 
-বিস্তারিত দরকার হলে দেখো: [OPERATOR-GUIDE.md](OPERATOR-GUIDE.md) আর [DEPLOYMENT-HANDOFF.md](DEPLOYMENT-HANDOFF.md)।
+কোন কাজ কোথায় হবে:
 
----
-
-## পুরো ছবিটা এক নজরে
-
-```
-ইন্টারনেট
-   │  443 (HTTPS)
-   ▼
-সার্ভারের এখনকার proxy (nginx/Caddy) ── meghlycloud.com, panel, voice … যেমন চলছে তেমনই থাকবে
-   │  kella.meghlycloud.com
-   ▼
-127.0.0.1:8090  →  Kella gateway → web + api → worker
-                                   └─ postgres, nats, metrics (এগুলোর কোনো port বাইরে খোলা থাকে না)
-```
-
-- Kella একটা আলাদা Docker stack (`kella`)। এর ডেটাবেস আর volume সব আলাদা। YoMail বা Meghly-র ডেটাবেসের সাথে কোনো সম্পর্ক নেই।
-- 80 আর 443 port এখনকার proxy-র কাছেই থাকবে। Kella শুধু সার্ভারের ভেতরের 127.0.0.1:8090 port-এ চলবে।
-- Service মোট ৯টা। এর মধ্যে ৭টা সবসময় চলে: postgres, nats, metrics, api, worker, web, gateway। বাকি ২টা (migrate, roles) চালু করার সময় একবার চলে বন্ধ হয়ে যায়।
-
----
-
-## ধাপ ০: যা যা লাগবে
-
-| কোথায় | কী লাগবে |
+| কাজ | কোথায় |
 |---|---|
-| তোমার PC (build বানানোর জন্য) | WSL (Ubuntu), Docker Desktop (WSL চালু করা থাকবে), Go 1.24, Python 3.11+, OpenSSL 3 |
-| সার্ভার | Docker আর Docker Compose, SSH করার সুযোগ, কমপক্ষে ৫ GB খালি ডিস্ক |
-| DNS | `kella.meghlycloud.com` এর A record সার্ভারের IP-তে দেওয়া থাকবে |
+| কোড লেখা, commit, push | তোমার PC (`D:\Kella`) |
+| Build বানানো (image আর agent) | তোমার PC (WSL) |
+| Build সার্ভারে নামানো আর চালু করা | 103.169.160.240 (SSH) |
+| ডোমেইন আর proxy | Meghly panel, অথবা সার্ভারের nginx |
+| টেস্ট | ব্রাউজার আর সার্ভার |
 
-> Build সার্ভারে বানাবে না, PC-তে বানাবে। .NET আর Go-র build অনেক RAM খায়, 4 GB সার্ভারে করলে চলতে থাকা সার্ভিসগুলো আটকে যেতে পারে।
+আরো বিস্তারিত দরকার হলে: [OPERATOR-GUIDE.md](OPERATOR-GUIDE.md), [DEPLOYMENT-HANDOFF.md](DEPLOYMENT-HANDOFF.md)।
 
 ---
 
-## ধাপ ১: কোড push করো (PC, PowerShell)
+## পুরো ছবিটা
 
-```powershell
-cd D:\Kella
-git push origin main
+```
+তোমার PC (D:\Kella)
+  ├─ git push ───────────────────────────→ GitHub (devshohag/Kella)
+  └─ build-release.sh → out/kella-0.1.2/ (image + agent + central ফাইল, সাইন করা)
+            │  scp
+            ▼
+103.169.160.240  (4 GB, Meghly panel, cgroup)
+  ├─ proxy :443 (panel যেটা চালায়) ── kella.meghlycloud.com ──→ 127.0.0.1:8090
+  ├─ kella.slice  (MemoryMax 2G)
+  │     └─ Docker stack "kella": gateway, web, api, worker, postgres, nats, metrics
+  │                              (+ migrate, roles: একবার চলে বন্ধ হয়)
+  ├─ panel-এর অন্য অ্যাপ, নিজ নিজ cgroup ভাগে, যেমন চলছে
+  └─ kella-agent (systemd, root, 50 MB-এর কম), এই সার্ভারকেই পাহারা দেয়
 ```
 
+- Kella **panel-এর কাস্টমার অ্যাপ হিসেবে চলবে না।** এটা সার্ভারের নিজের সার্ভিস হিসেবে চলবে, আলাদা `kella.slice` ভাগে। কারণ Kella-র Docker লাগে, আর agent-কে root হিসেবে firewall বদলাতে হয়।
+- Panel-কে শুধু জানিয়ে রাখতে হবে যে 2 GB RAM Kella-র জন্য রাখা আছে, যাতে কাস্টমারদের সেটা দিয়ে না দেয় (ধাপ ১১)।
+- 80 আর 443 port panel-এর proxy-র কাছেই থাকবে। Kella শুধু `127.0.0.1:8090`-এ শোনে, বাইরে থেকে সরাসরি খোলা যায় না।
+
 ---
 
-## ধাপ ২: Key আর পাসওয়ার্ড বানাও (PC, WSL, শুধু প্রথমবার)
+# অংশ ক: প্রথমবার সেটআপ (শুধু একবার করতে হবে)
 
-Key গুলো রাখবে repo-র **বাইরে** (`~/kella-keys`)। কখনো git-এ commit করবে না।
+## ধাপ ১: PC-তে যা লাগবে
+
+- **WSL (Ubuntu)।** PowerShell-এ: `wsl --install -d Ubuntu`
+- **Docker Desktop।** Settings → Resources → WSL integration → Ubuntu চালু রাখো।
+- **WSL-এর ভেতরে এগুলো install করো:**
+  ```bash
+  sudo apt update && sudo apt install -y python3 openssl git
+  wget https://go.dev/dl/go1.24.7.linux-amd64.tar.gz
+  sudo rm -rf /usr/local/go && sudo tar -C /usr/local -xzf go1.24.7.linux-amd64.tar.gz
+  echo 'export PATH=$PATH:/usr/local/go/bin' >> ~/.bashrc && source ~/.bashrc
+  go version && docker version && openssl version
+  ```
+
+## ধাপ ২: Key আর পাসওয়ার্ড বানাও (PC, WSL)
+
+Key গুলো রাখবে repo-র **বাইরে** (`~/kella-keys`)। কখনো git-এ commit করবে না, কাউকে পাঠাবে না।
 
 ```bash
 mkdir -p ~/kella-keys && chmod 700 ~/kella-keys && cd ~/kella-keys
-# release সাইন করার key (Ed25519)
-openssl genpkey -algorithm ed25519 -out release-key.pem
-openssl pkey -in release-key.pem -pubout -out trusted-kella-release.pem
+openssl genpkey -algorithm ed25519 -out release-key.pem          # release সাইন করার key, শুধু PC-তে থাকবে
+openssl pkey -in release-key.pem -pubout -out trusted-kella-release.pem   # public key, সার্ভারে যাবে
 chmod 600 release-key.pem
-
-# central.env এর জন্য চারটা গোপন মান। এগুলো কোথাও নিরাপদে লিখে রাখো।
-echo "KELLA_POSTGRES_PASSWORD=$(openssl rand -hex 24)"
-echo "KELLA_RUNTIME_PASSWORD=$(openssl rand -hex 24)"
-echo "KELLA_JWT_KEY=$(openssl rand -hex 32)"
-echo "KELLA_COMMAND_KEY=$(openssl rand -base64 32)"
+{
+  echo "KELLA_POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+  echo "KELLA_RUNTIME_PASSWORD=$(openssl rand -hex 24)"
+  echo "KELLA_JWT_KEY=$(openssl rand -hex 32)"
+  echo "KELLA_COMMAND_KEY=$(openssl rand -base64 32)"
+} > secrets-103.169.160.240.env
+chmod 600 secrets-103.169.160.240.env
 ```
 
-- `release-key.pem` শুধু তোমার PC-তে থাকবে। সার্ভারে নিতে হবে শুধু `trusted-kella-release.pem` (public key)।
-- `KELLA_COMMAND_KEY` হলো agent-কে কমান্ড পাঠানোর key। release key আর এটা সবসময় আলাদা রাখবে।
+`secrets-103.169.160.240.env` আর `release-key.pem` এর একটা কপি password manager-এ রেখে দাও। হারালে পুরোনো ডেটা আর agent-গুলো আর ব্যবহার করা যাবে না।
 
----
+## ধাপ ৩: DNS ঠিক করো
 
-## ধাপ ৩: Release bundle বানাও (PC, WSL)
+তোমার ডোমেইনের DNS-এ একটা A record যোগ করো:
+
+| নাম | টাইপ | মান |
+|---|---|---|
+| `kella.meghlycloud.com` | A | `103.169.160.240` |
+
+ঠিক হয়েছে কিনা দেখতে: `nslookup kella.meghlycloud.com`। উত্তরে `103.169.160.240` আসতে হবে।
+
+## ধাপ ৪: সার্ভার তৈরি আছে কিনা দেখো (103.169.160.240)
 
 ```bash
-cd /mnt/d/Kella
-KELLA_RELEASE_SIGNING_KEY=~/kella-keys/release-key.pem bash deploy/build-release.sh 0.1.2 ./out/kella-0.1.2
-sh deploy/verify-bundle.sh ./out/kella-0.1.2 ~/kella-keys/trusted-kella-release.pem
+ssh root@103.169.160.240
+
+whoami                              # root আসতে হবে
+docker --version && docker compose version
+docker info | grep -i cgroup        # "Cgroup Driver: systemd" আর "Cgroup Version: 2" আশা করছি
+free -h                             # "used" 1.5 GB-এর কম হলে ভালো
+nproc                               # কয়টা CPU
+df -h /var/lib/docker               # কমপক্ষে ৫ GB খালি
+ss -ltn | grep -E ':8090|:8453'     # কিছু না এলে port দুটো খালি
 ```
 
-`out/kella-0.1.2` ফোল্ডারে যা থাকবে: image archive (`kella-images.tar`), agent-এর ফাইল, `central/` ফোল্ডার (compose, Caddyfile, script), আর সাইন করা `release.json`।
+Docker install করা না থাকলে: `curl -fsSL https://get.docker.com | sh`
 
-পরের প্রতিটা নতুন build-এ version বাড়াবে: 0.1.3, 0.1.4 … একই নামের output ফোল্ডার আগে থেকে থাকলে স্ক্রিপ্ট বন্ধ হয়ে যাবে।
-
----
-
-## ধাপ ৪: সার্ভারে কপি করো
+**Swap যোগ করো।** 4 GB সার্ভারে এটা জরুরি। আগে থেকে থাকলে এই ধাপ বাদ দাও:
 
 ```bash
-scp -r ./out/kella-0.1.2 root@SERVER_IP:/opt/
-scp ~/kella-keys/trusted-kella-release.pem root@SERVER_IP:/opt/kella-0.1.2/
-```
-
----
-
-## ধাপ ৫: সার্ভার তৈরি আছে কিনা দেখো (সার্ভার, SSH)
-
-```bash
-free -h                         # কতটা RAM খালি আছে (নিচে 4 GB অংশটা পড়ে নাও)
-df -h /var/lib/docker           # খালি ডিস্ক কমপক্ষে ৫ GB
-ss -ltn | grep -E ':8090|:8453' # কিছু না এলে port দুটো খালি
-```
-
-Swap না থাকলে 2 GB swap যোগ করো। 4 GB সার্ভারে এটা খুব জরুরি:
-
-```bash
+swapon --show
 fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
 echo '/swapfile none swap sw 0 0' >> /etc/fstab
 ```
 
----
+## ধাপ ৫: Kella-র জন্য cgroup ভাগ বানাও (`kella.slice`)
 
-## ধাপ ৬: Image লোড করো
+এতে Kella-র ৯টা service মিলে কখনো 2 GB RAM আর দেড়টা CPU-র বেশি নিতে পারবে না। Panel-এর অন্য অ্যাপগুলো নিরাপদ থাকবে।
 
 ```bash
-cd /opt/kella-0.1.2
-sha256sum -c SHA256SUMS
-docker load -i kella-images.tar
-docker images | grep kella      # kella-api, kella-worker, kella-web, kella-operator দেখাবে
+cat > /etc/systemd/system/kella.slice <<'SLICE'
+[Unit]
+Description=Kella security platform
+[Slice]
+MemoryHigh=1800M
+MemoryMax=2G
+CPUQuota=150%
+SLICE
+systemctl daemon-reload
+systemctl start kella.slice
+systemctl status kella.slice --no-pager
 ```
+
+> `docker info`-তে যদি "Cgroup Driver: cgroupfs" দেখায়, তাহলে ধাপ ৮-এ `cgroup_parent: kella.slice` এর জায়গায় `cgroup_parent: /kella` লিখবে, আর এই slice ফাইলটা লাগবে না। সীমা তখন শুধু `mem_limit` থেকে আসবে।
 
 ---
 
-## ধাপ ৭: `central.env` লেখো
+# অংশ খ: প্রতিবার build আর deploy (প্রতিটা নতুন version-এ)
+
+নিচের উদাহরণে version ধরা হয়েছে **0.1.2**। পরের বার 0.1.3, তার পরের বার 0.1.4, এভাবে বাড়াবে।
+
+## ধাপ ৬: কোড push করো (PC, PowerShell)
+
+```powershell
+cd D:\Kella
+git status            # সব commit হয়েছে কিনা দেখো
+git push origin main
+```
+
+## ধাপ ৭: Build বানাও (PC, WSL)
+
+```bash
+cd /mnt/d/Kella
+git pull                                     # PC-র কোড GitHub-এর সাথে মিলিয়ে নাও
+KELLA_RELEASE_SIGNING_KEY=~/kella-keys/release-key.pem \
+  bash deploy/build-release.sh 0.1.2 ./out/kella-0.1.2
+sh deploy/verify-bundle.sh ./out/kella-0.1.2 ~/kella-keys/trusted-kella-release.pem
+ls -lh out/kella-0.1.2
+```
+
+`out/kella-0.1.2`-এ যা থাকবে:
+- `kella-images.tar`: api, worker, web, operator-এর image
+- agent-এর ফাইল আর `install.sh`
+- `central/` ফোল্ডার: compose, Caddyfile, আর backup-এর মতো স্ক্রিপ্টগুলো
+- `postgres-runtime-grants.sql`
+- `release.json` আর `release.sig` (সাইন)
+
+একই নামের ফোল্ডার আগে থেকে থাকলে স্ক্রিপ্ট বন্ধ হয়ে যাবে। নতুন version নম্বর দাও, অথবা পুরোনো ফোল্ডারটা মুছে ফেলো।
+
+## ধাপ ৮: সার্ভারে নামাও (PC থেকে 103.169.160.240-এ)
+
+```bash
+cd /mnt/d/Kella
+scp -r ./out/kella-0.1.2 root@103.169.160.240:/opt/
+scp ~/kella-keys/trusted-kella-release.pem root@103.169.160.240:/opt/kella-0.1.2/
+# শুধু প্রথমবার, গোপন মানগুলো:
+scp ~/kella-keys/secrets-103.169.160.240.env root@103.169.160.240:/root/
+```
+
+তারপর সার্ভারে:
+
+```bash
+ssh root@103.169.160.240
+cd /opt/kella-0.1.2
+sha256sum -c SHA256SUMS                     # সব লাইনে "OK" আসতে হবে
+docker load -i kella-images.tar
+docker images | grep -E 'kella-(api|worker|web)' | grep 0.1.2
+```
+
+> **অন্য উপায়, GHCR দিয়ে (YoMail-এর মতো):** PC-তে `docker tag kella-api:0.1.2 ghcr.io/devshohag/kella-api:0.1.2` আর `docker push` করো (worker আর web-এর জন্যও)। সার্ভারে `docker login ghcr.io` করে `docker pull` করো। তারপর `docker tag ghcr.io/devshohag/kella-api:0.1.2 kella-api:0.1.2` দিয়ে নাম আগের মতো করে নাও, কারণ compose `kella-api:VERSION` নামটাই খোঁজে। তবে `central/` ফোল্ডার, agent-এর ফাইল আর `SHA256SUMS` তখনো scp দিয়েই নিতে হবে। তাই প্রথম কয়েকবার scp দিয়ে পুরো bundle নেওয়াই সহজ।
+
+## ধাপ ৯: `central.env` বানাও (সার্ভার)
+
+**প্রথমবার:**
 
 ```bash
 cd /opt/kella-0.1.2/central
 umask 077
-cp central.env.example central.env
 cp providers.env.example providers.env
-nano central.env
-```
-
-`central.env` এ এই মানগুলো বসাও:
-
-```
+cat > central.env <<ENV
 KELLA_VERSION=0.1.2
 KELLA_STACK_NAME=kella
 KELLA_BIND_ADDRESS=127.0.0.1
@@ -141,215 +201,295 @@ KELLA_HTTPS_PORT=8453
 KELLA_DOMAIN=:80
 KELLA_PUBLIC_URL=https://kella.meghlycloud.com
 KELLA_METRICS_RETENTION=15d
-KELLA_POSTGRES_PASSWORD=<ধাপ ২ থেকে>
-KELLA_RUNTIME_PASSWORD=<ধাপ ২ থেকে>
-KELLA_JWT_KEY=<ধাপ ২ থেকে>
-KELLA_COMMAND_KEY=<ধাপ ২ থেকে>
 KELLA_PROVIDER_ENV_FILE=./providers.env
+$(cat /root/secrets-103.169.160.240.env)
+ENV
+chmod 600 central.env providers.env
+cat central.env | grep -v -E 'PASSWORD|KEY'    # গোপন মান বাদে বাকিগুলো দেখে মিলিয়ে নাও
 ```
 
-- `KELLA_BIND_ADDRESS=127.0.0.1` দেওয়ায় Kella বাইরে থেকে সরাসরি খোলা যাবে না। ঢুকতে হবে শুধু proxy দিয়ে।
-- `KELLA_DOMAIN=:80` মানে Kella-র gateway নিজে SSL নেবে না। SSL দেবে এখনকার proxy।
-- Telegram, SMTP বা AI provider-এর key গুলো `providers.env` এ বসবে। পরে বসালেও চলবে।
+**পরের version-এ:** আগের ফোল্ডার থেকে কপি করে শুধু version বদলাও:
 
----
+```bash
+cp /opt/kella-0.1.1/central/{central.env,providers.env,compose.cgroup.yml} /opt/kella-0.1.2/central/
+sed -i 's/^KELLA_VERSION=.*/KELLA_VERSION=0.1.2/' /opt/kella-0.1.2/central/central.env
+```
 
-## ধাপ ৮: 4 GB সার্ভারের জন্য RAM-এর সীমা ঠিক করো
+Telegram, SMTP বা AI provider-এর key গুলো `providers.env`-এ বসবে। পরে বসালেও চলবে।
 
-একই ফোল্ডারে `compose.small-host.yml` নামে একটা ফাইল বানাও। এটা না দিলে Kella যত ইচ্ছা RAM নিতে পারে। তখন RAM ফুরিয়ে গেলে Linux Meghly বা কাস্টমারের প্রসেস বন্ধ করে দিতে পারে।
+## ধাপ ১০: cgroup আর RAM-এর সীমার ফাইল (সার্ভার, প্রথমবার)
+
+`/opt/kella-0.1.2/central/compose.cgroup.yml`:
 
 ```yaml
 services:
-  postgres: { mem_limit: 512m }
-  nats:     { mem_limit: 192m }
+  postgres: { cgroup_parent: kella.slice, mem_limit: 512m }
+  migrate:  { cgroup_parent: kella.slice, mem_limit: 384m }
+  roles:    { cgroup_parent: kella.slice, mem_limit: 64m }
+  nats:     { cgroup_parent: kella.slice, mem_limit: 192m }
   metrics:
+    cgroup_parent: kella.slice
     mem_limit: 256m
     command: ['-retentionPeriod=${KELLA_METRICS_RETENTION:-15d}', '-dedup.minScrapeInterval=1ms', '-memory.allowedPercent=40']
   api:
+    cgroup_parent: kella.slice
     mem_limit: 384m
     environment: { DOTNET_gcServer: "0" }
   worker:
+    cgroup_parent: kella.slice
     mem_limit: 512m
     environment: { DOTNET_gcServer: "0" }
-  web:      { mem_limit: 64m }
-  gateway:  { mem_limit: 128m }
+  web:      { cgroup_parent: kella.slice, mem_limit: 64m }
+  gateway:  { cgroup_parent: kella.slice, mem_limit: 128m }
 ```
 
-সব মিলিয়ে Kella সর্বোচ্চ প্রায় 2 GB RAM নিতে পারবে। সাধারণ সময়ে নেবে 1 থেকে 1.3 GB।
-
----
-
-## ধাপ ৯: Kella চালু করো
+কমান্ড ছোট রাখতে একটা shortcut বানাও। নতুন version-এ গেলে শুধু `V` বদলাবে:
 
 ```bash
-cd /opt/kella-0.1.2/central
-docker compose --env-file central.env -f compose.yml -f compose.small-host.yml up -d
-docker compose --env-file central.env -f compose.yml -f compose.small-host.yml ps -a
-curl -s http://127.0.0.1:8090/health
+cat >> /root/.bashrc <<'RC'
+export KELLA_DIR=/opt/kella-0.1.2/central
+alias kdc='docker compose --env-file $KELLA_DIR/central.env -f $KELLA_DIR/compose.yml -f $KELLA_DIR/compose.cgroup.yml'
+RC
+source /root/.bashrc
+kdc config --quiet && echo "compose ঠিক আছে"
 ```
 
-ঠিক থাকলে ৭টা service দেখাবে "running"। `migrate` আর `roles` দেখাবে "exited (0)", এর মানে ওদের কাজ ঠিকমতো শেষ হয়েছে।
+## ধাপ ১১: Meghly panel-এ জায়গা রাখো আর ডোমেইন যোগ করো
 
-এরপর থেকে কমান্ড ছোট রাখতে চাইলে একটা alias বানিয়ে নাও:
+**ক) RAM রাখা:** Panel-এর সেটিংসে সার্ভারের মোট বিক্রি করার মতো RAM থেকে 2 GB কমিয়ে দাও, যাতে panel কাস্টমারদের সেটা না দেয়। সার্ভার 4 GB, Kella-র জন্য 2 GB, তাই panel-এর হাতে থাকবে প্রায় 1.5 GB (বাকিটা OS নেয়)।
+
+**খ) ডোমেইন:** যেটা তোমার সার্ভারে খাটে সেটা করো।
+
+- **Panel থেকে ডোমেইন বা proxy সেট করা যায়:** `kella.meghlycloud.com`-কে reverse proxy হিসেবে যোগ করো। Target হবে `http://127.0.0.1:8090`, SSL চালু রাখো।
+- **হাতে nginx:** `/etc/nginx/sites-available/kella.meghlycloud.com` ফাইলে লেখো:
+  ```nginx
+  server {
+      listen 80;
+      server_name kella.meghlycloud.com;
+      client_max_body_size 20m;
+      location / {
+          proxy_pass http://127.0.0.1:8090;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto https;
+          proxy_read_timeout 60s;
+      }
+  }
+  ```
+  তারপর চালাও:
+  ```bash
+  ln -sf /etc/nginx/sites-available/kella.meghlycloud.com /etc/nginx/sites-enabled/
+  nginx -t && systemctl reload nginx
+  certbot --nginx -d kella.meghlycloud.com
+  ```
+- **Caddy:** Caddyfile-এ যোগ করো `kella.meghlycloud.com { reverse_proxy 127.0.0.1:8090 }`, তারপর `systemctl reload caddy`।
+
+## ধাপ ১২: আপডেটের আগে backup (দ্বিতীয় বার থেকে, প্রতিবার)
 
 ```bash
-alias kdc='docker compose --env-file /opt/kella-0.1.2/central/central.env -f /opt/kella-0.1.2/central/compose.yml -f /opt/kella-0.1.2/central/compose.small-host.yml'
+KELLA_CENTRAL_ENV=/opt/kella-0.1.1/central/central.env \
+  sh /opt/kella-0.1.1/central/backup.sh /backups/kella-before-0.1.2
+ls -lh /backups/kella-before-0.1.2
 ```
 
----
+## ধাপ ১৩: চালু করো
 
-## ধাপ ১০: Proxy-তে Kella-র site যোগ করো
-
-**nginx হলে** `/etc/nginx/sites-available/kella.meghlycloud.com` ফাইলে:
-
-```nginx
-server {
-    listen 80;
-    server_name kella.meghlycloud.com;
-    client_max_body_size 20m;
-    location / {
-        proxy_pass http://127.0.0.1:8090;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_read_timeout 60s;
-    }
-}
-```
+**প্রথমবার:**
 
 ```bash
-ln -s /etc/nginx/sites-available/kella.meghlycloud.com /etc/nginx/sites-enabled/
-nginx -t && systemctl reload nginx
-certbot --nginx -d kella.meghlycloud.com
+kdc up -d
+kdc ps -a
 ```
 
-**Caddy হলে** এখনকার Caddyfile-এ শুধু এটুকু যোগ করো:
-
-```
-kella.meghlycloud.com {
-    reverse_proxy 127.0.0.1:8090
-}
-```
-
-তারপর browser-এ `https://kella.meghlycloud.com` খুলে দেখো Kella-র হোম পেজ আসছে কিনা।
-
----
-
-## ধাপ ১১: প্রথম প্রতিষ্ঠান আর Owner বানাও
+**আপডেটের সময়:** আগে পুরোনোটা বন্ধ করো, তারপর নতুনটা চালু করো। Stack-এর নাম (`kella`) আর volume আগের মতোই থাকে, তাই ডেটা হারাবে না:
 
 ```bash
-cd /opt/kella-0.1.2/central
+docker compose --env-file /opt/kella-0.1.1/central/central.env -f /opt/kella-0.1.1/central/compose.yml down
+# .bashrc-এ KELLA_DIR=/opt/kella-0.1.2/central করো, তারপর: source /root/.bashrc
+kdc up -d
+kdc ps -a
+```
+
+ঠিক থাকলে `kdc ps -a`-তে দেখাবে:
+- `postgres, nats, metrics, api, worker, web, gateway`: **running**। api আর web-এর পাশে **healthy**।
+- `migrate, roles`: **exited (0)**। এর মানে ওদের কাজ ঠিকমতো শেষ হয়েছে।
+
+কোনোটায় সমস্যা হলে লগ দেখো: `kdc logs --tail 100 api` (অথবা `worker`, `migrate`, `roles`)।
+
+## ধাপ ১৪: প্রথম Owner বানাও (শুধু প্রথমবার)
+
+```bash
+cd $KELLA_DIR
 export Kella__OrgAdmin__Actor=ops
-read -r -s -p 'Owner password: ' Kella__OrgAdmin__OwnerPassword
+read -r -s -p 'Owner password: ' Kella__OrgAdmin__OwnerPassword; echo
 export Kella__OrgAdmin__OwnerPassword
-docker compose --env-file central.env -f compose.yml run --rm \
-  -e Kella__OrgAdmin__Actor -e Kella__OrgAdmin__OwnerPassword \
+kdc run --rm -e Kella__OrgAdmin__Actor -e Kella__OrgAdmin__OwnerPassword \
   migrate org-admin create 'Meghly' owner@meghlycloud.com 'Meghly Owner' en
 unset Kella__OrgAdmin__OwnerPassword
 ```
 
-তারপর `https://kella.meghlycloud.com/login` এ লগইন করো। TOTP (Authenticator app) চালু করো। Owner হিসেবে লগইন করলে `/admin` পেজে নিয়ে যাবে।
+## ধাপ ১৫: এই সার্ভারেই agent বসাও (শুধু প্রথমবার, পরে update)
 
-দেখে নাও সব ঠিক আছে কিনা:
-- Overview-তে "Attack attempts per hour" গ্রাফ আছে কিনা।
-- Worker চালু হওয়ার এক-দুই মিনিটের মধ্যে Risk Map নিজে থেকে চালু হয়েছে কিনা।
+1. `https://kella.meghlycloud.com`-এ Owner হিসেবে লগইন করো। **Servers** পেজে গিয়ে একবার ব্যবহারের enrollment key বানাও।
+2. তারপর সার্ভারে চালাও:
+   ```bash
+   cd /opt/kella-0.1.2
+   sh ./install.sh --release-public-key ./trusted-kella-release.pem \
+     --cloud https://kella.meghlycloud.com --key ENROLLMENT_KEY_এখানে
+   sh ./install.sh --diagnostics
+   systemctl status kella-agent --no-pager
+   journalctl -u kella-agent -n 60 --no-pager
+   ```
+
+- Agent **systemd service হিসেবে root দিয়ে চলে, `kella.slice`-এর বাইরে।** এটা ইচ্ছা করেই, কারণ ওকে পুরো সার্ভারের লগ পড়তে হয় আর firewall বদলাতে হয়। RAM নেয় 50 MB-এর কম।
+- নতুন agent শুরুতে **dry-run** মোডে থাকে। মানে শুধু দেখে আর জানায়, কাউকে block করে না।
+- পরের version-এ agent আপডেট করতে: `sh ./update-agent.sh --release-public-key ./trusted-kella-release.pem`
 
 ---
 
-## ধাপ ১২: যে সার্ভার পাহারা দেবে, সেখানে agent বসাও
+# অংশ গ: পুরো টেস্ট (প্রতিটা deploy-এর পরে)
 
-1. Dashboard-এ **Servers** পেজে গিয়ে একবার ব্যবহার করা যায় এমন একটা enrollment key বানাও।
-2. Bundle-টা (অথবা শুধু agent-এর ফাইলগুলো আর `trusted-kella-release.pem`) ওই সার্ভারে কপি করো।
-3. তারপর চালাও:
+নিচের প্রতিটা ঘরে টিক দিয়ে যাও। কোনোটা ফেল করলে ধাপ ১৯ (rollback) দেখো।
+
+## ১৬ক. সার্ভারে
+
+- [ ] `kdc ps -a`: ৭টা running, ২টা exited (0)
+- [ ] `curl -s http://127.0.0.1:8090/health`: সফল উত্তর আসে
+- [ ] `systemd-cgls /kella.slice | head`: Kella-র container গুলো `kella.slice`-এর নিচে দেখায়
+- [ ] `systemctl show kella.slice -p MemoryCurrent`: 2 GB-এর অনেক নিচে (সাধারণত 1 থেকে 1.3 GB)
+- [ ] `free -h`: "available" 500 MB-এর বেশি
+- [ ] Panel-এর অন্য কাস্টমার সাইট আর Meghly Voice আগের মতো খুলছে
+
+## ১৬খ. ব্রাউজারে
+
+- [ ] `https://kella.meghlycloud.com/`: হোম পেজ আসে, SSL ঠিক আছে (তালা চিহ্ন)
+- [ ] `/login`: Owner দিয়ে লগইন, TOTP সেটআপ, তারপর `/admin`-এ নিয়ে যায়
+- [ ] বাঁ মেনু থেকে Overview: "Attack attempts per hour" গ্রাফ দেখায়
+- [ ] **Servers**: 103.169.160.240 "online", heartbeat আসছে
+- [ ] **Risk Map**: বাটনে চাপ ছাড়াই চালু, সার্ভারের নোড দেখায় (worker চালু হওয়ার এক-দুই মিনিট পরে)
+- [ ] **Mail Guard**: এই সার্ভারে মেইল সার্ভিস থাকলে Postfix/Dovecot ধরা পড়েছে
+
+## ১৬গ. আক্রমণের মতো করে একটা টেস্ট (dry-run অবস্থায়)
+
+অন্য একটা মেশিন থেকে (তোমার PC বা অন্য VPS) ভুল পাসওয়ার্ড দিয়ে কয়েকবার SSH করার চেষ্টা করো:
 
 ```bash
-sudo sh ./install.sh --release-public-key ./trusted-kella-release.pem \
-  --cloud https://kella.meghlycloud.com --key ONE_USE_ENROLLMENT_KEY
-sudo sh ./install.sh --diagnostics
-sudo journalctl -u kella-agent -n 60
+for i in $(seq 1 12); do ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no fakeuser@103.169.160.240 exit; done
 ```
 
-- নতুন agent শুরুতে **dry-run** মোডে থাকে। মানে শুধু দেখে আর জানায়, কাউকে block করে না। এই মোডে কয়েকদিন রেখে দেখো।
-- block চালু করার আগে allowlist-এ এগুলো রাখো: নিজের অফিসের IP, মনিটরিং-এর IP, payment gateway আর SIP carrier-এর IP।
-- Agent যে Kella-র ঠিকানায় রিপোর্ট পাঠায় (cloud endpoint), সেই IP সে কখনো block করে না।
+- [ ] কয়েক সেকেন্ডের মধ্যে Overview গ্রাফে failed login বাড়ে
+- [ ] **Incidents** পেজে SSH brute-force incident খোলে, attacker IP দেখায়
+- [ ] Incident থেকে Risk Map খুললে attacker IP থেকে সার্ভার পর্যন্ত লাইন দেখায়
+- [ ] প্রস্তাবিত block action দেখায়, কিন্তু dry-run থাকায় আসলে block হয় না
+- [ ] Telegram বা মেইল সেট করা থাকলে alert আসে
 
----
+> **সাবধান:** এই টেস্ট অফিসের IP থেকে করলে, পরে block চালু করার সময় ওই IP allowlist-এ রাখবে। না হলে নিজেরাই আটকে যাবে।
 
-## ধাপ ১৩: নিয়মিত কাজ (cron)
+## ১৬ঘ. Backup ঠিকমতো ফেরত আনা যায় কিনা (মাসে একবার)
 
 ```bash
-crontab -e
+KELLA_CENTRAL_ENV=$KELLA_DIR/central.env sh $KELLA_DIR/backup.sh /backups/kella-test
+KELLA_CENTRAL_ENV=$KELLA_DIR/central.env sh $KELLA_DIR/restore-drill.sh /backups/kella-test kella_restore_drill
 ```
-
-```
-# প্রতি মাসে event partition আগে থেকে বানিয়ে রাখা
-0 3 1 * *  KELLA_CENTRAL_ENV=/opt/kella-0.1.2/central/central.env sh /opt/kella-0.1.2/central/prepare-partitions.sh
-# প্রতিদিন backup (পরে সার্ভারের বাইরে কপি করবে)
-30 2 * * * KELLA_CENTRAL_ENV=/opt/kella-0.1.2/central/central.env sh /opt/kella-0.1.2/central/backup.sh /backups/kella-$(date +\%F)
-```
-
-পুরোনো ইভেন্ট মোছার স্ক্রিপ্ট `retention.sh` প্রথমে `--apply` ছাড়া চালাবে। দেখে নিশ্চিত হলে তারপর `--apply` দিয়ে চালাবে (OPERATOR-GUIDE দেখো)। নতুন version-এ গেলে cron-এর path-এ নতুন ফোল্ডারের নাম বসাতে ভুলো না।
 
 ---
 
-## ধাপ ১৪: পরের version-এ আপডেট
+# অংশ ঘ: চালু হওয়ার পরের কাজ
 
-1. PC-তে নতুন bundle বানাও, যেমন `0.1.3`। তারপর সার্ভারে কপি করে `docker load` চালাও।
-2. Backup নাও: `backup.sh`।
-3. নতুন ফোল্ডারে পুরোনো `central.env`, `providers.env` আর `compose.small-host.yml` কপি করো। তারপর `KELLA_VERSION=0.1.3` বসাও।
-4. `up -d` চালাও। Migration নিজে থেকেই চলবে।
-5. দেখে নাও health, লগইন আর ইভেন্ট আসা ঠিক আছে কিনা।
-6. আগের bundle আর backup রেখে দাও, যতদিন না নতুনটা ঠিকমতো চলছে।
+## ধাপ ১৭: Block চালু করা (dry-run থেকে আসল)
+
+কয়েকদিন dry-run-এ দেখে নিশ্চিত হলে তবেই block চালু করবে:
+1. Allowlist-এ এগুলো রাখো: অফিসের IP, তোমার বাসার IP, মনিটরিং-এর IP, payment gateway, SIP carrier, আর Meghly Voice-এর carrier IP।
+2. শুরুতে block-গুলো **হাতে approve করার** মোডে রাখো, নিজে থেকে block হবে না।
+3. মনে রেখো, এক সার্ভারে সব থাকায় একটা IP block মানে সব কাস্টমারের জন্য block।
+
+## ধাপ ১৮: নিয়মিত কাজ (cron, সার্ভার)
+
+`crontab -e` চালিয়ে এই লাইনগুলো যোগ করো:
+
+```
+KELLA_CENTRAL_ENV=/opt/kella-current/central/central.env
+# প্রতি মাসের ১ তারিখে event partition আগে থেকে বানিয়ে রাখা
+0 3 1 * *  sh /opt/kella-current/central/prepare-partitions.sh
+# প্রতিদিন রাত ২:৩০-এ backup
+30 2 * * * sh /opt/kella-current/central/backup.sh /backups/kella-$(date +\%F)
+# প্রতিদিন ৪টায় ৭ দিনের পুরোনো backup মুছে ফেলা (সার্ভারের বাইরে কপি রাখা থাকলে)
+0 4 * * *  find /backups -maxdepth 1 -name 'kella-*' -mtime +7 -exec rm -rf {} +
+```
+
+প্রতিবার deploy-এর পরে `ln -sfn /opt/kella-0.1.2 /opt/kella-current` চালাও, তাহলে cron সবসময় নতুন version ধরবে। Backup অবশ্যই সার্ভারের বাইরে কপি করবে (rsync বা অন্য সার্ভারে)।
+
+পুরোনো ইভেন্ট মোছা: `retention.sh ORG_ID 30 90` প্রথমে চালিয়ে দেখো কী কী মুছবে। নিশ্চিত হলে তারপর `--apply` দিয়ে চালাও।
+
+## ধাপ ১৯: Rollback (নতুন version-এ সমস্যা হলে)
+
+```bash
+kdc down
+# KELLA_DIR আগের version-এ ফিরিয়ে দাও (/opt/kella-0.1.1/central), তারপর: source /root/.bashrc
+kdc up -d
+```
+
+- Database-এর গঠন যদি না বদলে থাকে, তাহলে এটুকুই যথেষ্ট।
+- বদলে থাকলে ধাপ ১২-এর backup আলাদা database-এ ফেরত আনো, তারপর সেটাতে সরাও। এর নিয়ম [OPERATOR-GUIDE.md](OPERATOR-GUIDE.md)-এর "Central update and rollback" অংশে আছে।
+- পুরোনো bundle ফোল্ডার আর backup ততদিন মুছবে না, যতদিন না নতুন version কয়েকদিন ঠিকমতো চলে।
 
 ---
 
-## 240 সার্ভারে (4 GB RAM) Kella চালালে কী কী সমস্যা হতে পারে
+# অংশ ঙ: 103.169.160.240 (4 GB RAM)-এ কী কী সমস্যা হতে পারে
 
-**সংক্ষেপে:** চলবে। তবে শর্ত হলো RAM-এর সীমা (ধাপ ৮) আর swap (ধাপ ৫) দিতে হবে, আর সার্ভারে এখন যা চলছে সেগুলো মিলিয়ে 2 GB-র বেশি RAM খাওয়া যাবে না। এর বেশি খেলে Kella-কে আলাদা সার্ভারে নেওয়াই ভালো।
+**সংক্ষেপে:** চলবে, যদি ধাপ ৪ (swap), ধাপ ৫ (`kella.slice`), ধাপ ১০ (RAM-এর সীমা) আর ধাপ ১১ক (panel-এ 2 GB রাখা) মানো।
 
-### ১. RAM: সবচেয়ে বড় ঝুঁকি
+### RAM
 
-| Service | সাধারণ সময়ে | সীমা (ধাপ ৮) |
+| Service | সাধারণ সময়ে | সীমা |
 |---|---|---|
 | postgres | 150–350 MB | 512 MB |
 | worker (.NET) | 200–400 MB | 512 MB |
 | api (.NET) | 150–300 MB | 384 MB |
-| metrics (VictoriaMetrics) | 80–200 MB | 256 MB |
+| metrics | 80–200 MB | 256 MB |
 | nats | 30–80 MB | 192 MB |
 | gateway + web | 30–60 MB | 192 MB |
-| kella-agent | 50 MB-এর কম | — |
-| **মোট** | **প্রায় 1–1.3 GB** | **প্রায় 2 GB** |
+| **Kella মোট** | **প্রায় 1–1.3 GB** | **kella.slice: 2 GB** |
+| kella-agent (slice-এর বাইরে) | 50 MB-এর কম | — |
 
-- 4 GB-র মধ্যে OS আর Docker নিজেই প্রায় 400–600 MB নেয়। তাই Meghly panel, কাস্টমারের প্রজেক্ট আর অন্য সব মিলিয়ে **1.5 GB-র বেশি** RAM খেলে চাপ পড়বে।
-- RAM-এর সীমা না দিলে VictoriaMetrics আর .NET পুরো সার্ভারের RAM দেখে যত খুশি RAM নিতে পারে। তখন RAM ফুরিয়ে গেলে Linux যেকোনো প্রসেস বন্ধ করে দিতে পারে, কাস্টমারের সাইটও।
-- Worker সীমায় (512 MB) পৌঁছালে Docker সেটাকে নিজে থেকে আবার চালু করবে। ঘনঘন restart হলে (`docker stats` আর `kdc ps` দিয়ে দেখো) worker-এর সীমা 768 MB করো।
+- OS আর Docker নেয় প্রায় 0.5 GB। তাই panel-এর বাকি সব অ্যাপের জন্য থাকে প্রায় 1.5 GB।
+- `kella.slice` থাকায় Kella কখনো panel-এর কাস্টমারদের RAM কেড়ে নেবে না। সবচেয়ে খারাপ হলে Kella-র কোনো service নিজে restart হবে, অন্য কারো কিছু হবে না।
+- Worker বারবার restart হলে (`kdc ps`-এ RESTARTS দেখো, বা `kdc logs worker`) worker-এর সীমা 768 MB করো, আর `MemoryMax` 2.3G করো।
 
-### ২. ডিস্ক
+### ডিস্ক
 
-- আক্রমণ বেশি হলে ইভেন্টের সংখ্যা দ্রুত বাড়ে। 30 দিন রাখলে কয়েক GB হয়ে যেতে পারে। `retention.sh` আর metrics-এর retention 15 দিন রাখো। প্রতি সপ্তাহে `df -h` দেখো।
-- ডিস্ক ভরে গেলে Postgres বন্ধ হয়ে যাবে। তখন একই ডিস্কে থাকা অন্য সার্ভিসগুলোও বিপদে পড়বে।
+- আক্রমণ বেশি হলে ইভেন্ট দ্রুত জমে। তাই metrics 15 দিন রাখো, `retention.sh` নিয়মিত চালাও, আর সপ্তাহে একবার `df -h` দেখো।
+- ডিস্ক ভরে গেলে Postgres বন্ধ হয়ে যায়, আর একই ডিস্কে থাকা panel-এর সাইটগুলোও বিপদে পড়ে।
 
-### ৩. CPU
+### CPU
 
-- সাধারণ সময়ে CPU কম লাগে। তবে প্রতি ১০ মিনিটে Risk Map-এর হিসাব আর বড় আক্রমণের সময় rule চালানোয় অল্প সময়ের জন্য CPU বেড়ে যায়। 2 vCPU থাকলে সমস্যা হবে না, 1 vCPU হলে একটু ধীর লাগতে পারে।
-- Build কখনো সার্ভারে বানাবে না (ধাপ ০ দেখো)।
+- সাধারণ সময়ে CPU কম লাগে। প্রতি ১০ মিনিটে Risk Map-এর হিসাব আর বড় আক্রমণের সময় অল্প সময়ের জন্য বাড়ে। `CPUQuota=150%` থাকায় অন্যদের CPU কেড়ে নেবে না।
+- Build কখনো এই সার্ভারে বানাবে না, শুধু PC-তে (ধাপ ৭)।
 
-### ৪. যে সার্ভার পাহারা দেয় আর যাকে পাহারা দেয়, দুটো একই
+### একই সার্ভার পাহারা দিচ্ছে, আবার নিজেও পাহারায় আছে
 
-- এই সার্ভার পুরো বন্ধ হয়ে গেলে Kella-ও বন্ধ হয়ে যাবে। তখন কেউ alert পাঠাবে না। সাথে বাইরের কোনো সহজ uptime মনিটর (যেমন UptimeRobot) রাখো।
-- Kella যখন কোনো IP block করে, সেটা পুরো সার্ভারের জন্য block হয়। তাই একজন কাস্টমারের সমস্যায় অন্য কাস্টমারও আটকে যেতে পারে। শুরুতে dry-run রাখো, আর block-গুলো হাতে approve করার মোডে রাখো।
+- 103.169.160.240 বন্ধ হয়ে গেলে Kella-ও বন্ধ হবে, তখন কেউ alert পাঠাবে না। বাইরে থেকে একটা uptime মনিটর রাখো (যেমন UptimeRobot), যেটা `https://kella.meghlycloud.com/health` আর panel দুটোই দেখবে।
+- Block পুরো সার্ভারের জন্য হয়, তাই ধাপ ১৭ ভালো করে মানো।
 
-### ৫. Port আর অন্যান্য
+### কখন Kella-কে আলাদা সার্ভারে নেবে
 
-- 80 আর 443 Kella ধরবে না (`127.0.0.1:8090`), তাই এখনকার কিছুর সাথে ঝামেলা হবে না।
-- Kella-র নিজের Postgres, NATS আর metrics-এর কোনো port বাইরে খোলা থাকে না। অন্য কোনো Postgres-এর সাথেও ঝামেলা হবে না।
-- Backup অবশ্যই সার্ভারের বাইরে রাখবে। একই সার্ভারে রাখলে সার্ভার নষ্ট হলে backup-ও হারাবে।
+- `free -h`-এ "available" সবসময় 500 MB-এর কম থাকছে, অথবা swap সবসময় ব্যবহার হচ্ছে।
+- Worker বা postgres দিনে কয়েকবার restart হচ্ছে।
+- অনেক সার্ভারে (৫টার বেশি) agent বসাতে হচ্ছে, বা প্রতিদিন লাখের বেশি ইভেন্ট আসছে।
 
-### কখন আলাদা সার্ভারে নেবে
+এর যেকোনোটা হলে Kella-কে একটা আলাদা ছোট VPS-এ নাও (2 vCPU, 4 GB)। 103.169.160.240-এ তখন শুধু agent থাকবে, যেটা নতুন ঠিকানায় রিপোর্ট পাঠাবে।
 
-- `free -h` দেখালো Kella চালু হওয়ার পরও 500 MB-র কম "available" থাকছে।
-- Swap সবসময় ব্যবহার হচ্ছে, বা worker ঘনঘন restart হচ্ছে।
-- অনেকগুলো সার্ভারে (৫টার বেশি) agent বসাতে হচ্ছে, বা প্রতিদিন লাখের বেশি ইভেন্ট আসছে।
+---
 
-এর যেকোনোটা হলে Kella-কে আলাদা একটা ছোট VPS-এ নাও। 2 vCPU আর 4 GB হলে শুধু Kella-র জন্য যথেষ্ট। পুরোনো সার্ভারে তখন শুধু agent থাকবে।
+## এক নজরে প্রতিবারের deploy
+
+```
+PC (PowerShell): git push origin main
+PC (WSL):        git pull → build-release.sh 0.1.X → verify-bundle.sh
+PC (WSL):        scp out/kella-0.1.X → root@103.169.160.240:/opt/
+সার্ভার:          sha256sum -c → docker load → central.env কপি করে version বদলাও
+সার্ভার:          backup.sh → পুরোনো stack down → KELLA_DIR বদলাও → kdc up -d
+সার্ভার:          ln -sfn /opt/kella-0.1.X /opt/kella-current
+টেস্ট:            অংশ গ-এর তালিকা ধরে টিক দাও → সমস্যা হলে ধাপ ১৯
+```
