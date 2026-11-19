@@ -6,7 +6,7 @@ You are building **Kella**, a multi-tenant security and reliability platform. Re
 
 Phases 1–8 and Graph G1–G4 are done. **Phase 9 and Phase 10 (16 steps) are authorized to run end to end without per-step approval; read `docs/HANDOFF-PHASE-9-10.md` first.** Graph G5 is not part of that assignment.
 
-> **Kella Lite (AppSumo edition):** full plan in `docs/appsumo/KELLA-LITE-APPSUMO.md` (steps L0–L11). Start only when the owner says "Step L1 করো" (or L0).
+> **Kella Lite (AppSumo edition):** full plan in `lite/KELLA-LITE-APPSUMO.md` (steps L0–L11). Start only when the owner says "Step L1 করো" (or L0).
 
 ## Repository layout
 
