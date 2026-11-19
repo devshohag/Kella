@@ -1,16 +1,31 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
-import { api, type TotpSetup } from '../api'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { api, canAdminister, type AuthUser, type TotpSetup } from '../api'
 import styles from './Login.module.css'
 
 export function Login() {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const { state } = useLocation()
+  const returnTo: unknown = state?.returnTo
+  const requestedPage = typeof returnTo === 'string' && returnTo.startsWith('/') && !returnTo.startsWith('//') && !returnTo.includes('\\')
+    ? returnTo
+    : null
   const session = useQuery({ queryKey: ['me'], queryFn: api.me, retry: false, staleTime: 30_000 })
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [setup, setSetup] = useState<TotpSetup | null>(null)
+
+  function destination(user: AuthUser) {
+    return requestedPage ?? (canAdminister(user) ? '/admin' : '/panel')
+  }
+
+  function enterPanel(user: AuthUser) {
+    queryClient.setQueryData(['me'], user)
+    navigate(destination(user), { replace: true })
+  }
 
   const signIn = useMutation({
     mutationFn: () => api.login(email, password, code),
@@ -19,18 +34,18 @@ export function Login() {
         setSetup(await api.totpSetup(result.setupToken))
         return
       }
-      navigate('/', { replace: true })
+      if (result.user) enterPanel(result.user)
     },
   })
 
   const enable = useMutation({
     mutationFn: () => api.totpEnable(setupToken, code),
-    onSuccess: () => navigate('/', { replace: true }),
+    onSuccess: enterPanel,
   })
 
   const setupToken = signIn.data?.setupToken ?? ''
 
-  if (session.data) return <Navigate to="/" replace />
+  if (session.data) return <Navigate to={destination(session.data)} replace />
 
   return (
     <div className={styles.page}>
@@ -128,6 +143,7 @@ export function Login() {
             <button className={`btn primary ${styles.submit}`} type="submit" disabled={signIn.isPending}>
               {signIn.isPending ? 'Signing in…' : 'Sign in'}
             </button>
+            <Link className="cap" to="/">Back to Kella home</Link>
           </>
         )}
       </form>

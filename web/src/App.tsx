@@ -16,6 +16,8 @@ import { Infrastructure } from './pages/Infrastructure'
 import { RiskMap } from './pages/RiskMap'
 import { Reports } from './pages/Reports'
 import { AiSettings } from './pages/AiSettings'
+import { Landing } from './pages/Landing'
+import { AdminPanel } from './pages/AdminPanel'
 
 function DashboardHome() {
   const session = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: 30_000 })
@@ -25,6 +27,7 @@ function DashboardHome() {
 export default function App() {
   return (
     <Routes>
+      <Route index element={<Landing />} />
       <Route path="login" element={<Login />} />
       <Route
         element={
@@ -33,7 +36,8 @@ export default function App() {
           </RequireAuth>
         }
       >
-        <Route index element={<DashboardHome />} />
+        <Route path="panel" element={<DashboardHome />} />
+        <Route path="admin" element={<AdminPanel />} />
         <Route path="incidents" element={<Incidents />} />
         <Route path="incidents/:id" element={<IncidentDetail />} />
         <Route path="servers" element={<Servers />} />

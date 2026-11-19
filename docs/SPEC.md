@@ -501,6 +501,8 @@ The roadmap extends this surface for manual organization provisioning, scoped se
 
 ## 15. Web app
 
+The public landing page is at `/` and includes a sample incident demo. At `/login`, Owner and Admin accounts enter the administration panel at `/admin`. The authenticated operations overview is at `/panel`. Each panel uses the existing organization and role permissions.
+
 Screens (see `docs/design/Kella-Frontend-Design.pdf`):
 1. Overview — status headline, tenant grid (one square per tenant), active incident card, servers table, attacks-blocked chart.
 2. Incident detail — timeline, AI analysis box, pending approvals, impact, top source IPs.

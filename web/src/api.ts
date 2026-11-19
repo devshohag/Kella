@@ -159,6 +159,10 @@ export interface AuthUser {
   restricted: boolean
 }
 
+export function canAdminister(user?: AuthUser) {
+  return user != null && !user.restricted && (user.role === 'Owner' || user.role === 'Admin')
+}
+
 export interface LoginResult {
   totpSetupRequired: boolean
   setupToken: string | null

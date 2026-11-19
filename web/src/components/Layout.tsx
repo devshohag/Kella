@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { api } from '../api'
+import { api, canAdminister } from '../api'
 import styles from './Layout.module.css'
 
 const nav = [
-  { to: '/', label: 'Overview', end: true },
+  { to: '/panel', label: 'Overview', end: true },
   { to: '/incidents', label: 'Incidents' },
   { to: '/servers', label: 'Servers' },
   { to: '/tenants', label: 'Tenants' },
@@ -38,7 +38,7 @@ export function Layout() {
     mutationFn: api.logout,
     onSuccess: () => {
       queryClient.clear()
-      navigate('/login', { replace: true })
+      navigate('/', { replace: true })
     },
   })
 
@@ -60,7 +60,8 @@ export function Layout() {
             <hr className={styles.rule} />
             {settings.map((n) => <Item key={n.to} {...n} />)}
           </>}
-          {(session.data?.role === 'Owner' || session.data?.role === 'Admin') && <>
+          {canAdminister(session.data) && <>
+            <Item to="/admin" label="Admin panel" end />
             <Item to="/settings/ai" label="AI settings" />
             <Item to="/settings/audit" label="Audit log" />
           </>}

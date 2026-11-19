@@ -2,6 +2,7 @@
 @font-face { font-family: Plex; font-weight: 400; src: url(../assets/fonts/plex-400.woff2) format('woff2'); font-display: swap; }
 @font-face { font-family: Plex; font-weight: 500; src: url(../assets/fonts/plex-500.woff2) format('woff2'); font-display: swap; }
 @font-face { font-family: Plex; font-weight: 600; src: url(../assets/fonts/plex-600.woff2) format('woff2'); font-display: swap; }
+@font-face { font-family: Plex; font-weight: 700; src: url(../assets/fonts/plex-700.woff2) format('woff2'); font-display: swap; }
 @font-face { font-family: PlexCond; font-weight: 600; src: url(../assets/fonts/cond-600.woff2) format('woff2'); font-display: swap; }
 @font-face { font-family: PlexMono; font-weight: 400; src: url(../assets/fonts/mono-400.woff2) format('woff2'); font-display: swap; }
 
@@ -29,4 +30,71 @@
   --radius-panel: 10px;
   --radius-btn: 8px;
   --radius-pill: 20px;
+}
+
+/* Approved public landing page palette. */
+.public-theme {
+  --public-incident-text: #172541;
+  --public-metric-border: #364969;
+  --public-coverage-title: #405174;
+  --public-incident-meta: #536584;
+  --public-incident-description: #586881;
+  --public-paper: #f7f9fe;
+  --public-text: #101c30;
+  --public-muted: #53627b;
+  --public-blue: #2b51df;
+  --public-line: #dce4f4;
+  --public-focus: #546df6;
+  --public-surface: #fcfdff;
+  --public-navigation: #46546c;
+  --public-button-shadow: #2536a22a;
+  --public-blue-hover: #2342b7;
+  --public-button-light: #eef2ff;
+  --public-button-light-text: #223fba;
+  --public-button-light-border: #dae2ff;
+  --public-button-light-hover: #e1e9ff;
+  --public-glow: #dce9ff;
+  --public-glow-fade: #ecf2ff;
+  --public-background-mid: #f4f7ff;
+  --public-background-end: #edf2ff;
+  --public-category: #344a8a;
+  --public-lead: #495a76;
+  --public-audience: #62728c;
+  --public-grid: #708ed517;
+  --public-frame-light: #ffffffdc;
+  --public-frame-blue: #abbfff50;
+  --public-frame-border: #f8faff;
+  --public-shadow-deep: #233b742c;
+  --public-shadow-light: #233b741a;
+  --public-console: #14223c;
+  --public-console-text: #eaf1ff;
+  --public-console-shadow: #202b4852;
+  --public-console-line: #2b3b57;
+  --public-console-title: #e9f0ff;
+  --public-console-mark: #6c91ff;
+  --public-sample: #bbc8e1;
+  --public-console-glow: #1c3764;
+  --public-overline: #afc0df;
+  --public-metric-bg: #1a2b48;
+  --public-metric-label: #b5c5e0;
+  --public-metric-good: #91e8c6;
+  --public-metric-warn: #ffcf95;
+  --public-incident: #eef3fc;
+  --public-incident-border: #f9fbff;
+  --public-incident-type: #3f5070;
+  --public-incident-dot: #db9130;
+  --public-incident-line: #d8e1f0;
+  --public-incident-footer: #475b7e;
+  --public-approval-bg: #fae8d0;
+  --public-approval-text: #803b01;
+  --public-heartbeat-text: #becfec;
+  --public-heartbeat-dot: #78d5af;
+  --public-caption: #455c8b;
+  --public-coverage: #fbfcff;
+  --public-coverage-line: #dbe4f5;
+  --public-icon-bg: #ebf0ff;
+  --public-icon-text: #2d52cc;
+  --public-step-line: #e0e7fa;
+  --public-dialog-shadow: #101c3052;
+  --public-backdrop: #101c308f;
 }
