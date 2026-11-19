@@ -21,7 +21,10 @@ export function HourlyChart({ data, colors, mode, label, empty }: {
   const bw = (W - pl) / hours
   const start = Date.parse(data.start)
   const hourLabel = (i: number) => new Date(start + i * 3_600_000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-  const peakHour = totals.indexOf(Math.max(...totals))
+  const peakHour = mode === 'stacked' ? totals.indexOf(peak)
+    : Math.max(...data.series.map(s => s.counts.indexOf(peak)))
+  const peakX = pl + peakHour * bw + bw / 2
+  const peakAnchor = peakX > W - 60 ? 'end' : peakX < pl + 60 ? 'start' : 'middle'
 
   return <figure className={styles.figure}>
     <div className={styles.legend}>
@@ -54,17 +57,19 @@ export function HourlyChart({ data, colors, mode, label, empty }: {
           {i % 4 === 0 && <text x={x + bw / 2} y={H - 6} textAnchor="middle" className={styles.axis}>{hourLabel(i)}</text>}
         </g>
       })}
-      <text x={pl + peakHour * bw + bw / 2} y={Math.max(top + 12, y(mode === 'stacked' ? totals[peakHour] : peak) - 6)}
-        textAnchor="middle" className={styles.peak}>Peak {format(totals[peakHour])}</text>
+      <text x={peakAnchor === 'end' ? W : peakAnchor === 'start' ? pl : peakX} y={Math.max(top + 12, y(peak) - 6)}
+        textAnchor={peakAnchor} className={styles.peak}>Peak {format(peak)}</text>
     </svg>
   </figure>
 }
 
+/** Rounds the top of the axis so that each of the four gridline steps is 1, 2, 2.5 or 5 times a power of ten. */
 function niceMax(v: number) {
   if (v <= 4) return 4
-  const step = 10 ** Math.floor(Math.log10(v))
-  const nice = [1, 2, 2.5, 5, 10].map(m => m * step).find(m => m >= v) ?? 10 * step
-  return nice % 4 === 0 ? nice : Math.ceil(nice / 4) * 4
+  const raw = v / 4
+  const power = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 2.5, 5, 10].map(m => m * power).find(m => m >= raw) ?? 10 * power
+  return step * 4
 }
 
 function format(v: number) {
