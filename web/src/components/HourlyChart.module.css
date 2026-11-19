@@ -1,0 +1,8 @@
+.figure { margin: 10px 0 0; }
+.svg { width: 100%; height: auto; display: block; }
+.grid { stroke: var(--chart-grid); }
+.axis { font: 12px var(--font); fill: var(--faint); }
+.peak { font: 500 13px var(--font); fill: var(--ink); }
+.legend { display: flex; gap: 16px; justify-content: flex-end; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 10px; height: 10px; display: inline-block; }

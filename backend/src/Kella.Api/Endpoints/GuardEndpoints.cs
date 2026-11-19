@@ -37,6 +37,10 @@ public static class GuardEndpoints
                 .Where(e => (!access.WorkspaceId.HasValue || e.WorkspaceId == access.WorkspaceId) &&
                     (!access.TenantId.HasValue || e.TenantId == access.TenantId))
                 .OrderByDescending(e => e.Ts).Take(200).ToListAsync(ct);
+            var hourly = await HourlyActivity.BuildAsync(db.Events.AsNoTracking().Where(e => e.Module == module)
+                .Where(e => (!access.WorkspaceId.HasValue || e.WorkspaceId == access.WorkspaceId) &&
+                    (!access.TenantId.HasValue || e.TenantId == access.TenantId)),
+                GuardHourlySeries(module), DateTimeOffset.UtcNow, ct);
             var incidents = await db.Incidents.AsNoTracking().Where(i => (i.Type == module || i.Type.StartsWith(module + ".")) && i.Status != IncidentStatus.Resolved)
                 .Where(i => (!access.WorkspaceId.HasValue || i.WorkspaceId == access.WorkspaceId) &&
                     (!access.TenantId.HasValue || i.TenantId == access.TenantId))
@@ -144,7 +148,7 @@ public static class GuardEndpoints
                     !string.IsNullOrWhiteSpace(e.Attrs.GetValueOrDefault("sasl_username"))))
                     .ToLookup(e => e.ServerId)
                 : null;
-            return Results.Ok(new { events, incidents, assets, customers, webSites, voiceTrunks, reputation, reputationHistory,
+            return Results.Ok(new { events, hourly, incidents, assets, customers, webSites, voiceTrunks, reputation, reputationHistory,
                 spamhausConfigured, queueHistory, pendingActions, restricted = access.Restricted,
                 servers = servers.Where(s => s.Guards.Contains(module, StringComparer.OrdinalIgnoreCase)).Select(s => new
             {
@@ -313,4 +317,14 @@ public static class GuardEndpoints
         if (transaction is not null) await transaction.CommitAsync(ct);
         return Results.Ok(new { action.Id });
     }
+
+    /// <summary>Hourly chart series per guard: failed and successful logins for mail and voice, all events for web.</summary>
+    internal static IReadOnlyList<HourlySeriesDefinition> GuardHourlySeries(string module) => module switch
+    {
+        "mail" => [new("failed", "Failed logins", [EventTypes.MailAuthFailed]),
+            new("succeeded", "Successful logins", [EventTypes.MailAuthSucceeded])],
+        "voice" => [new("failed", "Failed SIP logins", [EventTypes.VoiceSipAuthFailed]),
+            new("succeeded", "Successful SIP logins", [EventTypes.VoiceSipAuthSucceeded])],
+        _ => [new("events", "Web events", null)],
+    };
 }

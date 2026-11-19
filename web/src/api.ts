@@ -24,6 +24,13 @@ export interface Overview {
   openIncidents: number
   pendingApprovals: number
   activeIncidents: IncidentListItem[]
+  attacks: HourlyActivity
+}
+
+/** Event counts per hour for the last 24 hours, oldest first (HourlyActivityDto). */
+export interface HourlyActivity {
+  start: string
+  series: { key: string; label: string; counts: number[] }[]
 }
 
 export interface ServerListItem {
@@ -179,6 +186,7 @@ export interface Workspace { id: string; name: string }
 export interface Asset { id: string; tenantId: string | null; workspaceId: string | null; serverId: string | null; kind: string; identifier: string }
 export interface AssetMapping { tenantId: string | null; workspaceId: string | null; serverId: string; kind: string; identifier: string }
 export interface GuardData {
+  hourly: HourlyActivity
   events: (IncidentEvent & { serverId: string; assetId: string | null; tenantId: string | null })[]
   incidents: { id: string; number: number; title: string; severity: Severity; status: IncidentStatus }[]
   assets: Asset[]

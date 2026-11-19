@@ -23,6 +23,11 @@
   --ok:   #1C9C74;  --ok-bg:   #E4F4EE;  --ok-ink:   #11704F;
   --info: #2F5BEA;  --info-bg: #E8EEFD;  --info-ink: #2140B0;
 
+  /* Charts (docs/design/kella-screens.html) */
+  --chart-grid: #E6EAEF;
+  --chart-1: #2F5BEA;  --chart-2: #8FA4F3;  --chart-3: #C3CEF8;
+  --chart-fail: #E9A1AA;
+
   --font: Plex, system-ui, sans-serif;
   --font-num: PlexCond, Plex, sans-serif;
   --font-mono: PlexMono, ui-monospace, monospace;

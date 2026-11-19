@@ -4,6 +4,4 @@
 .scroll { overflow-x: auto; }
 .stats { display: flex; gap: 24px; flex-wrap: wrap; }
 .stats strong { display: block; font-family: var(--font-num); font-size: 30px; }
-.chart { display: flex; align-items: end; gap: 4px; height: 110px; padding-top: 10px; }
-.bar { flex: 1; min-width: 4px; background: var(--info); border-radius: 3px 3px 0 0; }
 .choice { color: var(--info); border: 0; background: transparent; text-align: left; font: inherit; }

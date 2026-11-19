@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { api, severityClass, timeAgo } from '../api'
 import styles from './Overview.module.css'
+import { HourlyChart } from '../components/HourlyChart'
 
 // SPEC §15 screen 1. TODO(Phase 1): tenant grid needs GET /api/overview to return per-tenant states.
 export function Overview() {
@@ -27,6 +28,12 @@ export function Overview() {
         <Stat value={data.tenants} label="Tenants" />
         <Stat value={data.pendingApprovals} label="Needs your approval" alert={data.pendingApprovals > 0} />
       </div>
+
+      <section className="panel">
+        <div className="panel-head"><h2>Attack attempts per hour</h2><span className="cap">Failed logins, last 24 h</span></div>
+        <HourlyChart data={data.attacks} mode="stacked" label="Failed logins per hour by service, oldest hour on the left"
+          colors={['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)']} empty="No failed logins in the last 24 hours." />
+      </section>
 
       <section className="panel">
         <div className="panel-head"><h2>Open incidents</h2><Link to="/incidents" className="cap">See all</Link></div>

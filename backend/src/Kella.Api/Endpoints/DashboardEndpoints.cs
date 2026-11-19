@@ -9,7 +9,7 @@ using Kella.Infrastructure.Security;
 
 namespace Kella.Api.Endpoints;
 
-public sealed record OverviewDto(int ServersOnline, int ServersTotal, int Tenants, int OpenIncidents, int PendingApprovals, IReadOnlyList<IncidentListItem> ActiveIncidents);
+public sealed record OverviewDto(int ServersOnline, int ServersTotal, int Tenants, int OpenIncidents, int PendingApprovals, IReadOnlyList<IncidentListItem> ActiveIncidents, HourlyActivityDto Attacks);
 public sealed record IncidentListItem(Guid Id, string Number, string Title, string Severity, string Status, DateTimeOffset OpenedAt, string Type,
     DateTimeOffset UpdatedAt, Guid? AssignedToId, DateTimeOffset? AcknowledgedAt);
 public sealed record ServerListItem(Guid Id, string Name, string? PublicIp, string Status, IReadOnlyList<string> Detected, IReadOnlyList<string> Guards, DateTimeOffset? LastSeenAt,
@@ -24,6 +24,14 @@ public sealed record SiteWafRequest(Guid AssetId, string Mode);
 /// <summary>Dashboard API (SPEC §14). Requires an authenticated organization on the request.</summary>
 public static class DashboardEndpoints
 {
+    /// <summary>Failed login attempts stacked by where they hit: mail, servers (SSH/RDP) and voice.</summary>
+    internal static readonly IReadOnlyList<HourlySeriesDefinition> AttackSeries =
+    [
+        new("mail", "Mail logins", [EventTypes.MailAuthFailed]),
+        new("server", "SSH and RDP logins", [EventTypes.SshAuthFailed, EventTypes.WindowsRdpFailed]),
+        new("voice", "SIP logins", [EventTypes.VoiceSipAuthFailed]),
+    ];
+
     public static void MapDashboardEndpoints(this WebApplication app, bool requireAuth)
     {
         var g = app.MapGroup("/api").WithTags("Dashboard").AddEndpointFilter<RequireOrgFilter>();
@@ -58,7 +66,8 @@ public static class DashboardEndpoints
                 await db.Tenants.CountAsync(ct),
                 await db.Incidents.CountAsync(i => i.Status != IncidentStatus.Resolved, ct),
                 await db.Actions.CountAsync(a => a.Status == ActionStatus.PendingApproval, ct),
-                open.Select(ToListItem).ToList());
+                open.Select(ToListItem).ToList(),
+                await HourlyActivity.BuildAsync(db.Events.AsNoTracking(), AttackSeries, DateTimeOffset.UtcNow, ct));
         });
 
         g.MapGet("/servers", async (KellaDbContext db, CancellationToken ct) =>

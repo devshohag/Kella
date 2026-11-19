@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, severityClass, timeAgo } from '../api'
 import styles from './Management.module.css'
+import { HourlyChart } from '../components/HourlyChart'
 
 function VoicePrefixes({ id }: { id: string }) {
   const client = useQueryClient()
@@ -80,8 +81,6 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
   const canEditMail = session.data?.role === 'Owner' || session.data?.role === 'Admin'
   const title = { mail: 'Mail Guard', web: 'Web Guard', voice: 'Voice Guard' }[module]
   const data = query.data
-  const buckets = Array.from({ length: 24 }, (_, hour) => data?.events.filter(e => Math.floor((Date.now() - Date.parse(e.ts)) / 3_600_000) === 23 - hour).length ?? 0)
-  const max = Math.max(1, ...buckets)
   return <div className="page"><div><h1>{title}</h1><p className="sub">Recent normalized events, affected customers and open incidents.</p></div>
     {query.error && <p className="error">{query.error.message}</p>}{query.isPending && <p className="cap">Loading activity…</p>}
     {data && <>
@@ -159,9 +158,11 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
             })}</tbody>
           </table>}
       </section>}
-      <section className="panel"><h2>Event activity over 24 hours</h2>
-        {data.events.length ? <div className={styles.chart} role="img" aria-label="Events per hour, oldest to newest">{buckets.map((count, i) => <div key={i} className={styles.bar} style={{ height: `${Math.max(2, count / max * 100)}%` }} title={`${23 - i} hours ago: ${count} events`} />)}</div> : <p className="empty">No {module} events received in the last 24 hours.</p>}
-        <p className="cap">Based on the latest {data.events.length} events, up to 200. Oldest hour on the left.</p>
+      <section className="panel">
+        <div className="panel-head"><h2>{module === 'web' ? 'Web events per hour' : module === 'mail' ? 'Mail logins per hour' : 'SIP logins per hour'}</h2><span className="cap">Last 24 h</span></div>
+        <HourlyChart data={data.hourly} mode="grouped" label={`${module} activity per hour, oldest hour on the left`}
+          colors={module === 'web' ? ['var(--chart-1)'] : ['var(--chart-fail)', 'var(--ok)']}
+          empty={`No ${module} events received in the last 24 hours.`} />
       </section>
       <section className="panel"><h2>Active incidents</h2>{!data.incidents.length && <p className="empty">No active incidents.</p>}<table><tbody>{data.incidents.map(i => <tr key={i.id}><td><Link to={`/incidents/${i.id}`}>INC-{i.number}</Link></td><td>{i.title}</td><td><span className={`pill ${severityClass[i.severity]}`}>{i.severity}</span></td><td>{i.status}</td></tr>)}</tbody></table></section>
       {module === 'mail' && canEditMail && !data.restricted && <ConfirmMailCampaign />}
