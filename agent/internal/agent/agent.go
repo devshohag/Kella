@@ -19,6 +19,7 @@ import (
 	"github.com/devshohag/kella/agent/internal/client"
 	"github.com/devshohag/kella/agent/internal/collect"
 	"github.com/devshohag/kella/agent/internal/config"
+	"github.com/devshohag/kella/agent/internal/mailfilter"
 	"github.com/devshohag/kella/agent/internal/model"
 	"github.com/devshohag/kella/agent/internal/queue"
 )
@@ -34,7 +35,8 @@ type Agent struct {
 	authLog  string
 	mailLog  string
 
-	queue *queue.Queue
+	queue  *queue.Queue
+	filter *mailfilter.Client
 }
 
 func New(cfg *config.Config) (*Agent, error) {
@@ -53,6 +55,15 @@ func New(cfg *config.Config) (*Agent, error) {
 	}
 	a := &Agent{cfg: cfg, api: client.New(cfg.CloudURL, ""), runner: runner, queue: q}
 	a.configurePlatform()
+	if cfg.MailFilter.Endpoint != "" {
+		a.filter, err = mailfilter.New(cfg.MailFilter.Endpoint, cfg.MailFilter.Adapter, os.Getenv(cfg.MailFilter.TokenEnv))
+		if err != nil {
+			return nil, err
+		}
+		if cfg.MailFilter.AllowControls {
+			a.runner.MailFilterAction = a.filter.Execute
+		}
+	}
 	return a, nil
 }
 
@@ -72,6 +83,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	start(a.commandLoop)
 	start(a.factsLoop)
 	a.startPlatform(start)
+	if a.filter != nil {
+		defer a.filter.Close()
+		start(a.mailFilterLoop)
+	}
 
 	<-ctx.Done()
 	wg.Wait()
@@ -126,6 +141,12 @@ func (a *Agent) ensureEnrolled(ctx context.Context) error {
 
 func (a *Agent) reportFacts(ctx context.Context) {
 	d, g, capabilities := a.platformFacts(ctx)
+	if a.filter != nil {
+		capabilities["collector.mail_filter"] = "configured"
+		if a.cfg.MailFilter.AllowControls && !a.cfg.Actions.DryRun {
+			capabilities["executor.mail_filter"] = "available"
+		}
+	}
 	if err := a.api.PutFacts(ctx, model.Facts{Detected: d, Guards: g, Capabilities: capabilities}); err != nil {
 		slog.Warn("report facts", "err", err)
 		return

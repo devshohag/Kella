@@ -27,6 +27,10 @@ When the spec is ambiguous, add an entry here, pick the simplest reasonable opti
 | 2026-11-09 | Server outbound IP reputation monitoring | Server facts currently do not expose a distinct list of outbound sending IPs; `IpReputationService` checks `servers.PublicIp` as the sending IP per SPEC §9 & §17. | Decided |
 | 2026-11-09 | Postfix smtpd SASL authentication failures and account takeover | Standard Postfix smtpd logs `warning: ... SASL <method> authentication failed` and `disconnect ... auth=0/1` with client IP, but does not log the attempted username. If a username is available in the log line, the agent extracts it into `Attrs["user"]`; where no username is available, SMTP-only brute force does not feed `mail.account_takeover` (which requires target mailbox username per SPEC §9). SMTP-only failures feed `mail.bruteforce_ip` by source IP. Dovecot authentication failures log `user=<...>` and feed `mail.account_takeover`. | Decided |
 
+## Generic mail-filter extension (2026-11-23)
+
+The owner approved a provider-neutral workflow rather than one server/vendor. Use an opt-in versioned HTTP bridge with metadata-only events and exact recipient/version controls; filtering remains mail-side. Reuse existing durable event/action/command/audit storage without a schema migration. Initial controls are filter-wide score thresholds and recipient-scoped quarantine release, both requiring unrestricted Owner/Admin approval. Dashboard/control evidence is bounded to 30 days and existing retention; no promise of unlimited quarantine history. Local fixture/native-agent checks are separate from a production vendor bridge and mail-routing validation. Suspicious volume counts observations (including state revisions), default 100 per ten minutes, rather than claiming a trained behavioral model.
+
 ## Phase 9.2 provider defaults
 
 AI starts disabled in every organization. An organization admin can select a provider and override the model. The API and Worker use the same `Kella__Ai__KeyEncryptionKey` (32 bytes, Base64) for external-provider credentials. Ollama uses the service-level `Kella__Ai__OllamaUrl` on a trusted private network.

@@ -83,6 +83,39 @@ export interface KellaAction {
   resultJson?: string | null
 }
 
+export interface MailFilterRecord {
+  id: string
+  serverId: string
+  tenantId: string | null
+  workspaceId: string | null
+  assetId: string | null
+  ts: string
+  attrs: Record<string, string>
+  stale?: boolean
+}
+export interface MailFilterPolicyInput { expectedVersion: string; spamThreshold: number; rejectThreshold: number }
+export interface MailSecurityData {
+  from: string
+  to: string
+  truncated: boolean
+  hasMore: boolean
+  messages: MailFilterRecord[]
+  filters: MailFilterRecord[]
+  actions: KellaAction[]
+  totals: Record<string, number>
+  categories: Record<string, number>
+  hourly: { at: string; count: number }[]
+  customers: { id: string; name: string }[]
+}
+
+function mailSecurityQuery(customer: string, days: number) {
+  const to = new Date()
+  return new URLSearchParams({
+    from: new Date(to.getTime() - days * 86400000).toISOString(), to: to.toISOString(),
+    ...(customer ? { tenantId: customer } : {}),
+  }).toString()
+}
+
 export type InfrastructureModule = 'database' | 'container' | 'kubernetes'
 
 export interface InfrastructureView {
@@ -285,6 +318,13 @@ export interface CampaignRow { attackerId: string; ip: string; tenants: number; 
   firstSeen: string; lastSeen: string; targets: { nodeId: string; type: string; key: string; guard: string | null; count: number }[] }
 
 export const api = {
+  mailSecurity: (customer: string, days: number, offset = 0, decision = '', held = false) => request<MailSecurityData>('/api/mail-security?' +
+    mailSecurityQuery(customer, days) + '&offset=' + offset + '&decision=' + encodeURIComponent(decision) + '&held=' + held),
+  mailSecurityReportUrl: (customer: string, days: number) => '/api/mail-security/report.csv?' + mailSecurityQuery(customer, days),
+  mailSecurityMessage: (id: string) => request<{ message: MailFilterRecord; actions: KellaAction[] }>('/api/mail-security/messages/' + id),
+  mailSecurityRelease: (id: string) => request<{ id: string }>('/api/mail-security/messages/' + id + '/release', { method: 'POST' }),
+  mailSecurityPolicy: (id: string, policy: MailFilterPolicyInput) => request<{ id: string }>('/api/mail-security/filters/' + id + '/policy',
+    { method: 'POST', body: JSON.stringify(policy) }),
   graphStatus: () => request<GraphStatus>('/api/graph/status'),
   setGraph: (enabled: boolean) => request<void>('/api/settings/graph', { method: 'PUT', body: JSON.stringify({ enabled }) }),
   refreshGraph: () => request<void>('/api/graph/refresh', { method: 'POST' }),

@@ -71,6 +71,9 @@ public static class DependencyInjection
         services.AddSingleton<IRule, ServiceAvailabilityRule>();
         services.AddSingleton<IRule, MailBruteForceIpRule>();
         services.AddSingleton<IRule, MailBruteForceAccountRule>();
+        services.AddSingleton<IRule, MailFilterHealthRule>();
+        services.AddSingleton<IRule>(new MailFilterVolumeRule(
+            Math.Clamp(config.GetValue("Kella:Mail:FilterVolumeThreshold", 100), 10, 10000)));
         services.AddSingleton<IRule, MailNewCountryLoginRule>();
         services.AddSingleton<IRule>(new MailQueueGrowthRule(
             Math.Clamp(config.GetValue("Kella:Mail:QueueDeferredThreshold", 5000), 1, 10_000_000),

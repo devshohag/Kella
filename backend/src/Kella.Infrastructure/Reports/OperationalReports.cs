@@ -25,7 +25,7 @@ public sealed class OperationalReports(KellaDbContext db, IOrgContext org)
     private const int RowLimit = 1000;
     private static readonly string[] HealthTypes =
     [
-        EventTypes.ServerHeartbeat, EventTypes.ServiceDown, EventTypes.ServiceUp, EventTypes.MailQueueSize,
+        EventTypes.ServerHeartbeat, EventTypes.ServiceDown, EventTypes.ServiceUp, EventTypes.MailQueueSize, EventTypes.MailFilterHealth,
         EventTypes.WebSourceStatus, EventTypes.DatabaseHealth, EventTypes.VoiceSipAuthFailed,
         EventTypes.DockerSource, EventTypes.DockerScanner, EventTypes.KubernetesSource,
     ];

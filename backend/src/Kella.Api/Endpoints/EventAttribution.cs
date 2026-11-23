@@ -13,6 +13,8 @@ public static class EventAttribution
 
         var target = evt.Module switch
         {
+            "mail" when evt.Type == Kella.Core.Events.EventTypes.MailFilterVerdict =>
+                (AssetKind.Mailbox, evt.Attrs.GetValueOrDefault("direction") == "outgoing" ? Value("sender") : Value("recipient")),
             "mail" => (AssetKind.Mailbox, Value("sasl_username", "user", "sender", "mailbox")),
             "web" => (AssetKind.Site, Value("site")),
             "voice" => (AssetKind.SipTrunk, Value("trunk")),

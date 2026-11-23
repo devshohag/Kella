@@ -16,6 +16,7 @@ import { Infrastructure } from './pages/Infrastructure'
 import { RiskMap } from './pages/RiskMap'
 import { Reports } from './pages/Reports'
 import { AiSettings } from './pages/AiSettings'
+import { MailSecurity } from './pages/MailSecurity'
 import { Landing } from './pages/Landing'
 import { AdminPanel } from './pages/AdminPanel'
 
@@ -45,6 +46,7 @@ export default function App() {
         <Route path="risk-map" element={<RiskMap />} />
         <Route path="reports" element={<Reports />} />
         <Route path="mail" element={<Guard module="mail" />} />
+        <Route path="mail/security" element={<MailSecurity />} />
         <Route path="web" element={<Guard module="web" />} />
         <Route path="voice" element={<Guard module="voice" />} />
         <Route path="database" element={<Infrastructure key="database" module="database" />} />

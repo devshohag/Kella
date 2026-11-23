@@ -143,6 +143,7 @@ public static class AgentEndpoints
             (e.Type.StartsWith("server.windows_", StringComparison.Ordinal) &&
                 (batch.Platform != "windows" || !ValidWindowsEvent(e))) ||
             (e.Module == Modules.Voice && !ValidVoiceEvent(e)) ||
+            (MailFilterEvents.Supports(e.Type) && (e.SourceIp is not null || !MailFilterEvents.Valid(e.Type, e.Attrs))) ||
             (InfrastructureEvents.Supports(e.Module) && !InfrastructureEvents.Valid(e.Type, e.SourceIp, e.Attrs)) ||
             (clusterOperator ? e.Module != "kubernetes" && e.Type != EventTypes.ServerHeartbeat ||
                 e.Module == "kubernetes" && e.Attrs?.GetValueOrDefault("cluster") != server.Hostname : e.Module == "kubernetes") ||
@@ -325,12 +326,12 @@ public static class AgentEndpoints
                 }
                 var windowsBlock = payload.Kind == ActionKinds.BlockIp && payload.Params.GetValueOrDefault("scope") == "windows-rdp";
                 var infrastructure = ActionKinds.IsInfrastructure(payload.Kind);
-                if (windowsBlock || infrastructure || payload.Kind is ActionKinds.CapSiteCpu or ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile or
+                if (windowsBlock || infrastructure || MailFilterControl.Supports(payload.Kind) || payload.Kind is ActionKinds.CapSiteCpu or ActionKinds.QuarantineSiteFile or ActionKinds.RestoreSiteFile or
                     ActionKinds.RestrictVoiceTrunk or ActionKinds.RestoreVoiceTrunk)
                 {
                     var action = await db.Actions.AsNoTracking().SingleOrDefaultAsync(a => a.Id == command.ActionId &&
                         a.ServerId == server.Id && a.Kind == payload.Kind, ct);
-                    if (action is null || ((windowsBlock || infrastructure) && string.IsNullOrEmpty(action.ApprovedBy)) ||
+                    if (action is null || ((windowsBlock || infrastructure || MailFilterControl.Supports(payload.Kind)) && string.IsNullOrEmpty(action.ApprovedBy)) ||
                         !await ActionPreconditions.CanTargetAsync(db, action, ct))
                     {
                         command.Status = "expired";

@@ -19,6 +19,8 @@ public static class EventTypes
     public const string MailAuthSucceeded = "mail.auth_succeeded";
     public const string MailMessageQueued = "mail.message_queued";
     public const string MailQueueSize = "mail.queue_size";
+    public const string MailFilterHealth = "mail.filter_health";
+    public const string MailFilterVerdict = "mail.filter_verdict";
     public const string MailCampaignConfirmed = "mail.campaign_confirmed";
 
     public const string WebRequestSummary = "web.request_summary";

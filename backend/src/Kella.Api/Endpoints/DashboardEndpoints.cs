@@ -408,6 +408,8 @@ public static class DashboardEndpoints
             if (action.ExpiresAt <= DateTimeOffset.UtcNow) return await RejectOrExpireAsync(action, db, http, ct);
             if (ActionKinds.IsInfrastructure(action.Kind) && http.User.FindFirst("role")?.Value is not ("Owner" or "Admin"))
                 return Results.Forbid();
+            if (MailFilterControl.Supports(action.Kind) && http.User.FindFirst("role")?.Value is not ("Owner" or "Admin"))
+                return Results.Forbid();
             if (action.Kind == ActionKinds.EnableSiteWaf)
             {
                 if (http.User.FindFirst("role")?.Value is not ("Owner" or "Admin")) return Results.Forbid();

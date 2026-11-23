@@ -59,6 +59,7 @@ type Runner struct {
 	StateDir             string
 	InfrastructureOnly   bool
 	InfrastructureAction func(context.Context, model.Command) (string, error)
+	MailFilterAction     func(context.Context, model.Command) (string, error)
 }
 
 // NewRunner builds a runner. cloudHost is always allowlisted so the agent never cuts itself off.
@@ -138,6 +139,12 @@ func (r *Runner) Execute(ctx context.Context, c model.Command) (string, error) {
 	}
 	if err := r.VerifyEnvelope(c); err != nil {
 		return "", err
+	}
+	if c.Kind == "release_filter_message" || c.Kind == "update_filter_policy" {
+		if r.MailFilterAction == nil || r.DryRun || r.InfrastructureOnly {
+			return "", errors.New("mail filter controls are disabled locally")
+		}
+		return r.MailFilterAction(ctx, c)
 	}
 	return r.executePlatform(ctx, c)
 }

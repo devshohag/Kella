@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devshohag/kella/agent/internal/mailfilter"
 	"gopkg.in/yaml.v3"
 )
 
@@ -31,6 +32,7 @@ type Config struct {
 	Docker            Docker        `yaml:"docker"`
 	Kubernetes        Kubernetes    `yaml:"kubernetes"`
 	Runtime           Runtime       `yaml:"runtime"`
+	MailFilter        MailFilter    `yaml:"mailFilter"`
 	FileIntegrity     struct {
 		Paths   []string `yaml:"paths"`
 		Exclude []string `yaml:"exclude"`
@@ -61,6 +63,13 @@ type WindowsConfig struct {
 	FirewallPort uint16 `yaml:"firewallPort"`
 }
 
+type MailFilter struct {
+	Endpoint      string `yaml:"endpoint"`
+	Adapter       string `yaml:"adapter"`
+	TokenEnv      string `yaml:"tokenEnv"`
+	AllowControls bool   `yaml:"allowControls"`
+}
+
 type WebSite struct {
 	Site           string `yaml:"site"`
 	Server         string `yaml:"server"`
@@ -89,6 +98,11 @@ func Load(path string) (*Config, error) {
 	c := Default()
 	if err := yaml.Unmarshal(b, c); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	if c.MailFilter.Endpoint != "" && (!mailfilter.ValidEndpoint(c.MailFilter.Endpoint) ||
+		!regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,127}$`).MatchString(c.MailFilter.Adapter) ||
+		!regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,127}$`).MatchString(c.MailFilter.TokenEnv) || c.Kubernetes.Cluster != "") {
+		return nil, fmt.Errorf("mailFilter requires an HTTPS or literal-loopback endpoint, adapter, tokenEnv and host agent")
 	}
 	if c.CloudURL == "" {
 		return nil, fmt.Errorf("cloudUrl is required")

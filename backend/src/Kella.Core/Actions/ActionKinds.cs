@@ -6,6 +6,8 @@ public static class ActionKinds
     public const string BlockIp = "block_ip";
     public const string UnblockIp = "unblock_ip";
     public const string HoldSender = "hold_sender";
+    public const string ReleaseFilterMessage = "release_filter_message";
+    public const string UpdateFilterPolicy = "update_filter_policy";
     public const string ReleaseSender = "release_sender";
     public const string ResetMailboxPassword = "reset_mailbox_password";
     public const string DeleteHeldMessages = "delete_held_messages";
@@ -27,7 +29,7 @@ public static class ActionKinds
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>
     {
-        BlockIp, UnblockIp, HoldSender, ReleaseSender, ResetMailboxPassword, DeleteHeldMessages, CapSiteCpu, RestoreSiteCpu,
+        BlockIp, UnblockIp, HoldSender, ReleaseSender, ReleaseFilterMessage, UpdateFilterPolicy, ResetMailboxPassword, DeleteHeldMessages, CapSiteCpu, RestoreSiteCpu,
         QuarantineSiteFile, RestoreSiteFile, RestrictVoiceTrunk, RestoreVoiceTrunk, RunCheck,
         PauseContainer, ResumeContainer, PauseRollout, ResumeRollout,
     };

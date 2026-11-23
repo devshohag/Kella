@@ -2,6 +2,8 @@
 
 Version 0.2 — Functional implementation scope approved 2026-11-09. Product name **Kella** (decided 2026-11-08; do not hard-code the brand outside `branding` config).
 
+The separately approved generic mail-filter extension is specified in [MAIL-FILTER-INTEGRATION.md](MAIL-FILTER-INTEGRATION.md), with a [3-phase / 12-step checklist](MAIL-FILTER-ROADMAP.md). It adds `mail.filter_health`/`mail.filter_verdict` metadata events, deterministic health/volume rules, `/api/mail-security` and `/mail/security`, plus approved `release_filter_message`/`update_filter_policy` commands. Existing organization-scoped durable event/action/command/audit storage is reused. SMTP/filter engines and message content remain in the customer's mail system; no existing routes/tables are renamed.
+
 This is the single source of truth for what to build. The coding agent must read this file and `CLAUDE.md` before every task. When code and this spec disagree, the spec wins unless a change to the spec is committed first.
 
 The current implementation order and commandable acceptance checklist are in [ROADMAP.md](ROADMAP.md): **10 phases / 80 steps**. That document is part of this specification and supersedes historical phase numbers and phase annotations in code, comments and screenshots. The preserved previous specification is [archive/SPEC-v0.1.md](archive/SPEC-v0.1.md).

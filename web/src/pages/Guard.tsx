@@ -82,6 +82,7 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
   const title = { mail: 'Mail Guard', web: 'Web Guard', voice: 'Voice Guard' }[module]
   const data = query.data
   return <div className="page"><div><h1>{title}</h1><p className="sub">Recent normalized events, affected customers and open incidents.</p></div>
+    {module === 'mail' && <Link to="/mail/security" className="btn">Mail security and quarantine</Link>}
     {query.error && <p className="error">{query.error.message}</p>}{query.isPending && <p className="cap">Loading activity…</p>}
     {data && <>
       <section className={`panel ${styles.stats}`}><div><strong>{data.servers.length}</strong>Servers with detected services</div><div><strong>{data.assets.length}</strong>Mapped assets</div><div><strong>{data.incidents.length}</strong>Active incidents</div></section>

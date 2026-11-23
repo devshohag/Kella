@@ -1,5 +1,7 @@
 # Kella — Functional implementation roadmap
 
+The separately approved generic mail-filter extension has its own [3-phase / 12-step checklist](MAIL-FILTER-ROADMAP.md) and [provider contract](MAIL-FILTER-INTEGRATION.md); it does not renumber the original steps below.
+
 Approved scope: 2026-11-09. **10 phases, 80 commandable steps.** This roadmap is part of [SPEC.md](SPEC.md), the source of truth. Preserve existing working code; complete and verify missing behavior instead of rebuilding each feature.
 
 ## How to request work

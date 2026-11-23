@@ -232,6 +232,7 @@ app.MapReportEndpoints();
 app.MapTenantEndpoints(requireAuth: !devBypass);
 app.MapOwnershipEndpoints(requireAuth: !devBypass);
 app.MapGuardEndpoints(requireAuth: !devBypass);
+app.MapMailFilterEndpoints();
 app.MapVoiceEndpoints();
 app.MapInfrastructureEndpoints(requireAuth: !devBypass);
 app.MapWebhookEndpoints();

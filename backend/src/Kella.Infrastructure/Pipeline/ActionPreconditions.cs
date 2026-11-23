@@ -21,6 +21,8 @@ public static partial class ActionPreconditions
         var organization = await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == action.OrganizationId, ct);
         if (organization is null || !Allows(action.Kind, action.Params, server.PublicIp,
             OrganizationIpAllowlist.Read(organization.Settings))) return false;
+        if (MailFilterControl.Supports(action.Kind))
+            return await MailFilterControl.CanTargetAsync(db, action, ct);
         if (ActionKinds.IsInfrastructure(action.Kind))
         {
             var kube = action.Kind is ActionKinds.PauseRollout or ActionKinds.ResumeRollout;
@@ -125,6 +127,9 @@ public static partial class ActionPreconditions
     {
         switch (kind)
         {
+            case ActionKinds.ReleaseFilterMessage:
+            case ActionKinds.UpdateFilterPolicy:
+                return MailFilterControl.ValidParameters(kind, parameters);
             case ActionKinds.BlockIp:
                 return parameters.TryGetValue("ip", out var ip) && IPAddress.TryParse(ip, out var target) &&
                     !OrganizationIpAllowlist.Contains(allowlist, target) &&
