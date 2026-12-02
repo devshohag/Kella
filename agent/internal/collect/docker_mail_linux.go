@@ -1,0 +1,90 @@
+package collect
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/devshohag/kella/agent/internal/config"
+)
+
+type MailLogLine struct {
+	At   time.Time
+	Text string
+}
+type MailLogPage struct {
+	ContainerID string
+	Lines       []MailLogLine
+}
+
+// MailLogs performs only GET inspect/log requests for an exact, operator-selected container.
+// No daemon log files are opened, no mail configuration or container state is changed.
+func (s *DockerSource) MailLogs(ctx context.Context, name string, since, until time.Time) (MailLogPage, error) {
+	if !config.MailContainerName.MatchString(name) {
+		return MailLogPage{}, errors.New("invalid mail container name")
+	}
+	var info struct {
+		ID     string `json:"Id"`
+		Name   string `json:"Name"`
+		Config struct {
+			Tty bool `json:"Tty"`
+		} `json:"Config"`
+	}
+	if err := s.get(ctx, "/containers/"+url.PathEscape(name)+"/json", &info); err != nil {
+		return MailLogPage{}, errors.New("mail container inspection failed")
+	}
+	if !DockerID.MatchString(info.ID) || info.Name != "/"+name {
+		return MailLogPage{}, errors.New("invalid mail container identity")
+	}
+	query := url.Values{"stdout": {"true"}, "stderr": {"true"}, "timestamps": {"true"}, "follow": {"false"},
+		"since": {since.UTC().Format(time.RFC3339Nano)}, "until": {until.UTC().Format(time.RFC3339Nano)}}
+	res, err := s.request(ctx, http.MethodGet, "/containers/"+info.ID+"/logs?"+query.Encode())
+	if err != nil {
+		return MailLogPage{}, errors.New("mail container log request failed")
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, (2<<20)+1))
+	if err != nil || len(raw) > 2<<20 {
+		return MailLogPage{}, errors.New("mail log window exceeded 2 MiB or could not be read")
+	}
+	if !info.Config.Tty {
+		var decoded bytes.Buffer
+		for len(raw) > 0 {
+			if len(raw) < 8 || raw[0] < 1 || raw[0] > 2 || raw[1] != 0 || raw[2] != 0 || raw[3] != 0 {
+				return MailLogPage{}, errors.New("invalid Docker mail log framing")
+			}
+			size := int(binary.BigEndian.Uint32(raw[4:8]))
+			raw = raw[8:]
+			if size > len(raw) {
+				return MailLogPage{}, errors.New("truncated Docker mail log frame")
+			}
+			decoded.Write(raw[:size])
+			raw = raw[size:]
+		}
+		raw = decoded.Bytes()
+	}
+	page := MailLogPage{ContainerID: info.ID}
+	var previous time.Time
+	for _, line := range bytes.Split(raw, []byte{'\n'}) {
+		if len(line) == 0 {
+			continue
+		}
+		if len(line) > 64*1024 {
+			return MailLogPage{}, errors.New("mail log line exceeds 64 KiB")
+		}
+		stamp, text, ok := strings.Cut(string(line), " ")
+		at, err := time.Parse(time.RFC3339Nano, stamp)
+		if !ok || err != nil || at.Before(since) || at.After(until) || !previous.IsZero() && at.Before(previous) {
+			return MailLogPage{}, errors.New("invalid or unordered Docker log timestamps")
+		}
+		previous = at
+		page.Lines = append(page.Lines, MailLogLine{At: at, Text: text})
+	}
+	return page, nil
+}

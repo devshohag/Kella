@@ -25,6 +25,7 @@ func (a *Agent) packageUpdatesLoop(ctx context.Context) {
 			}
 			if err != nil {
 				slog.Warn("read package update counts", "err", err)
+				delay = time.Minute
 			} else if !a.push(model.Event{
 				Ts: time.Now().UTC(), Module: "server", Type: model.TypePackageUpdates, Severity: "info",
 				Attrs: map[string]string{

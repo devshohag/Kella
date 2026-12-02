@@ -43,3 +43,7 @@ AI starts disabled in every organization. An organization admin can select a pro
 | Ollama | `gemma3:4b` | `POST /api/chat` with streaming disabled ([model](https://ollama.com/library/gemma3), [chat](https://docs.ollama.com/api/chat)) |
 
 Contract tests use local HTTP fixtures. The selected hosted models and Ollama inference still need an operator smoke test with real credentials or the local model installed.
+
+## Live Guard integration fixes (2026-12-02)
+
+The user requested a readable dense Risk Map, working Docker-host mail telemetry, Meghly Voice critical-incident calls and Gemini summaries. The map groups omitted loaded nodes without deleting stored evidence. Mail Docker sources are explicit exact-name GET-only adapters, disabled by default; first activation starts from now, recovery depends on retained logs, and oversized windows degrade without checkpoint advancement. Existing mail-filter bridges and action permissions remain separate. Meghly uses the actual locally inspected `/v1/calls` contract with a tenant `calls:write` key, stable delivery idempotency, one authorized Kella organization and minimal fixed spoken variables. Provider acceptance does not establish answering and adds no DTMF action approval. Gemini uses the existing asynchronous provider; both central processes share the existing credential-encryption key. See [LIVE-GUARD-INTEGRATIONS.md](../LIVE-GUARD-INTEGRATIONS.md) for configuration and verification boundaries. No real notification or mail-system mutation was performed by these fixture tests.

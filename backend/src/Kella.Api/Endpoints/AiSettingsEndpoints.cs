@@ -14,13 +14,13 @@ public static class AiSettingsEndpoints
     {
         var group = app.MapGroup("/api/settings/ai").RequireAuthorization()
             .AddEndpointFilter<RequireOrgFilter>().AddEndpointFilter<AdminFilter>();
-        group.MapGet("", async (OrgContext org, KellaDbContext db, CancellationToken ct) =>
+        group.MapGet("", async (OrgContext org, KellaDbContext db, AiKeyCipher cipher, CancellationToken ct) =>
         {
             var organization = await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == org.OrganizationId, ct);
             if (organization is null) return Results.NotFound();
             var settings = AiProviderSettings.Read(organization);
             return Results.Ok(new { settings.Enabled, settings.Provider, settings.Model,
-                hasKey = settings.EncryptedKey is not null, models = AiProviderSettings.Models });
+                hasKey = settings.EncryptedKey is not null, credentialStorageReady = cipher.Configured, models = AiProviderSettings.Models });
         });
         group.MapPut("", UpdateAsync);
     }

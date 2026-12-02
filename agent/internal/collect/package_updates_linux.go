@@ -25,7 +25,7 @@ func HasPackageUpdateSource() bool {
 
 // PackageUpdates reads the package manager's existing local metadata.
 func PackageUpdates(ctx context.Context) (PackageUpdateCounts, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, aptCheckPath)
 	command.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}

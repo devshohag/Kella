@@ -1,11 +1,25 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { layout, merge, rings, visible, type GraphEdgeView, type GraphNodeView } from '../src/graph/layout.ts'
+import { layout, merge, rings, summarize, visible, type GraphEdgeView, type GraphNodeView } from '../src/graph/layout.ts'
 
 const node = (id: string, type: string, extra: Partial<GraphNodeView> = {}): GraphNodeView =>
   ({ id, type, key: id, properties: {}, tenantId: null, lastSeen: '2026-11-15T00:00:00Z', ...extra })
 const edge = (id: string, type: string, from: string, to: string, lastSeen = '2026-11-15T00:00:00Z'): GraphEdgeView =>
   ({ id, type, from, to, count: 1, lastSeen })
+
+test('dense attack maps remain bounded without losing member identities or attack counts', () => {
+  const nodes = [node('focus', 'Server'), ...Array.from({ length: 9999 }, (_, i) => node(`attacker-${i}`, 'AttackerIp'))]
+  const edges = nodes.slice(1).map((n, i) => edge(`e${i}`, 'attacked_by', 'focus', n.id))
+  const grouped = summarize('focus', nodes, edges, ['attacker-9998'])
+  assert.ok(grouped.nodes.length <= 37)
+  assert.ok(grouped.nodes.some(n => n.id === 'attacker-9998'))
+  const hidden = [...grouped.groups.values()].flatMap(group => group.members)
+  assert.equal(hidden.length + grouped.nodes.filter(n => n.type !== 'Summary').length, nodes.length)
+  assert.equal(new Set(hidden.map(n => n.id)).size, hidden.length)
+  assert.equal(grouped.edges.reduce((sum, e) => sum + e.count, 0), 9999)
+  const reversed = summarize('focus', [...nodes].reverse(), [...edges].reverse(), ['attacker-9998'])
+  assert.deepEqual(grouped.nodes.map(n => n.id), reversed.nodes.map(n => n.id))
+})
 
 test('rings place the focus at 0 and are cycle safe', () => {
   const nodes = [node('m', 'Mailbox'), node('s', 'Server'), node('ip', 'IpAddress'), node('b', 'Mailbox'), node('x', 'AttackerIp')]

@@ -280,3 +280,5 @@ These are not extra coding phases and do not imply an automated deployment reque
 | Real notification/AI credentials and scheduled reports | Pending user test | — |
 
 Bug fixes follow user reports and update the applicable step's evidence/limitations. Preserve the distinction between an implemented feature, an automated test result and a real-system verification result.
+
+2026-12-02 local fixes: dense Risk Map grouping, opt-in Docker-host mail logs, package-probe retry, Meghly Voice critical calls and Gemini credential readiness. Full regression passed 219 backend tests, Go checks, web build/lint/7 unit tests, Linux source tests and graph/mail browser checks. [Verification evidence](evidence/LIVE-GUARDS-2026-12-02.md) and [configuration/limits](LIVE-GUARD-INTEGRATIONS.md). These updates do not mark live mail sources, provider calls or hosted inference verified.

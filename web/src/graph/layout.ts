@@ -20,6 +20,44 @@ export interface GraphEdgeView {
 
 export interface Placed { node: GraphNodeView; x: number; y: number; ring: number }
 
+export interface GraphSummary { node: GraphNodeView; members: GraphNodeView[] }
+
+/** Bound drawing density; omitted nodes remain inspectable in explicit summary groups. */
+export function summarize(focus: string, nodes: GraphNodeView[], edges: GraphEdgeView[], pinned: string[] = [], budget = 36) {
+  const required = new Set([focus, ...pinned])
+  const rank = (node: GraphNodeView) => node.type === 'AttackerIp' ? 2 : node.type === 'IpAddress' ? 1 : 0
+  const sorted = [...nodes].sort((a, b) => Number(required.has(b.id)) - Number(required.has(a.id)) ||
+    rank(a) - rank(b) || label(a).localeCompare(label(b)) || a.id.localeCompare(b.id))
+  const retained = sorted.slice(0, Math.max(budget, required.size))
+  const keep = new Set(retained.map(node => node.id))
+  let groups = new Map<string, GraphSummary>()
+  const representative = new Map<string, string>()
+  for (const node of nodes) {
+    if (keep.has(node.id)) { representative.set(node.id, node.id); continue }
+    const id = 'summary:' + node.type
+    if (!groups.has(id)) groups.set(id, { node: { id, type: 'Summary', key: id, tenantId: null,
+      lastSeen: node.lastSeen, properties: { name: '', sourceType: node.type } }, members: [] })
+    groups.get(id)!.members.push(node)
+    if (node.lastSeen > groups.get(id)!.node.lastSeen) groups.get(id)!.node.lastSeen = node.lastSeen
+    representative.set(node.id, id)
+  }
+  groups = new Map([...groups].sort(([a], [b]) => a.localeCompare(b)))
+  for (const group of groups.values()) {
+    group.members.sort((a, b) => label(a).localeCompare(label(b)) || a.id.localeCompare(b.id))
+    group.node.properties.name = `${group.members.length} more ${group.node.properties.sourceType} nodes`
+  }
+  const links = new Map<string, GraphEdgeView>()
+  for (const edge of edges) {
+    const from = representative.get(edge.from), to = representative.get(edge.to)
+    if (!from || !to || from === to) continue
+    const id = JSON.stringify([from, to, edge.type])
+    const previous = links.get(id)
+    links.set(id, { ...edge, id: previous?.id ?? (from === edge.from && to === edge.to ? edge.id : id), from, to, count: (previous?.count ?? 0) + edge.count,
+      lastSeen: previous && previous.lastSeen > edge.lastSeen ? previous.lastSeen : edge.lastSeen })
+  }
+  return { nodes: [...retained, ...[...groups.values()].map(group => group.node)], edges: [...links.values()], groups }
+}
+
 export const typeOrder = ['Tenant', 'Workspace', 'Mailbox', 'Domain', 'Site', 'SipTrunk', 'Container', 'Server',
   'CloudInstance', 'LoadBalancer', 'SecurityGroup', 'IamRole', 'Service', 'Port', 'IpAddress', 'Vulnerability', 'AttackerIp']
 

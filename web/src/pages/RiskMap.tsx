@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, timeAgo, type BlastRadius, type GraphEdge, type GraphNode, type GraphStatus } from '../api'
-import { label, layout, merge, riskLevel, typeOrder, visible, type Filters } from '../graph/layout'
+import { label, layout, merge, riskLevel, summarize, typeOrder, visible, type Filters } from '../graph/layout'
 import styles from './RiskMap.module.css'
 
 const WIDTH = 900
@@ -37,7 +37,7 @@ export function RiskMap() {
       </div>
     )
   if (!enabled) return <div className="page"><h1>Risk Map</h1><p className="cap">Loading…</p></div>
-  return <RiskMapView focus={params.get('node')} highlight={params.get('highlight')?.split(',') ?? []} restricted={restricted}
+  return <RiskMapView key={params.get('node') ?? 'empty'} focus={params.get('node')} highlight={params.get('highlight')?.split(',') ?? []} restricted={restricted}
     isAdmin={isAdmin} onFocus={id => setParams({ node: id })} statusLine={status.data} />
 }
 
@@ -50,6 +50,10 @@ function RiskMapView({ focus, highlight, restricted, isAdmin, onFocus, statusLin
   const [search, setSearch] = useState('')
   const [extra, setExtra] = useState<{ nodes: GraphNode[]; edges: GraphEdge[] }>({ nodes: [], edges: [] })
   const [selected, setSelected] = useState<string | null>(null)
+  const [hovered, setHovered] = useState<string | null>(null)
+  const [groupPage, setGroupPage] = useState(0)
+  const [groupSearch, setGroupSearch] = useState('')
+  const [edgeLimit, setEdgeLimit] = useState(50)
   const [blast, setBlast] = useState<BlastRadius | null>(null)
   const [filters, setFilters] = useState<Filters>({ types: new Set(), minRisk: 0, attackedWithinDays: null })
   const results = useQuery({ queryKey: ['graph-search', type, search], queryFn: () => api.graphNodes(type, search) })
@@ -75,11 +79,14 @@ function RiskMapView({ focus, highlight, restricted, isAdmin, onFocus, statusLin
   const allEdges = useMemo(() => merge(neighborhood.data?.edges ?? [], extra.edges), [neighborhood.data, extra.edges])
   const shown = useMemo(() => focus ? visible(focus, allNodes, allEdges, filters, riskById, neighborhood.dataUpdatedAt) : { nodes: [], edges: [] },
     [focus, allNodes, allEdges, filters, riskById, neighborhood.dataUpdatedAt])
-  const placed = useMemo(() => focus ? layout(focus, shown.nodes, shown.edges, WIDTH, HEIGHT) : [], [focus, shown])
+  const drawing = useMemo(() => summarize(focus ?? '', shown.nodes, shown.edges, [...(selected ? [selected] : []), ...highlight.slice(0, 10)]), [focus, shown, selected, highlight])
+  const placed = useMemo(() => focus ? layout(focus, drawing.nodes, drawing.edges, WIDTH, HEIGHT) : [], [focus, drawing])
   const position = new Map(placed.map(p => [p.node.id, p]))
   const affected = new Set([...(blast?.tenants ?? []), ...(blast?.assets ?? [])].map(i => i.nodeId))
   const marked = new Set(highlight)
   const selectedNode = allNodes.find(n => n.id === selected)
+  const selectedGroup = drawing.groups.get(selected ?? '')
+  const groupMembers = selectedGroup?.members.filter(node => label(node).toLowerCase().includes(groupSearch.toLowerCase())) ?? []
   const selectedEdges = allEdges.filter(e => e.from === selected || e.to === selected)
   const nodeName = (id: string) => { const n = allNodes.find(x => x.id === id); return n ? label(n) : id.slice(0, 8) }
 
@@ -138,13 +145,14 @@ function RiskMapView({ focus, highlight, restricted, isAdmin, onFocus, statusLin
           {!focus && <p className="empty">Search for a mailbox, server, customer or IP to open its part of the map.</p>}
           {neighborhood.error && <p className="cap">{neighborhood.error.message}</p>}
           {neighborhood.data?.truncated && <p className="cap">Large neighborhood: showing the first part. Expand nodes to load more.</p>}
+          {drawing.groups.size > 0 && <p className="cap" role="status">{shown.nodes.length} loaded nodes · {drawing.nodes.length} drawn nodes and groups. Select a group to search all its members.</p>}
           {focus && <svg className={styles.map} viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label="Risk Map">
-            {shown.edges.map(e => {
+            {drawing.edges.map(e => {
               const a = position.get(e.from), b = position.get(e.to)
               if (!a || !b) return null
               const attack = e.type === 'attacked_by'
               return <line key={e.id} x1={a.x} y1={a.y} x2={b.x} y2={b.y}
-                className={`${styles.edge} ${attack ? styles.attack : ''} ${marked.has(e.id) ? styles.marked : ''}`}>
+                className={`${styles.edge} ${attack ? styles.attack : ''} ${marked.has(e.id) ? styles.marked : ''} ${selected && e.from !== selected && e.to !== selected ? styles.dim : ''}`}>
                 <title>{e.type}{e.count > 1 ? ` × ${e.count}` : ''}</title></line>
             })}
             {placed.map(({ node, x, y }) => {
@@ -153,9 +161,17 @@ function RiskMapView({ focus, highlight, restricted, isAdmin, onFocus, statusLin
                 affected.has(node.id) ? styles.affected : '', marked.has(node.id) ? styles.marked : '',
                 node.id === selected ? styles.selected : ''].join(' ')
               return <g key={node.id} transform={`translate(${x},${y})`} className={classes}
-                onClick={() => setSelected(node.id)} onDoubleClick={() => expand.mutate(node.id)}>
-                <circle r={node.id === focus ? 14 : 9} />
-                <text y={-14} textAnchor="middle">{label(node).slice(0, 28)}</text>
+                role="button" tabIndex={0} aria-label={`${node.type}: ${label(node)}`}
+                onMouseEnter={() => setHovered(node.id)} onMouseLeave={() => setHovered(null)}
+                onFocus={() => setHovered(node.id)} onBlur={() => setHovered(null)}
+                onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelected(node.id); setGroupPage(0); setGroupSearch('') } }}
+                onClick={() => { setSelected(node.id); setGroupPage(0); setGroupSearch('') }}
+                onDoubleClick={() => { if (node.type !== 'Summary') expand.mutate(node.id) }}>
+                <circle r={node.id === focus ? 14 : node.type === 'Summary' ? 18 : 9} />
+                {(node.id === focus || node.id === selected || node.id === hovered || node.type === 'Summary' ||
+                  !['AttackerIp', 'IpAddress'].includes(node.type) && placed.length <= 20) &&
+                  <text y={node.type === 'Summary' ? -25 : -19} textAnchor="middle">{label(node).slice(0, 36)}</text>}
+                {node.type === 'Summary' && <text textAnchor="middle" y={4}>{drawing.groups.get(node.id)?.members.length}</text>}
                 {score !== undefined && (node.type === 'Tenant' || node.type === 'Server') &&
                   <text y={24} textAnchor="middle" className={styles.score}>{score}</text>}
                 <title>{node.type}: {label(node)}</title>
@@ -166,6 +182,17 @@ function RiskMapView({ focus, highlight, restricted, isAdmin, onFocus, statusLin
         </section>
 
         <aside className={styles.side}>
+          {selectedGroup && <section className="panel">
+            <h2>{label(selectedGroup.node)}</h2>
+            <p className="cap">These are grouped for readability. Select a member to inspect its actual relationships.</p>
+            <label>Find a member<input value={groupSearch} onChange={event => { setGroupSearch(event.target.value); setGroupPage(0) }} /></label>
+            <ul className={styles.list}>{groupMembers.slice(groupPage * 25, groupPage * 25 + 25).map(node =>
+              <li key={node.id}><button className="link" onClick={() => setSelected(node.id)}>{label(node)}</button>
+                <button className="btn" onClick={() => onFocus(node.id)}>Open map</button></li>)}</ul>
+            <p className="cap">{groupMembers.length} matching members · page {groupPage + 1}</p>
+            <button className="btn" disabled={groupPage === 0} onClick={() => setGroupPage(groupPage - 1)}>Previous members</button>
+            <button className="btn" disabled={(groupPage + 1) * 25 >= groupMembers.length} onClick={() => setGroupPage(groupPage + 1)}>Next members</button>
+          </section>}
           {blast && <section className="panel">
             <h2>Blast radius of {nodeName(blast.startId)}</h2>
             {blast.sharedSendingIps.map(s => <p key={s.nodeId}>Sending IP <span className="mono">{s.ip}</span> serves
@@ -183,9 +210,10 @@ function RiskMapView({ focus, highlight, restricted, isAdmin, onFocus, statusLin
             {riskById.has(selectedNode.id) && <p>Risk score <span className={`pill ${riskLevel(riskById.get(selectedNode.id)!) === 'high' ? 'crit'
               : riskLevel(riskById.get(selectedNode.id)!) === 'medium' ? 'warn' : 'ok'}`}>{riskById.get(selectedNode.id)}</span></p>}
             <ul className={styles.list}>
-              {selectedEdges.map(e => <li key={e.id}>{e.from === selectedNode.id ? '' : `${nodeName(e.from)} `}<span className="mono">{e.type}</span>
+              {selectedEdges.slice(0, edgeLimit).map(e => <li key={e.id}>{e.from === selectedNode.id ? '' : `${nodeName(e.from)} `}<span className="mono">{e.type}</span>
                 {e.from === selectedNode.id ? ` ${nodeName(e.to)}` : ''}{e.count > 1 && <span className="cap"> × {e.count}, last {timeAgo(e.lastSeen)}</span>}</li>)}
             </ul>
+            {selectedEdges.length > edgeLimit && <button className="btn" onClick={() => setEdgeLimit(edgeLimit + 50)}>Show 50 more relationships</button>}
             <Evidence node={selectedNode} isAdmin={isAdmin} restricted={restricted} />
           </section>}
           <section className="panel">

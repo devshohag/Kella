@@ -73,6 +73,23 @@ func NewMailParser() *MailParser {
 
 var defaultMailParser = NewMailParser()
 
+// Clone stages stateful parsing until its corresponding source checkpoint commits.
+func (p *MailParser) Clone() *MailParser {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	next := NewMailParser()
+	for key, value := range p.queueUsers {
+		next.queueUsers[key] = value
+	}
+	for key, value := range p.queued {
+		next.queued[key] = value
+	}
+	for key, value := range p.warnings {
+		next.warnings[key] = value
+	}
+	return next
+}
+
 // ParseMailLine parses a line from /var/log/mail.log or journald mail logs (SPEC §7).
 func ParseMailLine(line string, now time.Time) *model.Event {
 	return defaultMailParser.Parse(line, now)

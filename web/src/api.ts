@@ -144,6 +144,7 @@ export interface IncidentAnalysisState {
 }
 
 export interface AiProviderSettings {
+  credentialStorageReady: boolean
   enabled: boolean
   provider: string
   model: string

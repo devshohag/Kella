@@ -43,6 +43,7 @@ export function AiSettings() {
       <label>Model<input required maxLength={96} value={settings.model}
         onChange={event => setDraft({ ...settings, model: event.target.value })} /></label>
       {settings.provider !== 'ollama' && <>
+        {!settings.credentialStorageReady && <p role="alert">API key storage is not configured on the central server. Configure the shared AI encryption key on API and Worker before saving a hosted-provider key.</p>}
         <label>{settings.hasKey ? 'Replace API key' : 'API key'}<input type="password" autoComplete="new-password" value={key}
           maxLength={4096} disabled={clearApiKey} onChange={event => setKey(event.target.value)} /></label>
         {settings.hasKey && <label><input type="checkbox" checked={clearApiKey} onChange={event => {
@@ -50,6 +51,7 @@ export function AiSettings() {
           if (event.target.checked) setKey('')
         }} /> Clear stored key</label>}
       </>}
+      {settings.provider === 'gemini' && <p className="cap">Gemini supports a limited free tier for eligible projects and models, including the default Flash-Lite model. Check your project's limits in AI Studio; free usage is not unlimited. Free-tier inputs may be used by Google to improve its products. Kella sends a redacted evidence summary, excluding raw mail and logs. <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noreferrer">Pricing and data use</a> · <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noreferrer">Project limits</a></p>}
       <button className="btn primary" disabled={save.isPending || (!draft && !key && !clearApiKey)}>Save provider settings</button>
       {save.error && <p role="alert">{save.error.message}</p>}
       {save.isSuccess && !draft && <p role="status">Provider settings saved.</p>}

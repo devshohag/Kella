@@ -54,6 +54,15 @@ func (a *Agent) preparePlatform(ctx context.Context) func() {
 		a.authLog = "journald"
 	}
 	a.runner.CheckSource = func(name string) (string, error) {
+		if name == "mail-log" && len(a.cfg.MailDocker.Sources) > 0 {
+			for _, source := range a.cfg.MailDocker.Sources {
+				state, ok := a.mailDockerStatus.Load(source.Name)
+				if !ok || state != "enabled" {
+					return "degraded", fmt.Errorf("Docker mail source is not ready")
+				}
+			}
+			return "enabled", nil
+		}
 		return detect.CheckSource(name, "/proc", a.authLog, a.mailLog)
 	}
 	a.runner.CheckSenderAccess = detect.CheckPostfixSenderAccess
@@ -70,6 +79,9 @@ func (a *Agent) preparePlatform(ctx context.Context) func() {
 }
 
 func (a *Agent) startPlatform(start func(func(context.Context))) {
+	for _, source := range a.cfg.MailDocker.Sources {
+		start(func(ctx context.Context) { a.collectDockerMail(ctx, source) })
+	}
 	if a.cfg.Runtime.FalcoLog != "" {
 		start(a.collectRuntime)
 	}
@@ -142,6 +154,20 @@ func (a *Agent) platformFacts(ctx context.Context) ([]string, []string, map[stri
 	}
 	d, g := detect.Run("/proc")
 	capabilities := detect.Capabilities(ctx, d, "/proc", a.authLog, a.mailLog, a.runner.SenderAccessPath, a.cfg.Actions.DryRun, len(a.runner.PublicKey) != 0)
+	if len(a.cfg.MailDocker.Sources) > 0 {
+		capabilities["source.mail_file"] = capabilities["source.mail_log"]
+		capabilities["source.mail_log"] = "enabled"
+		for _, source := range a.cfg.MailDocker.Sources {
+			state, exists := a.mailDockerStatus.Load(source.Name)
+			if !exists {
+				state = "needs-configuration"
+			}
+			capabilities["source.mail_docker."+source.Name] = state.(string)
+			if state != "enabled" {
+				capabilities["source.mail_log"] = "degraded"
+			}
+		}
+	}
 	if a.cfg.Docker.Socket != "" && len(a.cfg.Docker.PauseContainers) > 0 && !a.runner.DryRun && len(a.runner.PublicKey) != 0 {
 		capabilities["executor.container_control"] = "available"
 	}

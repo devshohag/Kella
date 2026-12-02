@@ -75,6 +75,8 @@ public sealed class SmtpNotification(NotificationOptions options) : INotificatio
 public sealed class NotificationHttpClient(HttpClient client) : IDisposable
 {
     public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => client.SendAsync(request, ct);
+    public Task<HttpResponseMessage> SendHeadersAsync(HttpRequestMessage request, CancellationToken ct) =>
+        client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
     public void Dispose() => client.Dispose();
 }
 

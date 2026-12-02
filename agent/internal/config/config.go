@@ -33,6 +33,7 @@ type Config struct {
 	Kubernetes        Kubernetes    `yaml:"kubernetes"`
 	Runtime           Runtime       `yaml:"runtime"`
 	MailFilter        MailFilter    `yaml:"mailFilter"`
+	MailDocker        MailDocker    `yaml:"mailDocker"`
 	FileIntegrity     struct {
 		Paths   []string `yaml:"paths"`
 		Exclude []string `yaml:"exclude"`
@@ -117,6 +118,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	if err := c.Docker.validate(); err != nil {
+		return nil, err
+	}
+	if err := c.MailDocker.validate(c.Kubernetes.Cluster); err != nil {
 		return nil, err
 	}
 	if err := c.Kubernetes.validate(); err != nil {

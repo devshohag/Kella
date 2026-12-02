@@ -13,6 +13,9 @@
 .evidence { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
 .edge { stroke: #B8C2CE; stroke-width: 1.2; }
 .edge.attack { stroke: var(--crit); stroke-dasharray: 4 3; }
+.edge.dim { opacity: 0.14; }
+.Summary circle { fill: var(--surface); stroke: var(--warn); stroke-width: 3; }
+.node:focus-visible circle { stroke: var(--info); stroke-width: 4; }
 .edge.marked { stroke: var(--warn-ink); stroke-width: 3; }
 .node { cursor: pointer; }
 .node circle { fill: #7C8B9C; stroke: #fff; stroke-width: 2; }

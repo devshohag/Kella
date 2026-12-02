@@ -57,7 +57,13 @@ public static class DependencyInjection
         services.AddSingleton<IAlertChannel>(sp => sp.GetRequiredService<Alerting.SmtpNotification>());
         services.AddSingleton<Alerting.WhatsAppNotification>();
         services.AddSingleton<IAlertChannel>(sp => sp.GetRequiredService<Alerting.WhatsAppNotification>());
-        services.AddSingleton<IAlertChannel, Alerting.TwilioNotification>();
+        services.AddSingleton<IAlertChannel>(sp =>
+            config["Kella:Voice:Provider"]?.Trim().ToLowerInvariant() switch
+            {
+                "meghly" => new Alerting.MeghlyVoiceNotification(sp.GetRequiredService<Alerting.NotificationOptions>(), sp.GetRequiredService<Alerting.NotificationHttpClient>()),
+                null or "" or "twilio" => new Alerting.TwilioNotification(sp.GetRequiredService<Alerting.NotificationOptions>(), sp.GetRequiredService<Alerting.NotificationHttpClient>()),
+                _ => throw new InvalidOperationException("Unsupported Kella voice provider. Use meghly or twilio."),
+            });
         services.AddScoped<Alerting.AlertDispatcher>();
 
         // Built-in rules (SPEC §9). Add new rules here.
