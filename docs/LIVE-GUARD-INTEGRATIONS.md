@@ -35,6 +35,8 @@ First activation starts near the current time, not from historical logs. Recover
 
 On the observed `.88` server, the shared `mail.log` was empty and Dovecot had recent stderr records. Postfix and logrelay had no records during the short observation window, which alone does not prove a logging failure. Confirm a new real mail event and its active source separately. Mail Guard authentication/send detections need matching normalized events; spam scores, verdict statistics and quarantine controls additionally need the existing generic mail-filter v1 bridge. Docker auth logs do not manufacture those filter results. Container-specific remediation remains subject to existing executor capability and approval checks.
 
+Readiness changes now request a coalesced facts refresh within one minute. The six-hour process/configuration discovery interval remains for unchanged sources. Failed facts uploads are retried through the same one-minute refresh rather than leaving the UI stale for six hours.
+
 ## Meghly Voice critical calls
 
 The adapter implements the actual provider contract inspected in the local MeghlyVoice source (`CallContracts.cs`, `VoiceApi.cs`, `ApiAuthentication.cs`):

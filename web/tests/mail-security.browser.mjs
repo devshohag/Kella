@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 const dist = resolve('web/dist'), output = resolve('out/mail-security-browser')
 await mkdir(output, { recursive: true })
-let role = 'Owner', restricted = false, fail = false
+let role = 'Owner', restricted = false, fail = false, ambiguous = false
 const requests = [], actions = []
 const now = () => new Date().toISOString()
 const attrs = { adapter: 'generic-filter', subject: 'Suspicious invoice', sender: 'sender@example.test', recipient: 'alice@example.test', messageId: 'q1', revision: 'r1', score: '9', verdict: 'quarantined', state: 'held', category: 'phishing', reasons: JSON.stringify([{ code: 'URL_REPUTATION', score: 9, description: 'Known suspicious destination' }]) }
@@ -28,11 +28,15 @@ const server = createServer(async (req, res) => {
       if (path === '/api/auth/me') return json(200, { id: 'owner', role, restricted, email: 'team@example.test', name: 'Mail operator', organizationName: 'Fixture' })
       if (path === '/api/mail-security' && fail) return json(503, { title: 'Filter dashboard temporarily unavailable' })
       if (path === '/api/mail-security') return json(200, {
-        messages: url.searchParams.get('offset') === '100' ? [] : [message], filters: restricted ? [] : [health],
-        totals: { quarantined: 1 }, categories: { phishing: 1 }, hourly: [{ at: now(), count: 1 }],
+        messages: url.searchParams.get('offset') === '100' ? [] : [{ ...message, ambiguous }], filters: restricted ? [] : [{ ...health, ambiguous }],
+        totals: ambiguous ? { unresolved: 1 } : { quarantined: 1 }, categories: { phishing: 1 }, hourly: [{ at: now(), count: 1 }],
         customers: [{ id: 'customer1', name: 'Alice customer' }], actions, truncated: false, hasMore: url.searchParams.get('offset') !== '100',
       })
-      if (path === '/api/mail-security/messages/message1') return json(200, { message, actions: actions.filter(a => a.kind === 'release_filter_message') })
+      if (path === '/api/mail-security/messages/message1') return json(200, { message: { ...message, ambiguous }, actions: actions.filter(a => a.kind === 'release_filter_message') })
+      if (path === '/api/servers') return json(200, [{ id: 'mail-server', name: 'Mail server', detected: ['postgresql', 'redis'], capabilities: {}, guards: ['mail', 'database'] }])
+      if (path === '/api/guards/infrastructure/database/mail-server') return json(200, { inventory: [], activity: [], actions: [], capabilities: {} })
+      if (path === '/api/guards/mail') return json(200, { restricted: false, events: [], hourly: { start: now(), series: [] }, incidents: [], assets: [], customers: [], reputation: [], reputationHistory: [], queueHistory: [], pendingActions: [], spamhausConfigured: false, servers: [{ id: 'mail-server', name: 'Mail server', mailSetup: { detected: ['postfix', 'dovecot'], logSource: 'needs-configuration' } }] })
+      if (path === '/api/workspaces' || path === '/api/tenants') return json(200, [])
       if (path.endsWith('/release') || path.endsWith('/policy')) {
         const id = 'action' + actions.length
         actions.unshift({ id, kind: path.endsWith('/release') ? 'release_filter_message' : 'update_filter_policy', label: path.endsWith('/release') ? 'Release quarantined message' : 'Update mail filter thresholds', status: 'PendingApproval', createdAt: now() })
@@ -67,12 +71,12 @@ try {
   ws.onmessage = e => {
     const r = JSON.parse(e.data)
     if (pending.has(r.id)) { const [ok, fail] = pending.get(r.id); pending.delete(r.id); if (r.error) fail(Error(r.error.message)); else ok(r.result) }
-    if (r.method === 'Runtime.exceptionThrown') errors.push(r.params.exceptionDetails.text)
+    if (r.method === 'Runtime.exceptionThrown') errors.push(r.params.exceptionDetails.exception?.description ?? r.params.exceptionDetails.text)
   }
   const cdp = (method, params = {}) => new Promise((ok, fail) => { const key = ++id; pending.set(key, [ok, fail]); ws.send(JSON.stringify({ id: key, method, params })) })
   const ev = async expression => (await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result.value
   const text = 'document.body.innerText'
-  async function until(expression) { for (let i = 0; i < 100; i++) { if (await ev(expression)) return; await delay(100) } throw Error('Timed out: ' + expression + '\n' + await ev(text)) }
+  async function until(expression) { for (let i = 0; i < 100; i++) { if (await ev(expression)) return; await delay(100) } throw Error('Timed out: ' + expression + '\n' + await ev(text) + '\n' + JSON.stringify(errors)) }
   async function click(label, selector = 'button') {
     await until('[...document.querySelectorAll(' + JSON.stringify(selector) + ')].some(e=>e.textContent.trim()===' + JSON.stringify(label) + '&&!e.disabled)')
     assert.ok(await ev('(()=>{const e=[...document.querySelectorAll(' + JSON.stringify(selector) + ')].find(e=>e.textContent.trim()===' + JSON.stringify(label) + ');if(!e||e.disabled)return false;e.click();return true})()'), label)
@@ -113,6 +117,17 @@ try {
   assert.ok(await ev('[...document.querySelectorAll("nav a")].some(e=>e.textContent==="Mail security")'), 'Scoped user can discover mail evidence')
   await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
   await open(); assert.ok(await ev('document.documentElement.scrollWidth<=390'), 'Narrow viewport has no document overflow'); await screenshot('mobile.png')
+  role = 'Owner'; restricted = false; ambiguous = true
+  await open(); await until(text + '.includes("conflicting revisions")')
+  await click('Quarantine'); await click('Suspicious invoice'); await until(text + '.includes("Release is disabled")')
+  assert.equal(await ev('[...document.querySelectorAll("button")].some(e=>e.textContent.includes("Request release"))'), false)
+  await click('Filter settings'); await until(text + '.includes("Review required")')
+  assert.equal(await ev('[...document.querySelectorAll("button")].some(e=>e.textContent.includes("Request policy change"))'), false)
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
+  await cdp('Page.navigate', { url: base + '/mail' }); await until(text + '.includes("Mail collection needs attention")')
+  await screenshot('mail-source-setup.png')
+  await cdp('Page.navigate', { url: base + '/database' }); await until(text + '.includes("No fresh database health")')
+  await until(text + '.includes("Redis health collection is not supported")'); await screenshot('database-source-setup.png')
   fail = true
   await cdp('Page.navigate', { url: base + '/mail/security' })
   await until(text + '.includes("Filter dashboard temporarily unavailable")')

@@ -23,8 +23,12 @@ public static class MailFilterControl
         var cutoff = DateTimeOffset.UtcNow.AddMinutes(-5);
         var rows = await db.Events.AsNoTracking().Where(e => e.ServerId == server &&
             e.Type == EventTypes.MailFilterHealth && e.Ts >= cutoff && e.Ts <= DateTimeOffset.UtcNow)
-            .OrderByDescending(e => e.Ts).ThenByDescending(e => e.Id).Take(200).ToListAsync(ct);
-        return rows.FirstOrDefault(e => e.Attrs.GetValueOrDefault("adapter") == adapter);
+            .OrderByDescending(e => e.Ts).ThenByDescending(e => e.Id).Take(201).ToListAsync(ct);
+        if (rows.Count > 200) return null;
+        var matching = rows.Where(e => e.Attrs.GetValueOrDefault("adapter") == adapter).ToList();
+        if (matching.Count == 0) return null;
+        var latest = MailFilterObservations.Newest(matching);
+        return latest.Ambiguous ? null : latest.Event;
     }
 
     public static async Task<bool> CanTargetAsync(KellaDbContext db, KellaAction action, CancellationToken ct)
@@ -53,8 +57,11 @@ public static class MailFilterControl
             e.Type == EventTypes.MailFilterVerdict && e.Ts >= evidence.Ts)
             .OrderByDescending(e => e.Ts).ThenByDescending(e => e.Id).Take(10001).ToListAsync(ct);
         if (newer.Count > 10000) return false;
-        return newer.FirstOrDefault(e => e.Attrs.GetValueOrDefault("adapter") == adapter &&
+        var matching = newer.Where(e => e.Attrs.GetValueOrDefault("adapter") == adapter &&
             e.Attrs.GetValueOrDefault("messageId") == action.Params["messageId"] &&
-            e.Attrs.GetValueOrDefault("recipient") == action.Params["recipient"])?.Id == evidence.Id;
+            e.Attrs.GetValueOrDefault("recipient") == action.Params["recipient"]).ToList();
+        if (matching.Count == 0) return false;
+        var latest = MailFilterObservations.Newest(matching);
+        return !latest.Ambiguous && latest.Event.Id == evidence.Id;
     }
 }

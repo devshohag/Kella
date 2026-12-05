@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/devshohag/kella/agent/internal/model"
 )
@@ -26,6 +27,7 @@ const Health = "mail.filter_health"
 const Verdict = "mail.filter_verdict"
 
 var identity = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,127}$`)
+var decimal = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
 
 type Client struct {
 	base    string
@@ -155,12 +157,39 @@ func (c *Client) Events(ctx context.Context, cursor string) (*Page, error) {
 
 func number(raw string) (float64, bool) {
 	n, err := strconv.ParseFloat(raw, 64)
-	return n, err == nil && !math.IsNaN(n) && !math.IsInf(n, 0)
+	return n, decimal.MatchString(raw) && err == nil && !math.IsNaN(n) && !math.IsInf(n, 0)
+}
+
+// The ingestion contract uses .NET string lengths (UTF-16 code units).
+func textWithin(raw string, limit int) bool {
+	if !utf8.ValidString(raw) {
+		return false
+	}
+	length := 0
+	for _, r := range raw {
+		length++
+		if r > 0xffff {
+			length++
+		}
+		if length > limit {
+			return false
+		}
+	}
+	return true
+}
+
+func oneOf(raw string, values ...string) bool {
+	for _, value := range values {
+		if raw == value {
+			return true
+		}
+	}
+	return false
 }
 
 func mailbox(raw string) bool {
 	parsed, err := mail.ParseAddress(raw)
-	return len(raw) <= 254 && err == nil && parsed.Address == raw
+	return len(raw) > 2 && textWithin(raw, 254) && err == nil && parsed.Address == raw
 }
 
 func Valid(kind string, attrs map[string]string) bool {
@@ -174,11 +203,11 @@ func Valid(kind string, attrs map[string]string) bool {
 			return false
 		}
 		for _, capability := range strings.Split(attrs["capabilities"], ",") {
-			if capability != "" && !strings.Contains(" verdicts quarantine release policy attachments urls bayes ", " "+capability+" ") {
+			if capability != "" && !oneOf(capability, "verdicts", "quarantine", "release", "policy", "attachments", "urls", "bayes") {
 				return false
 			}
 		}
-		if attrs["policyVersion"] != "" {
+		if _, versioned := attrs["policyVersion"]; versioned {
 			spam, s := number(attrs["spamThreshold"])
 			reject, r := number(attrs["rejectThreshold"])
 			if !identity.MatchString(attrs["policyVersion"]) || !s || !r || spam < 0 || reject <= spam || reject > 100 {
@@ -190,11 +219,11 @@ func Valid(kind string, attrs map[string]string) bool {
 		score, ok := number(attrs["score"])
 		if !identity.MatchString(attrs["messageId"]) || !identity.MatchString(attrs["revision"]) ||
 			!mailbox(attrs["recipient"]) || attrs["sender"] != "" && !mailbox(attrs["sender"]) ||
-			len([]rune(attrs["subject"])) > 200 || !ok || score < -1000 || score > 1000 ||
-			!strings.Contains(" incoming outgoing ", " "+attrs["direction"]+" ") || attrs["direction"] == "" ||
-			!strings.Contains(" delivered spam quarantined rejected ", " "+attrs["verdict"]+" ") || attrs["verdict"] == "" ||
-			!strings.Contains(" clean spam phishing malware ", " "+attrs["category"]+" ") || attrs["category"] == "" ||
-			!strings.Contains(" held released deleted none ", " "+attrs["state"]+" ") || attrs["state"] == "" ||
+			!textWithin(attrs["subject"], 200) || !ok || score < -1000 || score > 1000 ||
+			!oneOf(attrs["direction"], "incoming", "outgoing") ||
+			!oneOf(attrs["verdict"], "delivered", "spam", "quarantined", "rejected") ||
+			!oneOf(attrs["category"], "clean", "spam", "phishing", "malware") ||
+			!oneOf(attrs["state"], "held", "released", "deleted", "none") ||
 			attrs["state"] == "held" && attrs["verdict"] != "quarantined" {
 			return false
 		}
@@ -211,7 +240,7 @@ func Valid(kind string, attrs map[string]string) bool {
 		for _, r := range reasons {
 			if !identity.MatchString(r.Code) || r.Score == nil || r.Description == nil ||
 				math.IsNaN(*r.Score) || math.IsInf(*r.Score, 0) ||
-				*r.Score < -1000 || *r.Score > 1000 || len([]rune(*r.Description)) > 160 ||
+				*r.Score < -1000 || *r.Score > 1000 || !textWithin(*r.Description, 160) ||
 				strings.IndexFunc(*r.Description, unicode.IsControl) >= 0 {
 				return false
 			}
@@ -220,7 +249,7 @@ func Valid(kind string, attrs map[string]string) bool {
 		return false
 	}
 	for key, value := range attrs {
-		if !strings.Contains(" "+allowed+" ", " "+key+" ") || len(value) > 4096 ||
+		if !oneOf(key, strings.Fields(allowed)...) || !textWithin(value, 4096) ||
 			strings.IndexFunc(value, unicode.IsControl) >= 0 {
 			return false
 		}

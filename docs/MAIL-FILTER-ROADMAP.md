@@ -31,6 +31,8 @@ Evidence: `MailFilterControl.cs`, signed runner hook, `MailFilterNativeAgentTest
 
 ## Completed local verification — 2026-11-23
 
+2026-12-05 repair: UTF-16/exact-value validation, unresolved same-time revisions, and scope-preserving action history across revisions are implemented and regression-tested. Complete backend suite: 222 passed; Go and web checks plus the expanded Chrome workflow passed. [Current repair evidence and live boundaries](GUARD-REPAIR-2026-12-05.md).
+
 - Backend Release build with warnings as errors: zero warnings/errors. Full suite: **216 passed, zero failed/skipped**, including PostgreSQL ownership/performance, NATS durability, existing real Postfix/Dovecot regression and new native-agent filter workflows. Final full run used serialized test collections to avoid competing database/fixture load.
 - Mail regression fixture used the existing Postfix/Dovecot image with the freshly cross-compiled current Linux agent; no vendor filter was substituted for the generic contract fixture.
 - Go: formatting clean, `go vet ./...`, `go test ./...`, Linux amd64 cross-build passed; native Windows agent executes the new filter workflow in the backend test.

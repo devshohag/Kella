@@ -67,6 +67,14 @@ export function Infrastructure({ module }: { module: InfrastructureModule }) {
     {result.error && <p role="alert">{result.error.message}</p>}
     {change.error && <p role="alert">{change.error.message}</p>}
     {data && <>
+      {module === 'database' && <section className="panel">
+        <h2>Database source setup</h2>
+        <p>Detected services: {server?.detected.filter(name => ['postgresql', 'mysql', 'mariadb', 'redis'].includes(name)).join(', ') || 'None reported'}</p>
+        {data.inventory.length === 0 && <p role="alert">No fresh database health has been received for this server. Detection alone does not enable database monitoring; this is not a clean bill of health.</p>}
+        <p>PostgreSQL and MySQL monitoring requires an explicit source in the agent's databases configuration and a dedicated read-only connection. Redis health collection is not supported by this adapter.</p>
+        <p className="cap">Database health is refreshed every minute and shown here for 15 minutes. Authentication failures require the supported PostgreSQL log or MySQL host-cache source. Mapping assets enables ownership attribution; it does not configure collection.</p>
+        <div className="row"><Link to="/servers">Check reporting agent</Link><Link to="/tenants">Manage asset ownership</Link></div>
+      </section>}
       <section className="panel">
         <div className="panel-head"><h2>Inventory</h2></div>
         {data.inventory.length === 0 && <p className="empty">No recent inventory has been reported.</p>}

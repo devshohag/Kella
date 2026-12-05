@@ -26,6 +26,8 @@ func TestContractRejectsPrivateOrMalformedEvidence(t *testing.T) {
 	for _, change := range []struct{ key, value string }{
 		{"body", "private mail"}, {"rawMime", "contents"}, {"recipient", "display <a@test.example>"},
 		{"score", "NaN"}, {"score", "Inf"}, {"state", "unknown"}, {"revision", "../bad"},
+		{"direction", "incoming outgoing"}, {"verdict", "spam quarantined"}, {"category", "spam phishing"},
+		{"state", "released deleted"}, {"score", "0x1p2"}, {"schema adapter", "bad key"},
 		{"reasons", "null"}, {"reasons", `[{"code":"x","score":1,"description":"fine","url":"private"}]`},
 		{"reasons", `[{"code":"x","description":"missing score"}]`}, {"reasons", `[{"code":"x","score":1}]`},
 	} {
@@ -38,6 +40,33 @@ func TestContractRejectsPrivateOrMalformedEvidence(t *testing.T) {
 	for _, endpoint := range []string{"http://10.0.0.1:80", "http://localhost:80", "https://user:password@example.test", "https://example.test?token=private"} {
 		if ValidEndpoint(endpoint) {
 			t.Errorf("unsafe endpoint %s", endpoint)
+		}
+	}
+}
+
+func TestMetadataLengthsMatchUTF16IngestionLimits(t *testing.T) {
+	for _, test := range []struct {
+		name, value string
+		accepted    bool
+	}{
+		{"bmp boundary", strings.Repeat("ক", 200), true},
+		{"emoji boundary", strings.Repeat("😀", 100), true},
+		{"emoji overflow", strings.Repeat("😀", 101), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			row := record()
+			row["subject"] = test.value
+			if Valid(Verdict, row) != test.accepted {
+				t.Fatal("subject length disagrees with ingestion")
+			}
+		})
+	}
+	for _, count := range []int{80, 81} {
+		row := record()
+		encoded, _ := json.Marshal([]map[string]any{{"code": "unicode", "score": 1, "description": strings.Repeat("😀", count)}})
+		row["reasons"] = string(encoded)
+		if Valid(Verdict, row) != (count == 80) {
+			t.Fatal("reason length disagrees with ingestion")
 		}
 	}
 }

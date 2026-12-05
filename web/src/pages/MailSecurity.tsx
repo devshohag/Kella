@@ -14,8 +14,8 @@ function Records({ records, onSelect }: { records: MailFilterRecord[]; onSelect:
       <td><button className={styles.detailLink} onClick={() => onSelect(record.id)}>{record.attrs.subject || record.attrs.messageId}</button>
         <div className="cap">{record.attrs.sender || 'Empty envelope sender'}</div></td>
       <td>{record.attrs.recipient}</td><td className="num">{record.attrs.score}</td>
-      <td><span className={'pill ' + (record.attrs.verdict === 'delivered' ? 'ok' : 'warn')}>{record.attrs.verdict}</span></td>
-      <td>{record.attrs.state}</td>
+      <td><span className={'pill ' + (!record.ambiguous && record.attrs.verdict === 'delivered' ? 'ok' : 'warn')}>{record.ambiguous ? 'Unresolved' : record.attrs.verdict}</span></td>
+      <td>{record.ambiguous ? 'Review required' : record.attrs.state}</td>
     </tr>)}</tbody>
   </table>{records.length === 0 && <p className="empty">No matching mail observations.</p>}</div>
 }
@@ -67,7 +67,7 @@ export function MailSecurity() {
   })
   const data = query.data
   const messages = data?.messages.filter(record => (!verdict || record.attrs.verdict === verdict) &&
-    (tab !== 'Quarantine' || record.attrs.state === 'held')) ?? []
+    (tab !== 'Quarantine' || record.ambiguous || record.attrs.state === 'held')) ?? []
   const actions = selected ? detail.data?.actions ?? [] : data?.actions ?? []
   const record = detail.data?.message
   const reasons: { code: string; score: number; description: string }[] = record ? JSON.parse(record.attrs.reasons) : []
@@ -98,6 +98,7 @@ export function MailSecurity() {
     {mutation.error && <p className="error" role="alert">{mutation.error.message}</p>}
     {mutation.isSuccess && <p role="status">Request recorded. Check its action status below.</p>}
     {data?.truncated && <p role="alert">Observation limit reached. Select a shorter period. Totals describe the loaded observations.</p>}
+    {!!data?.totals.unresolved && <p role="alert">Some observations have conflicting revisions at the same time. Their current state is unknown and controls are disabled until the filter reports an unambiguous update.</p>}
     {data && tab === 'Overview' && <>
       <div className={styles.stats}>
         {[['Observed messages', total], ['Delivered', data.totals.delivered ?? 0], ['Quarantined', data.totals.quarantined ?? 0],
@@ -128,10 +129,11 @@ export function MailSecurity() {
       {record && <>
         <h3>{record.attrs.subject || record.attrs.messageId}</h3>
         <p>From {record.attrs.sender || 'empty envelope sender'} to {record.attrs.recipient}</p>
-        <p>Score <strong className="num">{record.attrs.score}</strong> · {record.attrs.verdict} · {record.attrs.state}</p>
+        <p>Score <strong className="num">{record.attrs.score}</strong> · {record.attrs.verdict} · {record.ambiguous ? 'Review required' : record.attrs.state}</p>
+        {record.ambiguous && <p role="alert">Conflicting observations share this timestamp. Release is disabled; verify the filter's current state.</p>}
         <div className={styles.scroll}><table><thead><tr><th>Signal</th><th>Score</th><th>Explanation</th></tr></thead>
           <tbody>{reasons.map((reason, index) => <tr key={reason.code + '-' + index}><td>{reason.code}</td><td>{reason.score}</td><td>{reason.description}</td></tr>)}</tbody></table></div>
-        {canEdit && record.attrs.state === 'held' && <button className="btn primary" disabled={mutation.isPending}
+        {canEdit && !record.ambiguous && record.attrs.state === 'held' && <button className="btn primary" disabled={mutation.isPending}
           onClick={() => mutation.mutate({ kind: 'release', id: record.id })}>Request release</button>}
       </>}
     </section>}
@@ -139,11 +141,11 @@ export function MailSecurity() {
       <p className="cap">Controls require local agent permission and a fresh, available adapter.</p>
       {data.filters.length === 0 && <p className="empty">No filter status is visible. Configure the agent adapter on a mail server.</p>}
       {data.filters.map(filter => <section className={styles.filter} key={filter.id}>
-        <div className="panel-head"><h3>{filter.attrs.adapter}</h3><span className={'pill ' + (filter.stale ? 'warn' : filter.attrs.status === 'available' ? 'ok' : 'crit')}>
-          {filter.stale ? 'stale' : filter.attrs.status}</span></div>
+        <div className="panel-head"><h3>{filter.attrs.adapter}</h3><span className={'pill ' + (filter.stale || filter.ambiguous ? 'warn' : filter.attrs.status === 'available' ? 'ok' : 'crit')}>
+          {filter.ambiguous ? 'Review required' : filter.stale ? 'stale' : filter.attrs.status}</span></div>
         <p className="cap">Server {filter.serverId} · reported {timeAgo(filter.ts)}</p>
         <p>Capabilities {filter.attrs.capabilities || 'unavailable'}</p>
-        {canEdit && !filter.stale && filter.attrs.status === 'available' && <Policy key={filter.serverId + '-' + filter.attrs.adapter + '-' + filter.attrs.policyVersion} filter={filter} pending={mutation.isPending}
+        {canEdit && !filter.ambiguous && !filter.stale && filter.attrs.status === 'available' && <Policy key={filter.serverId + '-' + filter.attrs.adapter + '-' + filter.attrs.policyVersion} filter={filter} pending={mutation.isPending}
           onSave={policy => mutation.mutate({ kind: 'policy', id: filter.id, policy })} />}
       </section>)}
     </section>}

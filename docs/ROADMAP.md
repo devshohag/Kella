@@ -281,4 +281,6 @@ These are not extra coding phases and do not imply an automated deployment reque
 
 Bug fixes follow user reports and update the applicable step's evidence/limitations. Preserve the distinction between an implemented feature, an automated test result and a real-system verification result.
 
+2026-12-05 repair: mail-filter input validation, conflicting revision handling and scoped history are fixed; Docker mail readiness refreshes within a minute. Missing Mail/Database sources are explicit in the UI. Full regression: 222 backend tests plus Go, Linux and web/browser checks passed. The operator confirmed the mail host still runs `0.1.3-test` against an empty log file; live update/collection remains pending. [Repair and update guide](GUARD-REPAIR-2026-12-05.md).
+
 2026-12-02 local fixes: dense Risk Map grouping, opt-in Docker-host mail logs, package-probe retry, Meghly Voice critical calls and Gemini credential readiness. Full regression passed 219 backend tests, Go checks, web build/lint/7 unit tests, Linux source tests and graph/mail browser checks. [Verification evidence](evidence/LIVE-GUARDS-2026-12-02.md) and [configuration/limits](LIVE-GUARD-INTEGRATIONS.md). These updates do not mark live mail sources, provider calls or hosted inference verified.

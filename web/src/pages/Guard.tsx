@@ -135,9 +135,11 @@ export function Guard({ module }: { module: 'mail' | 'web' | 'voice' }) {
       </section>}
       {module === 'mail' && !data.restricted && <section className={`panel ${styles.scroll}`}>
         <h2>Mail setup</h2>
+        {data.servers.some(server => server.mailSetup?.logSource !== 'enabled') && <p role="alert">Mail collection needs attention. Detected mail services do not establish active protection. Check each server's mail source below; missing events do not mean that no attacks occurred.</p>}
+        {data.assets.length === 0 && <p className="cap">No mailbox or domain ownership is mapped. Server-level events can still arrive, but customer attribution requires these mappings.</p>}
         <p className="cap">Configure a readable mail log and map mailboxes or domains to the correct server. Confirm the sending IP from the receiving SMTP server's connection log. Clear the field to remove the confirmation.</p>
-        <Link to="/tenants">Manage asset ownership</Link>
-        {canEditMail && <Link to="/settings/alerts">Manage protection rules</Link>}
+        <div className="row"><Link to="/servers">Check agent sources</Link><Link to="/tenants">Manage asset ownership</Link>
+        {canEditMail && <Link to="/settings/alerts">Manage protection rules</Link>}</div>
         {data.servers.length === 0 ? <p className="empty">No mail services detected yet.</p> :
           <table><thead><tr><th>Server</th><th>Detected</th><th>Postfix</th><th>Dovecot</th><th>Mail log</th><th>Login identity</th><th>Reported public IP</th><th>Configured SMTP bind</th><th>Admin-confirmed sending IP</th><th>Mapped assets</th></tr></thead>
             <tbody>{data.servers.map(server => {

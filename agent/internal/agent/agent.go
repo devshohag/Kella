@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/devshohag/kella/agent/internal/actuators"
@@ -38,6 +39,7 @@ type Agent struct {
 	queue            *queue.Queue
 	filter           *mailfilter.Client
 	mailDockerStatus sync.Map
+	factsDirty       atomic.Bool
 }
 
 func New(cfg *config.Config) (*Agent, error) {
@@ -150,6 +152,7 @@ func (a *Agent) reportFacts(ctx context.Context) {
 	}
 	if err := a.api.PutFacts(ctx, model.Facts{Detected: d, Guards: g, Capabilities: capabilities}); err != nil {
 		slog.Warn("report facts", "err", err)
+		a.factsDirty.Store(true)
 		return
 	}
 	slog.Info("facts reported", "detected", d, "guards", g)
@@ -158,12 +161,19 @@ func (a *Agent) reportFacts(ctx context.Context) {
 func (a *Agent) factsLoop(ctx context.Context) {
 	t := time.NewTicker(6 * time.Hour)
 	defer t.Stop()
+	refresh := time.NewTicker(time.Minute)
+	defer refresh.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			a.factsDirty.Store(false)
 			a.reportFacts(ctx)
+		case <-refresh.C:
+			if a.factsDirty.Swap(false) {
+				a.reportFacts(ctx)
+			}
 		}
 	}
 }

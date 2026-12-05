@@ -64,6 +64,14 @@ Unrestricted Owner/Admin requests: `POST /api/mail-security/messages/{eventId}/r
 
 `mail.filter_unavailable` incidents recover on available health. `mail.filter_volume` warns at 100 suspicious observations in ten minutes, scoped by organization/server/workspace/customer/adapter. State updates may contribute observations. Configure `Kella:Mail:FilterVolumeThreshold` (clamped 10–10,000). Both rules use existing alert routes; no third-party analysis service is called. Operational reports recognize filter health/incidents; dedicated CSV provides message decisions.
 
+## Validation, conflicting revisions and history
+
+String limits use UTF-16 code units consistently with ingestion: subject 200, reason description 160 and each raw attribute value 4,096. Supplementary characters such as emoji count as two units. Enum values and attribute names must match one complete allowed value; combined values and hexadecimal floating-point text are rejected before any page enters the upload queue. A rejected page retains its cursor for repair/replay; it is not silently discarded. Previously queued invalid data requires separate inspection; this fix does not delete a queue.
+
+Revisions and event UUIDs are opaque identities, not sequence numbers. Conflicting facts at the same latest timestamp are unresolved: the API marks `ambiguous`, statistics place the message under `unresolved`, and the UI shows review-required state. Quarantine also includes unresolved observations for review without authorizing release. Conflicting health disables policy/release controls. Controls fail closed when their bounded evidence window overflows. Providers must publish an unambiguous, later observation to resolve a conflict; preserve at least PostgreSQL's microsecond timestamp precision. No revision is inferred from UUID order.
+
+Message action history follows the exact server/adapter/message/recipient identity across retained revisions. Each action's original evidence must still be visible within the reader's organization, workspace and customer scope. Moving ownership does not expose the earlier customer's action history to the new customer. The existing 1,000-action query budget and event retention still apply.
+
 ## Verification boundary
 
 `MailFilterTests` cover contract/rules, enrollment/ingest, deduplication, privacy rejection, org/customer isolation, CSV, permission/approval and signed commands. `MailFilterNativeAgentTests` compiles a real Go agent and runs a loopback contract provider with Kella HTTP: ingest → request → approval → signed command → exact version-pinned operation → acknowledgement → observed release and policy update. Go tests cover provider auth, bounds, redirects, strict metadata, versions, idempotency headers and cursor replay/checkpoint failure.

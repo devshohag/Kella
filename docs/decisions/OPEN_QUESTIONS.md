@@ -1,5 +1,7 @@
 # Open questions and decisions
 
+2026-12-05 — Mail filter revisions are opaque and no provider sequence is present in v1. Choose fail-closed unresolved state for conflicting same-time observations rather than inventing order from a UUID, state name or arrival time. Providers resolve this with an unambiguous later observation. Preserve historical action authorization through its original evidence while associating visible revisions by exact message/recipient identity. See [repair guide](../GUARD-REPAIR-2026-12-05.md).
+
 When the spec is ambiguous, add an entry here, pick the simplest reasonable option, and continue.
 
 | Date | Question | Decision taken | Status |

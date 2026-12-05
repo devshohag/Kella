@@ -1,9 +1,13 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +16,57 @@ import (
 	"github.com/devshohag/kella/agent/internal/parsers"
 	"github.com/devshohag/kella/agent/internal/queue"
 )
+
+func TestDockerMailReadinessRefreshesReportedFacts(t *testing.T) {
+	root := t.TempDir()
+	socket := filepath.Join(root, "docker.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Error("unexpected Docker mutation")
+		}
+		if strings.HasSuffix(r.URL.Path, "/json") {
+			json.NewEncoder(w).Encode(map[string]any{"Id": strings.Repeat("a", 64), "Name": "/mail-test", "Config": map[string]bool{"Tty": false}})
+		}
+	})}
+	go server.Serve(listener)
+	defer server.Close()
+	cfg := config.Default()
+	cfg.StatePath = filepath.Join(root, "state")
+	cfg.TokenPath = filepath.Join(root, "token")
+	cfg.MailDocker = config.MailDocker{Socket: socket, Sources: []config.MailDockerSource{{Name: "mail-test", Service: "dovecot"}}}
+	agent, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); agent.collectDockerMail(ctx, cfg.MailDocker.Sources[0]) }()
+	defer func() { cancel(); <-done }()
+	deadline := time.After(3 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if state, ok := agent.mailDockerStatus.Load("mail-test"); ok && state == "enabled" {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("source did not become readable")
+		case <-tick.C:
+		}
+	}
+	_, _, capabilities := agent.platformFacts(ctx)
+	if capabilities["source.mail_log"] != "enabled" || capabilities["source.mail_docker.mail-test"] != "enabled" {
+		t.Fatal("readable source was not represented in reported facts")
+	}
+	if !agent.factsDirty.Swap(false) {
+		t.Fatal("readiness change would wait for the six-hour discovery interval")
+	}
+}
 
 func TestDockerMailCheckpointRetryAndDirectDovecotPrefix(t *testing.T) {
 	root := t.TempDir()

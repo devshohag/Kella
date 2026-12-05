@@ -92,6 +92,7 @@ export interface MailFilterRecord {
   ts: string
   attrs: Record<string, string>
   stale?: boolean
+  ambiguous?: boolean
 }
 export interface MailFilterPolicyInput { expectedVersion: string; spamThreshold: number; rejectThreshold: number }
 export interface MailSecurityData {

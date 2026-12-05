@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,5 +62,60 @@ func TestMailFilterCursorWaitsForDurableQueueAndReplaysStableIDs(t *testing.T) {
 	value, _ := os.ReadFile(checkpoint)
 	if string(value) != "next" {
 		t.Fatal("cursor not checkpointed")
+	}
+}
+
+func TestInvalidFilterPageDoesNotPoisonQueueOrAdvanceCursor(t *testing.T) {
+	var invalid atomic.Bool
+	invalid.Store(true)
+	at := time.Now().UTC()
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attrs := map[string]string{"schema": "1", "adapter": "fixture", "messageId": "m1", "revision": "r1",
+			"recipient": "alice@example.test", "direction": "incoming", "verdict": "quarantined", "category": "spam",
+			"score": "6", "reasons": "[]", "state": "held"}
+		bad := make(map[string]string)
+		for key, value := range attrs {
+			bad[key] = value
+		}
+		if invalid.Load() {
+			bad["direction"] = "incoming outgoing"
+		}
+		json.NewEncoder(w).Encode(mailfilter.Page{Schema: 1, NextCursor: "next", Events: []model.Event{
+			{ID: "e1", Ts: at, Module: "mail", Type: mailfilter.Verdict, Attrs: attrs},
+			{ID: "e2", Ts: at, Module: "mail", Type: mailfilter.Verdict, Attrs: bad},
+		}})
+	}))
+	defer provider.Close()
+	adapter, err := mailfilter.New(provider.URL, "fixture", "fixture-secret-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer adapter.Close()
+	root := t.TempDir()
+	q, err := queue.Open(filepath.Join(root, "queue"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.MailFilter.Adapter = "fixture"
+	agent := &Agent{cfg: cfg, filter: adapter, queue: q}
+	cursor := filepath.Join(root, "cursor")
+	if _, err := agent.collectMailFilterPage(context.Background(), cursor); err == nil {
+		t.Fatal("invalid page accepted")
+	}
+	batch, _ := q.Peek()
+	if len(batch.Events) != 0 {
+		t.Fatal("partially validated page entered upload queue")
+	}
+	if _, err := os.Stat(cursor); !os.IsNotExist(err) {
+		t.Fatal("invalid page advanced cursor")
+	}
+	invalid.Store(false)
+	if _, err := agent.collectMailFilterPage(context.Background(), cursor); err != nil {
+		t.Fatal(err)
+	}
+	batch, _ = q.Peek()
+	if len(batch.Events) != 2 {
+		t.Fatal("repaired page was not replayed")
 	}
 }

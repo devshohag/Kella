@@ -49,28 +49,35 @@ public static class MailFilterEndpoints
         var query = Scoped(db, http, tenantId).Where(e => e.Ts >= start && e.Ts < end &&
             e.Type == EventTypes.MailFilterVerdict && (!serverId.HasValue || e.ServerId == serverId));
         var rows = await query.OrderByDescending(e => e.Ts).ThenByDescending(e => e.Id).Take(10001).ToListAsync(ct);
-        var latest = rows.Take(10000).DistinctBy(e => (e.ServerId, e.Attrs.GetValueOrDefault("adapter"),
-            e.Attrs.GetValueOrDefault("messageId"), e.Attrs.GetValueOrDefault("recipient"))).ToList();
-        var matched = latest.Where(e => (string.IsNullOrEmpty(decision) || e.Attrs.GetValueOrDefault("verdict") == decision) &&
-            (held != true || e.Attrs.GetValueOrDefault("state") == "held")).ToList();
+        var observations = rows.Take(10000).GroupBy(MailFilterObservations.MessageKey)
+            .Select(MailFilterObservations.Newest).Select(o => o with
+            { Ambiguous = o.Ambiguous || rows.Count > 10000 && o.Event.Ts == rows[9999].Ts }).ToList();
+        var latest = observations.Select(o => o.Event).ToList();
+        var matched = observations.Where(o => (string.IsNullOrEmpty(decision) ||
+            !o.Ambiguous && o.Event.Attrs.GetValueOrDefault("verdict") == decision) &&
+            (held != true || o.Ambiguous || o.Event.Attrs.GetValueOrDefault("state") == "held")).ToList();
         var access = DashboardScope.From(http);
         var health = access.Restricted ? [] : await db.Events.AsNoTracking().Where(e =>
             e.Type == EventTypes.MailFilterHealth && e.Ts >= DateTimeOffset.UtcNow.AddDays(-1) &&
             e.Ts <= DateTimeOffset.UtcNow && (!serverId.HasValue || e.ServerId == serverId))
             .OrderByDescending(e => e.Ts).ThenByDescending(e => e.Id).Take(1000).ToListAsync(ct);
-        var filters = health.DistinctBy(e => (e.ServerId, e.Attrs.GetValueOrDefault("adapter")))
-            .Select(e => new { e.Id, e.ServerId, e.Ts, e.Attrs, stale = e.Ts < DateTimeOffset.UtcNow.AddMinutes(-5) });
-        var ids = latest.Select(e => e.Id.ToString("D")).ToHashSet();
+        var filters = health.GroupBy(e => (e.ServerId, e.Attrs.GetValueOrDefault("adapter")))
+            .Select(MailFilterObservations.Newest).Select(o => View(o.Event, o.Ambiguous ||
+                health.Count == 1000 && o.Event.Ts == health[^1].Ts, o.Event.Ts < DateTimeOffset.UtcNow.AddMinutes(-5)));
         var allActions = await db.Actions.AsNoTracking().Where(a => a.Kind == ActionKinds.ReleaseFilterMessage ||
             a.Kind == ActionKinds.UpdateFilterPolicy).OrderByDescending(a => a.CreatedAt).Take(1000).ToListAsync(ct);
-        var actions = allActions.Where(a => !access.Restricted && !tenantId.HasValue ||
-            a.Params.TryGetValue("evidenceId", out var value) && ids.Contains(value)).Where(a => !serverId.HasValue || a.ServerId == serverId);
+        var visible = await VisibleReleaseActionsAsync(db, http, tenantId, latest, allActions, ct);
+        var actions = allActions.Where(a => !access.Restricted && !tenantId.HasValue || visible.Contains(a.Id))
+            .Where(a => !serverId.HasValue || a.ServerId == serverId);
         return Results.Ok(new
         {
-            from = start, to = end, truncated = rows.Count > 10000, messages = matched.Skip(offset ?? 0).Take(100),
+            from = start, to = end, truncated = rows.Count > 10000,
+            messages = matched.Skip(offset ?? 0).Take(100).Select(o => View(o.Event, o.Ambiguous)),
             hasMore = matched.Count > (offset ?? 0) + 100,
-            totals = latest.GroupBy(e => e.Attrs.GetValueOrDefault("verdict")).ToDictionary(g => g.Key ?? "unknown", g => g.Count()),
-            categories = latest.GroupBy(e => e.Attrs.GetValueOrDefault("category")).ToDictionary(g => g.Key ?? "unknown", g => g.Count()),
+            totals = observations.GroupBy(o => o.Ambiguous ? "unresolved" : o.Event.Attrs.GetValueOrDefault("verdict"))
+                .ToDictionary(g => g.Key ?? "unknown", g => g.Count()),
+            categories = observations.GroupBy(o => o.Ambiguous ? "unresolved" : o.Event.Attrs.GetValueOrDefault("category"))
+                .ToDictionary(g => g.Key ?? "unknown", g => g.Count()),
             hourly = latest.GroupBy(e => new DateTimeOffset(e.Ts.UtcDateTime.Date.AddHours(e.Ts.UtcDateTime.Hour), TimeSpan.Zero))
                 .OrderBy(g => g.Key).Select(g => new { at = g.Key, count = g.Count() }),
             filters, actions = actions.Take(100),
@@ -86,7 +93,33 @@ public static class MailFilterEndpoints
         if (message is null) return Results.NotFound();
         var actions = await db.Actions.AsNoTracking().Where(a => a.ServerId == message.ServerId &&
             a.Kind == ActionKinds.ReleaseFilterMessage).OrderByDescending(a => a.CreatedAt).Take(1000).ToListAsync(ct);
-        return Results.Ok(new { message, actions = actions.Where(a => a.Params.GetValueOrDefault("evidenceId") == id.ToString("D")) });
+        var visible = await VisibleReleaseActionsAsync(db, http, null, [message], actions, ct);
+        var peers = await Scoped(db, http, null).Where(e => e.ServerId == message.ServerId && e.Ts == message.Ts &&
+            e.Type == EventTypes.MailFilterVerdict).Take(10001).ToListAsync(ct);
+        var matching = peers.Where(e => MailFilterObservations.MessageKey(e) == MailFilterObservations.MessageKey(message)).ToList();
+        var ambiguous = peers.Count > 10000 || matching.Count > 0 && MailFilterObservations.Newest(matching).Ambiguous;
+        return Results.Ok(new { message = View(message, ambiguous), actions = actions.Where(a => visible.Contains(a.Id)) });
+    }
+
+    private static object View(KellaEvent e, bool ambiguous, bool? stale = null) => new
+    {
+        e.Id, e.OrganizationId, e.ServerId, e.TenantId, e.WorkspaceId, e.AssetId, e.Ts,
+        e.Module, e.Type, e.Severity, e.SourceIp, e.Attrs, ambiguous, stale,
+    };
+
+    private static async Task<HashSet<Guid>> VisibleReleaseActionsAsync(KellaDbContext db, HttpContext http, Guid? tenant,
+        IReadOnlyCollection<KellaEvent> messages, IReadOnlyCollection<KellaAction> actions, CancellationToken ct)
+    {
+        var ids = actions.Where(a => a.Kind == ActionKinds.ReleaseFilterMessage)
+            .Select(a => Guid.TryParse(a.Params.GetValueOrDefault("evidenceId"), out var id) ? id : Guid.Empty).ToArray();
+        var evidence = await Scoped(db, http, tenant).Where(e => ids.Contains(e.Id) && e.Type == EventTypes.MailFilterVerdict).ToListAsync(ct);
+        var keys = messages.Select(MailFilterObservations.MessageKey).ToHashSet();
+        var allowed = evidence.Where(e => keys.Contains(MailFilterObservations.MessageKey(e))).ToDictionary(e => e.Id);
+        return actions.Where(a => a.Kind == ActionKinds.ReleaseFilterMessage &&
+            Guid.TryParse(a.Params.GetValueOrDefault("evidenceId"), out var id) && allowed.TryGetValue(id, out var e) &&
+            a.ServerId == e.ServerId && a.Params.GetValueOrDefault("adapter") == e.Attrs.GetValueOrDefault("adapter") &&
+            a.Params.GetValueOrDefault("messageId") == e.Attrs.GetValueOrDefault("messageId") &&
+            a.Params.GetValueOrDefault("recipient") == e.Attrs.GetValueOrDefault("recipient")).Select(a => a.Id).ToHashSet();
     }
 
     private static async Task<IResult> ExportAsync(KellaDbContext db, HttpContext http, Guid? tenantId, Guid? serverId,

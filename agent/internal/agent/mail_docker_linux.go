@@ -147,7 +147,10 @@ func (a *Agent) collectDockerMail(ctx context.Context, source config.MailDockerS
 			state = "degraded"
 			slog.Warn("Docker mail collection unavailable", "source", source.Name, "error", err)
 		}
-		a.mailDockerStatus.Store(source.Name, state)
+		previous, existed := a.mailDockerStatus.Swap(source.Name, state)
+		if !existed || previous != state {
+			a.factsDirty.Store(true)
+		}
 		select {
 		case <-ctx.Done():
 			return
