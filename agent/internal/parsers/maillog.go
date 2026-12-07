@@ -15,11 +15,12 @@ var (
 	// Format 1: dovecot: imap-login: Disconnected (auth failed, 1 attempts in 2 secs): user=<billing@rahmantraders.com>, method=PLAIN, rip=45.148.10.92, lip=...
 	// Format 2: dovecot: imap-login: Disconnected: Connection closed: auth failed, method=PLAIN, user=<billing@rahmantraders.com>, rip=45.148.10.92, lip=...
 	// Format 3: dovecot: pop3-login: Aborted login (auth failed, 1 attempts in 4 secs): user=<info@example.com>, method=PLAIN, rip=185.220.101.5, lip=...
-	dovecotFailed = regexp.MustCompile(`dovecot: (?:imap|pop3|submission)-login: (?:Disconnected|Aborted login).*?auth failed.*?user=<([^>]+)>.*?rip=([0-9a-fA-F.:]+)`)
+	// Direct stdout/stderr records include an Info: marker that syslog omits.
+	dovecotFailed = regexp.MustCompile(`dovecot: (?:imap|pop3|submission)-login: (?:Info: )?(?:Disconnected|Aborted login).*?auth failed.*?user=<([^>]+)>.*?rip=([0-9a-fA-F.:]+)`)
 
 	// Dovecot authentication succeeded
 	// e.g., dovecot: imap-login: Login: user=<sales@acme.com>, method=PLAIN, rip=203.0.113.15, lip=...
-	dovecotSuccess = regexp.MustCompile(`dovecot: (?:imap|pop3|submission)-login: Login: user=<([^>]+)>.*?rip=([0-9a-fA-F.:]+)`)
+	dovecotSuccess = regexp.MustCompile(`dovecot: (?:imap|pop3|submission)-login: (?:Info: )?Login: user=<([^>]+)>.*?rip=([0-9a-fA-F.:]+)`)
 
 	// Postfix smtpd SASL authentication failure
 	// e.g., postfix/smtpd[1234]: warning: unknown[198.51.100.55]: SASL LOGIN authentication failed: UGFzc3dvcmQ6

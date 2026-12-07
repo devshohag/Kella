@@ -16,12 +16,12 @@ The `.240` central server also reported agent `0.1.3-test`. Automated read-only 
 
 ## Versioned agent update
 
-The Docker log request hotfix release is `0.1.5-test` under `out/hosting-0.1.5-test/agent`. Its signed manifest covers the binary and update helpers. The archive and checksum are produced after final verification. The operator's existing trusted public key remains `/etc/kella-release/trusted-kella-release.pem`; its SHA-256 is `c3dfef62fa4728e0f28a04482c669563957621458d022e06dad06729f4816dfb`. The private signing key stays on the workstation.
+The current Docker mail hotfix release is `0.1.6-test` under `out/hosting-0.1.6-test/agent`. It includes both the numeric Docker API timestamps and Dovecot `Info:` authentication parsing. Its signed manifest covers the binary and update helpers. The archive and checksum are produced after final verification. The operator's existing trusted public key remains `/etc/kella-release/trusted-kella-release.pem`; its SHA-256 is `c3dfef62fa4728e0f28a04482c669563957621458d022e06dad06729f4816dfb`. The private signing key stays on the workstation.
 
 Transfer the archive and checksum from Windows PowerShell to the existing releases directory. The operator's direct workstation-to-mail SSH connection timed out; the tested relay route is workstation → `.240` → `.88`:
 
 ```powershell
-scp "D:\Kella\out\hosting-0.1.5-test\kella-agent-0.1.5-test-linux-amd64.tar.gz" "D:\Kella\out\hosting-0.1.5-test\kella-agent-0.1.5-test-linux-amd64.tar.gz.sha256" root@103.169.160.240:/opt/kella/releases/
+scp "D:\Kella\out\hosting-0.1.6-test\kella-agent-0.1.6-test-linux-amd64.tar.gz" "D:\Kella\out\hosting-0.1.6-test\kella-agent-0.1.6-test-linux-amd64.tar.gz.sha256" root@103.169.160.240:/opt/kella/releases/
 if ($LASTEXITCODE -ne 0) { throw 'Agent archive transfer failed' }
 ```
 
@@ -33,10 +33,10 @@ On the confirmed mail host, verify using the already trusted old verifier before
 set -euo pipefail
 ip -4 addr show | grep -Fq '161.97.179.88/' || { echo 'Wrong server'; exit 1; }
 cd /opt/kella/releases
-sha256sum -c kella-agent-0.1.5-test-linux-amd64.tar.gz.sha256
-mkdir -p /opt/kella/releases/0.1.5-test
-tar -xzf kella-agent-0.1.5-test-linux-amd64.tar.gz -C /opt/kella/releases/0.1.5-test
-bundle=/opt/kella/releases/0.1.5-test/agent
+sha256sum -c kella-agent-0.1.6-test-linux-amd64.tar.gz.sha256
+mkdir -p /opt/kella/releases/0.1.6-test
+tar -xzf kella-agent-0.1.6-test-linux-amd64.tar.gz -C /opt/kella/releases/0.1.6-test
+bundle=/opt/kella/releases/0.1.6-test/agent
 trusted=/etc/kella-release/trusted-kella-release.pem
 sh /opt/kella/releases/0.1.3-test/agent/verify-bundle.sh "$bundle" "$trusted"
 sh "$bundle/update-agent.sh" --release-dir "$bundle" --release-public-key "$trusted"
@@ -92,9 +92,27 @@ Operator output confirms the staged `mp-dovecot` Docker mail source configuratio
 
 After source configuration, the operator's screenshots showed the mail server online but `Mail log: degraded` with no recent mail events. Its journal repeatedly reported `mail container log request failed` for `mp-dovecot`. Code review found RFC3339 dates being sent directly in the Engine log API's `since`/`until` query. Docker's CLI converts such dates to Unix seconds/nanoseconds first; the daemon's timestamp parser requires that numeric form. The previous HTTP fixture did not enforce this contract.
 
-The agent now sends exact Unix seconds/nanoseconds and retains typed HTTP status codes without logging daemon response bodies or arbitrary transport errors. A stricter fixture reproduces the old failure; timestamp precision, TTY/multiplexed reads and error-privacy tests pass with the fix. The actual fixed collector also read its owned disposable fixture through local Docker Engine 29.9.2 using API v1.44. The fixture was removed afterward. The `.88` host still requires the `0.1.5-test` update and a successful readiness/event check. Central images need no update for this agent-only change.
+The agent now sends exact Unix seconds/nanoseconds and retains typed HTTP status codes without logging daemon response bodies or arbitrary transport errors. A stricter fixture reproduces the old failure; timestamp precision, TTY/multiplexed reads and error-privacy tests pass with the fix. The actual fixed collector also read its owned disposable fixture through local Docker Engine 29.9.2 using API v1.44. The fixture was removed afterward. Live installation and readiness/event results are recorded separately below. Central images need no update for this agent-only change.
 
 Current complete verification: Release build with warnings as errors passed; **222/222 backend tests passed**, no failures/skips, in 8.14 minutes (`out/docker-mail-hotfix-backend-tests.log`). Native Go formatting/vet/all tests, Linux cross-vet/build, five Linux Docker collector tests including the real Engine read, three Linux agent readiness/replay tests, and Web build/lint/seven tests passed. The signed artifact's checksum and executable/update verification are retained with its build receipt under `out/hosting-0.1.5-test/`.
+
+### Hotfix installation on mail host — 2026-12-07
+
+The operator relayed the `0.1.5-test` archive through `.240` to `.88`. The reported update output confirms the pinned archive and trusted-public-key hashes, manifest signature and all payload hashes passed. The updater validated the existing configuration, reported the update succeeded, and the installed binary returned `0.1.5-test` with the service `active`.
+
+The subsequent live probe returned `container_identity_recorded: True`, `checkpoint_advanced: True`, and `checkpoint_lag_seconds: 5.5`. Logs for the current agent process show successful facts reports at 17:28:30 and 17:29:31 in the mail host's timezone, with no matching collector/upload failure in the returned selection. This establishes that the fixed Docker mail reader is progressing and reporting facts. It does not establish that a recognized mail event was persisted centrally or displayed in Mail Guard. A fresh mail-login test and scoped central event count are the next checks.
+
+### Central source status and event check — 2026-12-07
+
+The scoped read-only central query returned `source.mail_docker.mp-dovecot = enabled` for `vmi3717547`, with `LastSeenAt = 2026-12-07 16:39:00.69838+00`. The mail event aggregation for that server and organization returned zero rows in the preceding 15 minutes. This confirms the central source-readiness update; it does not confirm event parsing, receipt or worker processing. No sanitized new-login record has yet been supplied. Next checks distinguish actual authentication record availability/format from upload or processing failures before assigning a cause.
+
+### Dovecot Info-prefix hotfix — 2026-12-08
+
+The operator's bounded mail-log probe returned `/dev/stderr` for `log_path` and `/dev/stdout` for `info_log_path`. Among 401 sampled lines from the preceding 15 minutes, the redacted shape summary found 30 IMAP login-success records and six authentication-failure records with the `Info:` level marker and supported user/IP fields. The local queue snapshot was empty and no matching upload/queue error appeared in the returned current-process journal. The existing parser required `imap-login: Login:` or an immediate failure marker and therefore discarded this observed direct-log form.
+
+The parser now accepts one optional `Info:` marker in the existing Dovecot authentication prefix, preserving legacy syslog support, event fields and replay identity. Captured samples from an isolated Dovecot 2.3.19.1 producer cover success and failure; table-driven tests also cover POP3/submission and reject unrelated, diagnostic and incomplete authentication messages. Docker checkpoint/replay tests now run both prefix forms. The tagged native agent test verified actual Dovecot → Docker Engine → parser → disk queue → gzip HTTP test receiver, including a deliberately failed upload, retained events and unchanged retry IDs. The disposable Dovecot producer was removed after verification.
+
+Current verification passed: Release build with warnings as errors; **222/222 backend tests**, no failures/skips, in 7.71 minutes (`out/dovecot-info-backend-tests.log`) using a mail fixture containing the freshly compiled `0.1.6-test` Linux agent; all native Go checks and Linux vet with native test tags; parser positive/negative samples; four Linux Docker agent tests including real Dovecot queue/upload/retry; and Web build/lint/seven tests. This parser-only release preserves production configuration/checkpoints and does not automatically reimport earlier records that were already passed while unrecognized. A new real login after the live agent update remains required. Signed archive and update/rollback results are retained with the release build receipt under `out/hosting-0.1.6-test/`.
 
 ### Previous complete regression — 2026-12-05
 
@@ -102,4 +120,4 @@ Local Release build passed with warnings as errors. The complete backend suite p
 
 Go formatting/vet/all native tests and the Linux amd64 build passed. The Linux Docker-mail readiness and replay test binary passed three tests, including the new real poll-to-facts readiness check. Web build/lint/7 unit tests passed. Chrome covered ambiguous message/health controls and missing Mail/Database setup, alongside existing approval, isolation, export, mobile and error-state flows. New screenshots are in `out/mail-security-browser/`.
 
-The central host's agent update, Docker mail collector readiness and end-to-end event delivery, current mail events and database health remain pending until the operator returns their results. A signed agent update or active service does not establish live telemetry.
+The central host's agent update, centrally persisted/displayed mail events, other mail sources and database health remain pending until the operator returns their results. Successful Docker reading and facts reporting do not establish end-to-end mail event delivery.

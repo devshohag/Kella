@@ -3,11 +3,59 @@ package parsers
 import (
 	"bufio"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/devshohag/kella/agent/internal/model"
 )
+
+func TestDovecotDockerInfoSamples(t *testing.T) {
+	data, err := os.ReadFile("testdata/dovecot-docker.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 {
+		t.Fatal("expected captured Dovecot login and failure records")
+	}
+	now := time.Date(2026, 12, 7, 17, 16, 27, 0, time.UTC)
+	for _, protocol := range []string{"imap", "pop3", "submission"} {
+		for index, want := range []string{model.TypeMailAuthSuccess, model.TypeMailAuthFailed} {
+			t.Run(protocol+"/"+want, func(t *testing.T) {
+				// Docker supplies process provenance separately; the source adapter
+				// inserts the same service prefix used by syslog before parsing.
+				line := strings.Replace(lines[index], "imap-login: ", "dovecot: "+protocol+"-login: ", 1)
+				event := NewMailParser().Parse(line, now)
+				if event == nil {
+					t.Fatal("captured Info-level authentication record was discarded")
+				}
+				if event.Type != want || event.Module != "mail" || event.Severity != "info" || !event.Ts.Equal(now) ||
+					event.SourceIP != "127.0.0.1" || event.Attrs["user"] != "alice@tenant-a.test" ||
+					event.Attrs["service"] != "dovecot" || len(event.Attrs) != 2 {
+					t.Fatalf("unexpected projected authentication evidence: %+v", event)
+				}
+			})
+		}
+	}
+}
+
+func TestDovecotInfoRequiresAuthenticationEvidence(t *testing.T) {
+	for _, message := range []string{
+		"Info: Disconnected: Connection closed (no auth attempts): user=<>, rip=127.0.0.1",
+		"Info: Logged out: user=<alice@tenant-a.test>, rip=127.0.0.1",
+		"Debug: Login: user=<alice@tenant-a.test>, rip=127.0.0.1",
+		"Error: Login: user=<alice@tenant-a.test>, rip=127.0.0.1",
+		"Info: Info: Login: user=<alice@tenant-a.test>, rip=127.0.0.1",
+		"Info: Disconnected: Connection closed: user=<alice@tenant-a.test>, rip=127.0.0.1",
+	} {
+		t.Run(message, func(t *testing.T) {
+			if event := NewMailParser().Parse("dovecot: imap-login: "+message, time.Now()); event != nil {
+				t.Fatalf("non-authentication evidence became an authentication event: %+v", event)
+			}
+		})
+	}
+}
 
 func TestMailQueueReactivationAndRemoval(t *testing.T) {
 	parser := NewMailParser()

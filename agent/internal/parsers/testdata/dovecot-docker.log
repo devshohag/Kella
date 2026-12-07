@@ -1,0 +1,2 @@
+Dec 07 17:16:27 imap-login: Info: Login: user=<alice@tenant-a.test>, method=PLAIN, rip=127.0.0.1, lip=127.0.0.1, mpid=15, secured, session=<fixture-success>
+Dec 07 17:16:29 imap-login: Info: Disconnected: Connection closed (auth failed, 1 attempts in 2 secs): user=<alice@tenant-a.test>, method=PLAIN, rip=127.0.0.1, lip=127.0.0.1, secured, session=<fixture-failure>
