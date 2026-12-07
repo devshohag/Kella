@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -37,16 +38,17 @@ func (s *DockerSource) MailLogs(ctx context.Context, name string, since, until t
 		} `json:"Config"`
 	}
 	if err := s.get(ctx, "/containers/"+url.PathEscape(name)+"/json", &info); err != nil {
-		return MailLogPage{}, errors.New("mail container inspection failed")
+		return MailLogPage{}, dockerMailRequestError("mail container inspection failed", err)
 	}
 	if !DockerID.MatchString(info.ID) || info.Name != "/"+name {
 		return MailLogPage{}, errors.New("invalid mail container identity")
 	}
 	query := url.Values{"stdout": {"true"}, "stderr": {"true"}, "timestamps": {"true"}, "follow": {"false"},
-		"since": {since.UTC().Format(time.RFC3339Nano)}, "until": {until.UTC().Format(time.RFC3339Nano)}}
+		"since": {fmt.Sprintf("%d.%09d", since.Unix(), since.Nanosecond())},
+		"until": {fmt.Sprintf("%d.%09d", until.Unix(), until.Nanosecond())}}
 	res, err := s.request(ctx, http.MethodGet, "/containers/"+info.ID+"/logs?"+query.Encode())
 	if err != nil {
-		return MailLogPage{}, errors.New("mail container log request failed")
+		return MailLogPage{}, dockerMailRequestError("mail container log request failed", err)
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, (2<<20)+1))
@@ -87,4 +89,14 @@ func (s *DockerSource) MailLogs(ctx context.Context, name string, since, until t
 		page.Lines = append(page.Lines, MailLogLine{At: at, Text: text})
 	}
 	return page, nil
+}
+
+// Retain the safe status code without including daemon response bodies or
+// transport details, which may contain private configuration or log content.
+func dockerMailRequestError(message string, err error) error {
+	var apiErr DockerAPIError
+	if errors.As(err, &apiErr) {
+		return fmt.Errorf("%s: %w", message, apiErr)
+	}
+	return errors.New(message)
 }

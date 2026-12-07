@@ -16,14 +16,16 @@ The `.240` central server also reported agent `0.1.3-test`. Automated read-only 
 
 ## Versioned agent update
 
-The prepared Linux amd64 release is `0.1.4-test` under `out/hosting-0.1.4-test/agent`. Its signed manifest covers the binary and update helpers. The archive and checksum are produced after final verification. The operator's existing trusted public key remains `/etc/kella-release/trusted-kella-release.pem`; its SHA-256 is `c3dfef62fa4728e0f28a04482c669563957621458d022e06dad06729f4816dfb`. The private signing key stays on the workstation.
+The Docker log request hotfix release is `0.1.5-test` under `out/hosting-0.1.5-test/agent`. Its signed manifest covers the binary and update helpers. The archive and checksum are produced after final verification. The operator's existing trusted public key remains `/etc/kella-release/trusted-kella-release.pem`; its SHA-256 is `c3dfef62fa4728e0f28a04482c669563957621458d022e06dad06729f4816dfb`. The private signing key stays on the workstation.
 
-Transfer the archive and checksum from Windows PowerShell to the existing releases directory:
+Transfer the archive and checksum from Windows PowerShell to the existing releases directory. The operator's direct workstation-to-mail SSH connection timed out; the tested relay route is workstation → `.240` → `.88`:
 
 ```powershell
-scp "D:\Kella\out\hosting-0.1.4-test\kella-agent-0.1.4-test-linux-amd64.tar.gz" "D:\Kella\out\hosting-0.1.4-test\kella-agent-0.1.4-test-linux-amd64.tar.gz.sha256" root@161.97.179.88:/opt/kella/releases/
+scp "D:\Kella\out\hosting-0.1.5-test\kella-agent-0.1.5-test-linux-amd64.tar.gz" "D:\Kella\out\hosting-0.1.5-test\kella-agent-0.1.5-test-linux-amd64.tar.gz.sha256" root@103.169.160.240:/opt/kella/releases/
 if ($LASTEXITCODE -ne 0) { throw 'Agent archive transfer failed' }
 ```
+
+From an SSH shell on `.240`, relay both files using `scp -o ConnectTimeout=15` to `root@161.97.179.88:/opt/kella/releases/`, then SSH to `.88`. Use the existing verified SSH identities and enter passwords interactively.
 
 On the confirmed mail host, verify using the already trusted old verifier before executing new helpers:
 
@@ -31,10 +33,10 @@ On the confirmed mail host, verify using the already trusted old verifier before
 set -euo pipefail
 ip -4 addr show | grep -Fq '161.97.179.88/' || { echo 'Wrong server'; exit 1; }
 cd /opt/kella/releases
-sha256sum -c kella-agent-0.1.4-test-linux-amd64.tar.gz.sha256
-mkdir -p /opt/kella/releases/0.1.4-test
-tar -xzf kella-agent-0.1.4-test-linux-amd64.tar.gz -C /opt/kella/releases/0.1.4-test
-bundle=/opt/kella/releases/0.1.4-test/agent
+sha256sum -c kella-agent-0.1.5-test-linux-amd64.tar.gz.sha256
+mkdir -p /opt/kella/releases/0.1.5-test
+tar -xzf kella-agent-0.1.5-test-linux-amd64.tar.gz -C /opt/kella/releases/0.1.5-test
+bundle=/opt/kella/releases/0.1.5-test/agent
 trusted=/etc/kella-release/trusted-kella-release.pem
 sh /opt/kella/releases/0.1.3-test/agent/verify-bundle.sh "$bundle" "$trusted"
 sh "$bundle/update-agent.sh" --release-dir "$bundle" --release-public-key "$trusted"
@@ -68,8 +70,36 @@ Health observations contain status, server TLS/listener configuration and connec
 
 ## Verification register
 
+### Central application update — 2026-12-07
+
+Operator-provided output confirms that `103.169.160.240` verified the central archive checksum and release signature, then loaded the Linux amd64 API, Worker and Web images. The active Compose directory remains `/opt/kella/releases/0.1.3-test/central`; the saved configuration's API Data Protection bind mount was checked before changing `KELLA_VERSION` to `0.1.4-test`. All three application containers report the new tag and healthy status. Public `/health` returned `{"status":"ok"}` and the public Web entry point's SHA-256 matched the packaged build: `a63c9b1fa66858dab6550bfba4dc68f3c8e92c1378532a74ab107e89944704e9`.
+
+This verifies the application update and public HTTP checks from the operator's output. Owner login/session continuity, actual Mail/Database telemetry, provider calls and full production acceptance remain unverified. The mail agent's subsequent update is recorded below; the central host's agent update is still pending.
+
+### Mail agent update — 2026-12-07
+
+The workstation's direct SSH connection to `.88` timed out. The operator successfully relayed the signed agent archive through `.240`, then connected to `.88` from that host. Operator output confirms the pinned archive and trusted-public-key checksums, manifest signature and file checks passed. The updater validated the existing configuration and reported `Kella agent updated to 0.1.4-test.` The installed binary reports `0.1.4-test`, the service is active, and its startup log on `vmi3717547` reports that version with `dryRun=true`. This verifies the agent update and startup, not live mail events or configured database monitoring.
+
+### Mail source probe — 2026-12-07
+
+The subsequent operator probe reports 119 GiB available on the root filesystem (39% used), and both `mp-dovecot` and `mp-postfix` running with the `json-file` Docker log driver. The line-based configuration probe printed `False` for `mailDocker`, `mailFilter` and `databases`, but that probe recognizes plain YAML keys only. The installer writes JSON (also valid YAML) into `agent.yaml`; therefore those booleans do not establish that the sections are absent. Parse JSON keys or inspect YAML safely before editing or diagnosing source configuration. In a bounded sample of up to 1,000 rows from the preceding 15 minutes, Dovecot returned 397 rows, including four recognized authentication-failure lines and zero recognized login-success lines; Postfix returned zero rows. Counts describe that sample only. Dovecot is an evidenced Docker log source to enable; source activation and delivery of new normalized events remain pending. A quiet Postfix sample does not establish a logging failure.
+
+### Dovecot source configuration — 2026-12-07
+
+Operator output confirms the staged `mp-dovecot` Docker mail source configuration was prepared and validated by the installed agent, then activated with a Kella agent restart. The service reported `active`. The protected prior configuration is `/etc/kella/agent.yaml.before-docker-mail.20261207164705.605866`. This verifies configuration and service startup only; the collector checkpoint, readiness reported to central Kella, and a newly observed mail event still need verification. No Postfix, filter or database source is established by this step.
+
+### Docker log request hotfix — 2026-12-07
+
+After source configuration, the operator's screenshots showed the mail server online but `Mail log: degraded` with no recent mail events. Its journal repeatedly reported `mail container log request failed` for `mp-dovecot`. Code review found RFC3339 dates being sent directly in the Engine log API's `since`/`until` query. Docker's CLI converts such dates to Unix seconds/nanoseconds first; the daemon's timestamp parser requires that numeric form. The previous HTTP fixture did not enforce this contract.
+
+The agent now sends exact Unix seconds/nanoseconds and retains typed HTTP status codes without logging daemon response bodies or arbitrary transport errors. A stricter fixture reproduces the old failure; timestamp precision, TTY/multiplexed reads and error-privacy tests pass with the fix. The actual fixed collector also read its owned disposable fixture through local Docker Engine 29.9.2 using API v1.44. The fixture was removed afterward. The `.88` host still requires the `0.1.5-test` update and a successful readiness/event check. Central images need no update for this agent-only change.
+
+Current complete verification: Release build with warnings as errors passed; **222/222 backend tests passed**, no failures/skips, in 8.14 minutes (`out/docker-mail-hotfix-backend-tests.log`). Native Go formatting/vet/all tests, Linux cross-vet/build, five Linux Docker collector tests including the real Engine read, three Linux agent readiness/replay tests, and Web build/lint/seven tests passed. The signed artifact's checksum and executable/update verification are retained with its build receipt under `out/hosting-0.1.5-test/`.
+
+### Previous complete regression — 2026-12-05
+
 Local Release build passed with warnings as errors. The complete backend suite passed **222/222**, no failures/skips, in 15.93 minutes, including the new conflict/history/privacy regressions and existing real PostgreSQL, NATS, Postfix/Dovecot and native-agent flows. Log: `out/issue-review-full.log`.
 
 Go formatting/vet/all native tests and the Linux amd64 build passed. The Linux Docker-mail readiness and replay test binary passed three tests, including the new real poll-to-facts readiness check. Web build/lint/7 unit tests passed. Chrome covered ambiguous message/health controls and missing Mail/Database setup, alongside existing approval, isolation, export, mobile and error-state flows. New screenshots are in `out/mail-security-browser/`.
 
-Live agent update, Docker source activation, current mail events and database health remain pending until the operator returns their results. The local signed archive is verified separately against the existing trusted public key before transfer; it does not establish live telemetry.
+The central host's agent update, Docker mail collector readiness and end-to-end event delivery, current mail events and database health remain pending until the operator returns their results. A signed agent update or active service does not establish live telemetry.
