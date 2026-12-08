@@ -36,10 +36,11 @@ type Agent struct {
 	authLog  string
 	mailLog  string
 
-	queue            *queue.Queue
-	filter           *mailfilter.Client
-	mailDockerStatus sync.Map
-	factsDirty       atomic.Bool
+	queue                *queue.Queue
+	filter               *mailfilter.Client
+	mailDockerStatus     sync.Map
+	databaseDockerStatus sync.Map
+	factsDirty           atomic.Bool
 }
 
 func New(cfg *config.Config) (*Agent, error) {

@@ -27,6 +27,11 @@ type MailLogPage struct {
 // MailLogs performs only GET inspect/log requests for an exact, operator-selected container.
 // No daemon log files are opened, no mail configuration or container state is changed.
 func (s *DockerSource) MailLogs(ctx context.Context, name string, since, until time.Time) (MailLogPage, error) {
+	return s.ContainerLogs(ctx, name, since, until)
+}
+
+// ContainerLogs reads bounded timestamped logs for an exact opted-in container.
+func (s *DockerSource) ContainerLogs(ctx context.Context, name string, since, until time.Time) (MailLogPage, error) {
 	if !config.MailContainerName.MatchString(name) {
 		return MailLogPage{}, errors.New("invalid mail container name")
 	}

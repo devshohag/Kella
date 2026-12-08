@@ -97,6 +97,9 @@ func (a *Agent) startPlatform(start func(func(context.Context))) {
 	}
 	for _, database := range a.cfg.Databases {
 		start(func(ctx context.Context) { a.collectDatabase(ctx, database) })
+		if database.AuthDockerContainer != "" {
+			start(func(ctx context.Context) { a.collectDockerDatabaseAuth(ctx, database) })
+		}
 		if database.AuthLog != "" {
 			start(func(ctx context.Context) { a.followDatabaseAuth(ctx, database) })
 		}
@@ -154,6 +157,15 @@ func (a *Agent) platformFacts(ctx context.Context) ([]string, []string, map[stri
 	}
 	d, g := detect.Run("/proc")
 	capabilities := detect.Capabilities(ctx, d, "/proc", a.authLog, a.mailLog, a.runner.SenderAccessPath, a.cfg.Actions.DryRun, len(a.runner.PublicKey) != 0)
+	for _, database := range a.cfg.Databases {
+		if database.AuthDockerContainer != "" {
+			state, exists := a.databaseDockerStatus.Load(database.Name)
+			if !exists {
+				state = "needs-configuration"
+			}
+			capabilities["source.database_docker."+database.Name] = state.(string)
+		}
+	}
 	if len(a.cfg.MailDocker.Sources) > 0 {
 		capabilities["source.mail_file"] = capabilities["source.mail_log"]
 		capabilities["source.mail_log"] = "enabled"

@@ -122,10 +122,12 @@ func (d Docker) validate() error {
 }
 
 type Database struct {
-	Name    string `yaml:"name"`
-	Engine  string `yaml:"engine"`
-	DSNEnv  string `yaml:"dsnEnv"`
-	AuthLog string `yaml:"authLog"`
+	Name                string `yaml:"name"`
+	Engine              string `yaml:"engine"`
+	DSNEnv              string `yaml:"dsnEnv"`
+	AuthLog             string `yaml:"authLog"`
+	AuthDockerSocket    string `yaml:"authDockerSocket"`
+	AuthDockerContainer string `yaml:"authDockerContainer"`
 }
 
 func validateDatabases(databases []Database) error {
@@ -134,12 +136,22 @@ func validateDatabases(databases []Database) error {
 	}
 	names := map[string]bool{}
 	logs := map[string]bool{}
+	containers := map[string]bool{}
 	for _, database := range databases {
 		if !InfrastructureKey.MatchString(database.Name) || names[database.Name] ||
 			(database.Engine != "postgresql" && database.Engine != "mysql") || !credentialVariable.MatchString(database.DSNEnv) {
 			return fmt.Errorf("database requires a unique name, supported engine and DSN environment variable")
 		}
 		names[database.Name] = true
+		if database.AuthDockerSocket != "" || database.AuthDockerContainer != "" {
+			key := database.AuthDockerSocket + ":" + database.AuthDockerContainer
+			if database.Engine != "postgresql" || database.AuthLog != "" || len("source.database_docker."+database.Name) > 64 ||
+				!filepath.IsAbs(database.AuthDockerSocket) || filepath.Clean(database.AuthDockerSocket) != database.AuthDockerSocket ||
+				database.AuthDockerSocket == "/" || !MailContainerName.MatchString(database.AuthDockerContainer) || containers[key] {
+				return fmt.Errorf("PostgreSQL Docker authentication requires an absolute socket, distinct exact container and no authLog")
+			}
+			containers[key] = true
+		}
 		if database.AuthLog != "" {
 			if database.Engine != "postgresql" || !filepath.IsAbs(database.AuthLog) || filepath.Clean(database.AuthLog) != database.AuthLog || logs[database.AuthLog] {
 				return fmt.Errorf("database authLog requires a dedicated absolute PostgreSQL log path")

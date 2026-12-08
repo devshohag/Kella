@@ -19,6 +19,12 @@ func (a *Agent) collectDatabase(ctx context.Context, settings config.Database) {
 	var previous *uint64
 	for ctx.Err() == nil {
 		attrs, failures := source.Snapshot(ctx)
+		if settings.AuthDockerContainer != "" {
+			attrs["authSource"] = "log-unavailable"
+			if state, ok := a.databaseDockerStatus.Load(settings.Name); ok && state == "enabled" {
+				attrs["authSource"] = "postgresql-log"
+			}
+		}
 		a.push(model.Event{Ts: time.Now().UTC(), Module: "database", Type: "database.health", Severity: "info", Attrs: attrs})
 		if failures != nil && previous != nil && *failures > *previous {
 			a.databaseAuthFailures(settings, *failures-*previous)
