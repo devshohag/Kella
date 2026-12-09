@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -22,6 +23,18 @@ type MailLogLine struct {
 type MailLogPage struct {
 	ContainerID string
 	Lines       []MailLogLine
+	Bytes       int
+}
+
+var ErrDockerLogBudget = errors.New("container log window exceeds 2 MiB")
+var ErrDockerLogRead = errors.New("container log stream could not be read")
+var ErrDockerLogTimeout = errors.New("container log stream timed out")
+
+// PostgreSQL logs may require longer disk scans. The caller still bounds each poll.
+func OpenDockerLogReader(socket string) *DockerSource {
+	source := OpenDocker(socket)
+	source.http.Timeout = 15 * time.Second
+	return source
 }
 
 // MailLogs performs only GET inspect/log requests for an exact, operator-selected container.
@@ -57,9 +70,19 @@ func (s *DockerSource) ContainerLogs(ctx context.Context, name string, since, un
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, (2<<20)+1))
-	if err != nil || len(raw) > 2<<20 {
-		return MailLogPage{}, errors.New("mail log window exceeded 2 MiB or could not be read")
+	if len(raw) > 2<<20 {
+		return MailLogPage{}, ErrDockerLogBudget
 	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return MailLogPage{}, ctx.Err()
+		}
+		if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
+			return MailLogPage{}, ErrDockerLogTimeout
+		}
+		return MailLogPage{}, ErrDockerLogRead
+	}
+	wireBytes := len(raw)
 	if !info.Config.Tty {
 		var decoded bytes.Buffer
 		for len(raw) > 0 {
@@ -76,7 +99,7 @@ func (s *DockerSource) ContainerLogs(ctx context.Context, name string, since, un
 		}
 		raw = decoded.Bytes()
 	}
-	page := MailLogPage{ContainerID: info.ID}
+	page := MailLogPage{ContainerID: info.ID, Bytes: wireBytes}
 	var previous time.Time
 	for _, line := range bytes.Split(raw, []byte{'\n'}) {
 		if len(line) == 0 {
@@ -99,6 +122,12 @@ func (s *DockerSource) ContainerLogs(ctx context.Context, name string, since, un
 // Retain the safe status code without including daemon response bodies or
 // transport details, which may contain private configuration or log content.
 func dockerMailRequestError(message string, err error) error {
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
+		return fmt.Errorf("%s: %w", message, ErrDockerLogTimeout)
+	}
 	var apiErr DockerAPIError
 	if errors.As(err, &apiErr) {
 		return fmt.Errorf("%s: %w", message, apiErr)

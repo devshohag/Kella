@@ -184,6 +184,18 @@ A real isolated PostgreSQL 17 producer generated the committed parser sample wit
 
 The new adapter is not live on `.88` yet. After signed agent update, add the Docker fields to the existing `mail-db` entry while retaining its DSN environment and all existing mail settings. Activate Kella only and repeat the controlled monitoring-role failure after source activation. Confirm `database.auth_failed` centrally and in Recent activity before marking authentication delivery verified. Readiness alone is not proof of observed failures or detection/response. Default-prefix localized/other authentication messages are outside current coverage; interruption recovery depends on retained Docker logs. TLS remains off in the existing database.
 
+### Docker authentication agent installed — 2026-12-08
+
+Operator output on `.88` confirms the pinned `0.1.7-test` archive and trusted-key hashes, release signature and all payload hashes passed. The updater validated the current configuration and reported a successful update. The installed executable returns `0.1.7-test` and Kella is active. The exact locally tested archive SHA-256 is `41f62a76306a915f0b7527ed5c8c7bc505f831841e596380637733ed3000c3f3`. This verifies deployment/startup; the new Docker authentication source still requires activation on the existing `mail-db` entry and a fresh post-activation failure test. Existing database health delivery remains verified separately.
+
+### Docker PostgreSQL authentication source activated — 2026-12-08
+
+Operator output confirms candidate configuration validation, addition of the Docker authentication fields to the existing `mail-db` entry, and a successful Kella-only restart on `.88`. The source is `mail-db -> mp-postgres`, the agent is active, and the protected previous configuration is `/etc/kella/agent.yaml.before-db-auth.1796690352132839970`. This confirms source configuration/startup; a fresh post-activation controlled failure, central `database.auth_failed` persistence and Recent activity display remain pending. Existing DSN, mail settings and the database credential service environment are preserved by the staged edit.
+
+### Live Docker authentication event received; collector degraded — 2026-12-08
+
+After source activation the operator performed one expected monitoring-role authentication failure at `2026-12-08T00:41:54.572192+00:00`. The scoped central query returned `database.auth_failed` at `00:41:54.54215+00`, source `mail-db`, failures `1`. This verifies actual production parsing, queue/upload and central persistence for that attempt. However the same query reports capability `source.database_docker.mail-db=degraded` and a later health observation at `00:42:18.419079+00` reports database available but authentication source log-unavailable. Sustained authentication-source health and UI acceptance remain unresolved. Obtain the current-process collector warning before assigning a cause; do not treat the delivered event as proof of ongoing coverage.
+
 ### Previous complete regression — 2026-12-05
 
 Local Release build passed with warnings as errors. The complete backend suite passed **222/222**, no failures/skips, in 15.93 minutes, including the new conflict/history/privacy regressions and existing real PostgreSQL, NATS, Postfix/Dovecot and native-agent flows. Log: `out/issue-review-full.log`.
