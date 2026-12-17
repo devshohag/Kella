@@ -36,7 +36,7 @@ export interface PublicStatus {
   monitors: { name: string; status: string; uptimePct: number | null }[]
 }
 export interface BlacklistData {
-  servers: { id: string; name: string; ip: string }[]
+  servers: { id: string; name: string; ip: string | null }[]
   reputations: { ip: string; listed: boolean; returnCode: string | null; listedSince: string | null; lastChecked: string }[]
   history: { ip: string; source: string; status: string; returnCode: string | null; firstSeenAt: string; lastSeenAt: string }[]
 }

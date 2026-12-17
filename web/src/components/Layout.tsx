@@ -67,7 +67,7 @@ export function Layout() {
             {settings.map((n) => <Item key={n.to} {...n} />)}
           </>}
           {canAdminister(session.data) && <>
-            <Item to="/admin" label="Admin panel" end />
+            {visibleInEdition('/admin', edition.data?.edition) && <Item to="/admin" label="Admin panel" end />}
             {visibleInEdition('/settings/ai', edition.data?.edition) && <Item to="/settings/ai" label="AI settings" />}
             <Item to="/settings/audit" label="Audit log" />
           </>}

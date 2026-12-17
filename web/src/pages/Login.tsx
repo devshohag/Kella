@@ -13,13 +13,14 @@ export function Login() {
     ? returnTo
     : null
   const session = useQuery({ queryKey: ['me'], queryFn: api.me, retry: false, staleTime: 30_000 })
+  const edition = useQuery({ queryKey: ['edition'], queryFn: api.edition, retry: false, staleTime: 300_000 })
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [setup, setSetup] = useState<TotpSetup | null>(null)
 
   function destination(user: AuthUser) {
-    return requestedPage ?? (canAdminister(user) ? '/admin' : '/panel')
+    return requestedPage ?? (edition.data?.edition !== 'lite' && canAdminister(user) ? '/admin' : '/panel')
   }
 
   function enterPanel(user: AuthUser) {
@@ -45,7 +46,7 @@ export function Login() {
 
   const setupToken = signIn.data?.setupToken ?? ''
 
-  if (session.data) return <Navigate to={destination(session.data)} replace />
+  if (session.data && !edition.isPending) return <Navigate to={destination(session.data)} replace />
 
   return (
     <div className={styles.page}>

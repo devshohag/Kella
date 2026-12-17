@@ -196,8 +196,10 @@ function BlacklistSection() {
         {check.error && <p role="alert">{check.error.message}</p>}
         {data.isPending && <p className="cap">Loading blacklist status…</p>}
         {data.error && <p role="alert">{data.error.message}</p>}
-        {data.data && data.data.reputations.length === 0 &&
+        {data.data && data.data.reputations.length === 0 && data.data.servers.length === 0 &&
           <p className="cap">No checks yet. Add a server first, then check now.</p>}
+        {data.data && data.data.reputations.length === 0 && data.data.servers.length > 0 &&
+          <p className="cap">No checks yet for {data.data.servers.map(s => s.ip ? `${s.name} (${s.ip})` : `${s.name} (no public IP reported yet)`).join(', ')}. Press Check now to run the first check.</p>}
         {!!data.data?.reputations.length && (
           <table>
             <thead><tr><th>IP</th><th>Status</th><th>Since</th><th>Last checked</th></tr></thead>

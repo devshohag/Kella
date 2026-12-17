@@ -24,7 +24,6 @@ public static class BlacklistEndpoints
             var checks = await db.IpReputationChecks.AsNoTracking()
                 .OrderByDescending(c => c.LastSeenAt).Take(200).ToListAsync(ct);
             var servers = await db.Servers.AsNoTracking()
-                .Where(s => s.PublicIp != null)
                 .Select(s => new { s.Id, s.Name, s.PublicIp }).ToListAsync(ct);
             return Results.Ok(new
             {

@@ -133,6 +133,8 @@ export function Servers() {
   const servers = useQuery({ queryKey: ['servers'], queryFn: api.servers, refetchInterval: 5_000 })
   const visibleServers = servers.data?.filter(server => !selected || server.id === selected)
   const session = useQuery({ queryKey: ['me'], queryFn: api.me })
+  const edition = useQuery({ queryKey: ['edition'], queryFn: api.edition, retry: false, staleTime: 300_000 })
+  const isLite = edition.data?.edition === 'lite'
   const canRespond = ['Owner', 'Admin', 'Responder'].includes(session.data?.role ?? '')
   const [key, setKey] = useState<EnrollmentKey | null>(null)
   const [platform, setPlatform] = useState('linux')
@@ -149,16 +151,16 @@ export function Servers() {
     <div className="page">
       <div>
         <h1>Servers</h1>
-        <div className="sub">Install the Linux or Windows agent to report services and server health.</div>
+        <div className="sub">{isLite ? 'Install the Linux agent to report services and server health.' : 'Install the Linux or Windows agent to report services and server health.'}</div>
       </div>
 
       <section className="panel">
         <div className="panel-head">
           <h2>Add a server</h2>
-          <label>Platform <select value={platform} onChange={event => { setPlatform(event.target.value); setCopied(false) }}>
+          {!isLite && <label>Platform <select value={platform} onChange={event => { setPlatform(event.target.value); setCopied(false) }}>
             <option value="linux">Linux</option>
             <option value="windows">Windows</option>
-          </select></label>
+          </select></label>}
           <button className="btn primary" onClick={() => create.mutate()} disabled={!canRespond || create.isPending}>
             {create.isPending ? 'Creating…' : platform === 'windows' ? 'Create enrollment key' : 'Create install command'}
           </button>

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { planUsageLabel, visibleInEdition } from '../src/edition.ts'
+import { alertChannelsForEdition, planUsageLabel, ruleVisibleInEdition, visibleInEdition } from '../src/edition.ts'
 
 test('Lite hides Mail, Voice, AI, Risk Map and Tenants navigation', () => {
   for (const path of ['/tenants', '/risk-map', '/mail', '/mail/security', '/voice',
-    '/database', '/container', '/kubernetes', '/settings/ai']) {
+    '/database', '/container', '/kubernetes', '/settings/ai', '/admin']) {
     assert.equal(visibleInEdition(path, 'lite'), false, path)
   }
 })
@@ -22,4 +22,23 @@ test('Full edition shows everything', () => {
 
 test('plan usage label reads plainly', () => {
   assert.equal(planUsageLabel(2, 3, 'servers'), '2 of 3 servers')
+})
+
+test('Lite alert channels exclude WhatsApp and voice', () => {
+  assert.deepEqual(alertChannelsForEdition('lite'),
+    ['dashboard', 'telegram', 'email', 'slack', 'discord', 'webhook'])
+  assert.ok(alertChannelsForEdition('full').includes('whatsapp'))
+  assert.ok(alertChannelsForEdition(undefined).includes('voice'))
+})
+
+test('Lite detection rules exclude Full-only guards', () => {
+  for (const code of ['mail.bruteforce_ip', 'voice.toll_fraud', 'database.guard',
+    'infrastructure.guard', 'graph.campaign', 'windows.rdp_bruteforce']) {
+    assert.equal(ruleVisibleInEdition(code, 'lite'), false, code)
+  }
+  for (const code of ['ssh.bruteforce', 'server.cpu_high', 'web.spike']) {
+    assert.equal(ruleVisibleInEdition(code, 'lite'), true, code)
+    assert.equal(ruleVisibleInEdition(code, 'full'), true, code)
+  }
+  assert.equal(ruleVisibleInEdition('mail.bruteforce_ip', 'full'), true)
 })

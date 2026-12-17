@@ -2,6 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { api, canAdminister } from '../api'
+import { visibleInEdition } from '../edition'
 
 const sections = [
   { to: '/settings/alerts', label: 'Alerts and action policies', description: 'Manage notification routes, on-call contacts and enforcement policies.' },
@@ -11,6 +12,8 @@ const sections = [
 
 export function AdminPanel() {
   const { data: user } = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: 30_000 })
+  const edition = useQuery({ queryKey: ['edition'], queryFn: api.edition, retry: false, staleTime: 300_000 })
+  const visibleSections = sections.filter(s => visibleInEdition(s.to, edition.data?.edition))
   if (!user || !canAdminister(user)) {
     return <Navigate to="/panel" replace />
   }
@@ -21,7 +24,7 @@ export function AdminPanel() {
       <p className="sub">{user.organizationName}</p>
     </div>
     <SupportLookup />
-    {sections.map(section => <section className="panel" key={section.to}>
+    {visibleSections.map(section => <section className="panel" key={section.to}>
       <div className="panel-head"><h2><Link to={section.to}>{section.label}</Link></h2></div>
       <p className="sub">{section.description}</p>
     </section>)}

@@ -1,17 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, type AlertContact, type AlertRoute, type OnCallPolicy, type SshRuleParameters } from '../api'
+import { alertChannelsForEdition, ruleVisibleInEdition, type Edition } from '../edition'
 
 const deliveryChannels = ['telegram', 'email', 'whatsapp', 'voice'] as const
 
-function ContactEditor({ contact, onSaved }: { contact: AlertContact; onSaved: () => Promise<void> }) {
+function ContactEditor({ contact, onSaved, isLite }: { contact: AlertContact; onSaved: () => Promise<void>; isLite: boolean }) {
   const [draft, setDraft] = useState<AlertContact | null>(null)
   const values = draft ?? contact
   const save = useMutation({ mutationFn: api.saveAlertContact, onSuccess: async () => { await onSaved(); setDraft(null) } })
   return <tr>
     <td>{contact.name}<div className="cap">{contact.email}</div></td>
-    <td><input type="tel" aria-label={`Phone for ${contact.name}`} value={values.phone ?? ''} maxLength={16}
-      onChange={e => setDraft({ ...values, phone: e.target.value })} /></td>
+    {!isLite && <td><input type="tel" aria-label={`Phone for ${contact.name}`} value={values.phone ?? ''} maxLength={16}
+      onChange={e => setDraft({ ...values, phone: e.target.value })} /></td>}
     <td><input aria-label={`Telegram chat for ${contact.name}`} inputMode="numeric" value={values.telegramChatId ?? ''} maxLength={19}
       onChange={e => setDraft({ ...values, telegramChatId: e.target.value })} /></td>
     <td><button className="btn" disabled={!draft || save.isPending} onClick={() => save.mutate(values)}>Save contact</button>
@@ -19,7 +20,8 @@ function ContactEditor({ contact, onSaved }: { contact: AlertContact; onSaved: (
   </tr>
 }
 
-function OnCall({ userId }: { userId: string }) {
+function OnCall({ userId, edition }: { userId: string; edition: Edition | undefined }) {
+  const isLite = edition === 'lite'
   const qc = useQueryClient()
   const query = useQuery({ queryKey: ['onCall'], queryFn: api.onCall })
   const [draft, setDraft] = useState<OnCallPolicy | null>(null)
@@ -64,8 +66,8 @@ function OnCall({ userId }: { userId: string }) {
     </section>
     <section className="panel">
       <h2>Responder contacts</h2>
-      <table><thead><tr><th>Responder</th><th>Phone (E.164)</th><th>Private Telegram chat ID</th><th>Action</th></tr></thead>
-        <tbody>{contacts.map(contact => <ContactEditor key={contact.id} contact={contact} onSaved={refresh} />)}</tbody>
+      <table><thead><tr><th>Responder</th>{!isLite && <th>Phone (E.164)</th>}<th>Private Telegram chat ID</th><th>Action</th></tr></thead>
+        <tbody>{contacts.map(contact => <ContactEditor key={contact.id} contact={contact} onSaved={refresh} isLite={isLite} />)}</tbody>
       </table>
     </section>
     <section className="panel">
@@ -73,7 +75,7 @@ function OnCall({ userId }: { userId: string }) {
       <p className="sub">The test uses the contact registered on your account.</p>
       <label>Channel <select value={channel} onChange={e => { setChannel(e.target.value); test.reset() }} disabled={test.isPending}>
         <option value="">Select a channel</option>
-        {deliveryChannels.map(item => <option key={item} value={item} disabled={!configured[item]}>{item}{configured[item] ? '' : ' (unavailable)'}</option>)}
+        {deliveryChannels.filter(item => !isLite || (item !== 'whatsapp' && item !== 'voice')).map(item => <option key={item} value={item} disabled={!configured[item]}>{item}{configured[item] ? '' : ' (unavailable)'}</option>)}
       </select></label>
       <button className="btn" disabled={!channel || !destination || test.isPending} onClick={() => test.mutate(channel)}>Send test</button>
       {channel && !destination && <p role="status">Set a contact on your account first.</p>}
@@ -120,11 +122,12 @@ function SshRuleSettings() {
   </section>
 }
 
-function RuleSettings() {
+function RuleSettings({ edition }: { edition: Edition | undefined }) {
+  const isLite = edition === 'lite'
   const [scope, setScope] = useState('')
   const qc = useQueryClient()
-  const workspaces = useQuery({ queryKey: ['workspaces'], queryFn: api.workspaces })
-  const customers = useQuery({ queryKey: ['tenants'], queryFn: api.tenants })
+  const workspaces = useQuery({ queryKey: ['workspaces'], queryFn: api.workspaces, enabled: !isLite })
+  const customers = useQuery({ queryKey: ['tenants'], queryFn: api.tenants, enabled: !isLite })
   const policies = useQuery({ queryKey: ['rulePolicies', scope], queryFn: () => api.rulePolicies(scope) })
   const save = useMutation({
     mutationFn: api.setRulePolicy,
@@ -136,7 +139,7 @@ function RuleSettings() {
   })
   return <section className="panel">
     <h2>Detection rule policies</h2>
-    <label>Scope <select value={scope} onChange={event => setScope(event.target.value)}>
+    {!isLite && <label>Scope <select value={scope} onChange={event => setScope(event.target.value)}>
       <option value="">Organization</option>
       <optgroup label="Workspaces">
         {workspaces.data?.map(workspace => <option key={workspace.id} value={`?workspaceId=${encodeURIComponent(workspace.id)}`}>{workspace.name}</option>)}
@@ -144,14 +147,14 @@ function RuleSettings() {
       <optgroup label="Customers">
         {customers.data?.map(customer => <option key={customer.id} value={`?tenantId=${encodeURIComponent(customer.id)}`}>{customer.name}</option>)}
       </optgroup>
-    </select></label>
-    {workspaces.error && <p role="alert">{workspaces.error.message}</p>}
-    {customers.error && <p role="alert">{customers.error.message}</p>}
+    </select></label>}
+    {!isLite && workspaces.error && <p role="alert">{workspaces.error.message}</p>}
+    {!isLite && customers.error && <p role="alert">{customers.error.message}</p>}
     {policies.isPending && <p role="status">Loading rules…</p>}
     {policies.error && <p role="alert">{policies.error.message}</p>}
     {policies.data && <table>
       <thead><tr><th>Rule</th><th>Policy</th><th>Effective mode</th><th>Playbook actions</th></tr></thead>
-      <tbody>{policies.data.map(rule => <tr key={rule.code}>
+      <tbody>{policies.data.filter(rule => ruleVisibleInEdition(rule.code, edition)).map(rule => <tr key={rule.code}>
         <td>{rule.code}</td>
         <td><select aria-label={`Policy for ${rule.code}`} value={rule.mode ?? 'inherit'} disabled={save.isPending}
           onChange={event => save.mutate({ code: rule.code, mode: event.target.value, scope })}>
@@ -261,6 +264,8 @@ export function Alerts() {
   const qc = useQueryClient()
   const query = useQuery({ queryKey: ['alertSettings'], queryFn: api.alertSettings })
   const me = useQuery({ queryKey: ['me'], queryFn: api.me })
+  const edition = useQuery({ queryKey: ['edition'], queryFn: api.edition, retry: false, staleTime: 300_000 })
+  const channels = alertChannelsForEdition(edition.data?.edition)
   const canEdit = me.data?.role === 'Owner' || me.data?.role === 'Admin'
   const policy = useQuery({ queryKey: ['actionPolicy'], queryFn: api.actionPolicy, enabled: canEdit })
   const pause = useMutation({
@@ -272,7 +277,7 @@ export function Alerts() {
   const routes = draft ?? query.data?.routes ?? []
   return <div className="page"><div><h1>Alert settings</h1><p className="sub">Choose which channels receive each severity. Dashboard alerts are always enabled.</p></div>
     {query.error && <p className="error">{query.error.message}</p>}
-    <section className="panel"><h2>Severity and channels</h2><table><thead><tr><th>Severity</th>{['dashboard','telegram','email','whatsapp','voice','slack','discord','webhook'].map(c => <th key={c}>{c === 'whatsapp' ? 'WhatsApp' : c[0].toUpperCase() + c.slice(1)}</th>)}</tr></thead><tbody>{routes.map(route => <tr key={route.severity}><td>{route.severity}</td>{['dashboard','telegram','email','whatsapp','voice','slack','discord','webhook'].map(channel => <td key={channel}><input type="checkbox" aria-label={`${route.severity} ${channel}`} checked={route.channels.includes(channel)} disabled={!canEdit || channel === 'dashboard' || save.isPending || !query.data?.supportedChannels.includes(channel)} onChange={e => { setDraft(routes.map(r => r.severity === route.severity ? { ...r, channels: e.target.checked ? [...r.channels, channel] : r.channels.filter(c => c !== channel) } : r)); save.reset() }} /></td>)}</tr>)}</tbody></table>
+    <section className="panel"><h2>Severity and channels</h2><table><thead><tr><th>Severity</th>{channels.map(c => <th key={c}>{c === 'whatsapp' ? 'WhatsApp' : c[0].toUpperCase() + c.slice(1)}</th>)}</tr></thead><tbody>{routes.map(route => <tr key={route.severity}><td>{route.severity}</td>{channels.map(channel => <td key={channel}><input type="checkbox" aria-label={`${route.severity} ${channel}`} checked={route.channels.includes(channel)} disabled={!canEdit || channel === 'dashboard' || save.isPending || !query.data?.supportedChannels.includes(channel)} onChange={e => { setDraft(routes.map(r => r.severity === route.severity ? { ...r, channels: e.target.checked ? [...r.channels, channel] : r.channels.filter(c => c !== channel) } : r)); save.reset() }} /></td>)}</tr>)}</tbody></table>
       {canEdit && <button className="btn primary" disabled={!draft || save.isPending} onClick={() => save.mutate(routes)}>Save alert routing</button>}
       {save.error && <p className="error">{save.error.message}</p>}{save.isSuccess && <p role="status">Alert routing saved.</p>}
     </section>
@@ -286,10 +291,10 @@ export function Alerts() {
       </button>}
       {pause.error && <p role="alert">{pause.error.message}</p>}
     </section>}
-    {canEdit && <RuleSettings />}
+    {canEdit && edition.data && <RuleSettings edition={edition.data.edition} />}
     {canEdit && <SshRuleSettings />}
     {canEdit && <IpAllowlistSettings />}
     {canEdit && <OrgChannels />}
-    {canEdit && me.data && <OnCall userId={me.data.id} />}
+    {canEdit && me.data && edition.data && <OnCall userId={me.data.id} edition={edition.data.edition} />}
   </div>
 }
