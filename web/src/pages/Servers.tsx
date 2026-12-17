@@ -195,7 +195,7 @@ export function Servers() {
         {servers.error && <div className="error">Could not load servers: {servers.error.message}</div>}
         {visibleServers?.length === 0 && <div className="empty">{selected ? 'This server is unavailable.' : 'No servers yet.'}</div>}
         {!!visibleServers?.length && (
-          <table>
+          <div className="table-wrap"><table>
             <thead><tr><th>Server</th><th>Detected</th><th>Guard candidates</th><th>Status</th><th>Last seen</th></tr></thead>
             <tbody>
               {visibleServers.map((s) => (
@@ -218,7 +218,7 @@ export function Servers() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </section>
     </div>

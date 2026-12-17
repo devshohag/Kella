@@ -73,11 +73,11 @@ function OnCall({ userId, edition }: { userId: string; edition: Edition | undefi
     <section className="panel">
       <h2>Test notification channel</h2>
       <p className="sub">The test uses the contact registered on your account.</p>
-      <label>Channel <select value={channel} onChange={e => { setChannel(e.target.value); test.reset() }} disabled={test.isPending}>
+      <div className="form-grid"><label className="field">Channel <select value={channel} onChange={e => { setChannel(e.target.value); test.reset() }} disabled={test.isPending}>
         <option value="">Select a channel</option>
         {deliveryChannels.filter(item => !isLite || (item !== 'whatsapp' && item !== 'voice')).map(item => <option key={item} value={item} disabled={!configured[item]}>{item}{configured[item] ? '' : ' (unavailable)'}</option>)}
       </select></label>
-      <button className="btn" disabled={!channel || !destination || test.isPending} onClick={() => test.mutate(channel)}>Send test</button>
+      <button className="btn" disabled={!channel || !destination || test.isPending} onClick={() => test.mutate(channel)}>Send test</button></div>
       {channel && !destination && <p role="status">Set a contact on your account first.</p>}
       {test.error && <p role="alert">{test.error.message}</p>}
       {test.isSuccess && <p role="status">The transport accepted the test.</p>}
@@ -198,8 +198,8 @@ function IpAllowlistSettings() {
     <h2>IP allowlist</h2>
     {query.isPending && <p role="status">Loading IP allowlist…</p>}
     {query.error && <p role="alert">{query.error.message}</p>}
-    {query.data && <>
-      <label>Protected IP addresses or CIDR ranges, one per line
+    {query.data && <div className="form-grid">
+      <label className="field wide">Protected IP addresses or CIDR ranges, one per line
         <textarea rows={5} value={draft ?? query.data.entries.join('\n')} disabled={save.isPending}
           onChange={event => { setDraft(event.target.value); save.reset() }} />
       </label>
@@ -207,7 +207,7 @@ function IpAllowlistSettings() {
         onClick={() => save.mutate((draft ?? '').split('\n').map(line => line.trim()).filter(Boolean))}>Save IP allowlist</button>
       {save.error && <p role="alert">{save.error.message}</p>}
       {save.isSuccess && <p role="status">IP allowlist saved.</p>}
-    </>}
+    </div>}
   </section>
 }
 
@@ -277,7 +277,7 @@ export function Alerts() {
   const routes = draft ?? query.data?.routes ?? []
   return <div className="page"><div><h1>Alert settings</h1><p className="sub">Choose which channels receive each severity. Dashboard alerts are always enabled.</p></div>
     {query.error && <p className="error">{query.error.message}</p>}
-    <section className="panel"><h2>Severity and channels</h2><table><thead><tr><th>Severity</th>{channels.map(c => <th key={c}>{c === 'whatsapp' ? 'WhatsApp' : c[0].toUpperCase() + c.slice(1)}</th>)}</tr></thead><tbody>{routes.map(route => <tr key={route.severity}><td>{route.severity}</td>{channels.map(channel => <td key={channel}><input type="checkbox" aria-label={`${route.severity} ${channel}`} checked={route.channels.includes(channel)} disabled={!canEdit || channel === 'dashboard' || save.isPending || !query.data?.supportedChannels.includes(channel)} onChange={e => { setDraft(routes.map(r => r.severity === route.severity ? { ...r, channels: e.target.checked ? [...r.channels, channel] : r.channels.filter(c => c !== channel) } : r)); save.reset() }} /></td>)}</tr>)}</tbody></table>
+    <section className="panel"><div className="panel-head"><h2>Severity and channels</h2></div><div className="table-wrap"><table><thead><tr><th>Severity</th>{channels.map(c => <th key={c}>{c === 'whatsapp' ? 'WhatsApp' : c[0].toUpperCase() + c.slice(1)}</th>)}</tr></thead><tbody>{routes.map(route => <tr key={route.severity}><td>{route.severity}</td>{channels.map(channel => <td key={channel}><input type="checkbox" aria-label={`${route.severity} ${channel}`} checked={route.channels.includes(channel)} disabled={!canEdit || channel === 'dashboard' || save.isPending || !query.data?.supportedChannels.includes(channel)} onChange={e => { setDraft(routes.map(r => r.severity === route.severity ? { ...r, channels: e.target.checked ? [...r.channels, channel] : r.channels.filter(c => c !== channel) } : r)); save.reset() }} /></td>)}</tr>)}</tbody></table></div>
       {canEdit && <button className="btn primary" disabled={!draft || save.isPending} onClick={() => save.mutate(routes)}>Save alert routing</button>}
       {save.error && <p className="error">{save.error.message}</p>}{save.isSuccess && <p role="status">Alert routing saved.</p>}
     </section>

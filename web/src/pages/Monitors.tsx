@@ -62,15 +62,12 @@ function MonitorRow({ monitor }: { monitor: Monitor }) {
         {monitor.lastLatencyMs !== null && ` · ${monitor.lastLatencyMs} ms`}
         {monitor.lastError && <div>{monitor.lastError}</div>}
       </td>
-      <td>
-        <button className="btn" onClick={() => setOpen(!open)}>{open ? 'Hide history' : 'History'}</button>{' '}
-        <button className="btn" disabled={toggle.isPending} onClick={() => toggle.mutate()}>
-          {monitor.enabled ? 'Pause' : 'Resume'}</button>{' '}
-        {monitor.kind === 'heartbeat' && (
+      <td><div className="actions">
+        <button className="btn" onClick={() => setOpen(!open)}>{open ? 'Hide history' : 'History'}</button><button className="btn" disabled={toggle.isPending} onClick={() => toggle.mutate()}>
+          {monitor.enabled ? 'Pause' : 'Resume'}</button>{monitor.kind === 'heartbeat' && (
           <button className="btn" disabled={regenerate.isPending} onClick={() => regenerate.mutate()}>New ping URL</button>
-        )}{' '}
-        <button className="btn danger" disabled={remove.isPending}
-          onClick={() => { if (confirm(`Delete monitor ${monitor.name}?`)) remove.mutate() }}>Delete</button>
+        )}<button className="btn danger" disabled={remove.isPending}
+          onClick={() => { if (confirm(`Delete monitor ${monitor.name}?`)) remove.mutate() }}>Delete</button></div>
         {(remove.error || toggle.error || regenerate.error) &&
           <p role="alert">{(remove.error ?? toggle.error ?? regenerate.error)?.message}</p>}
       </td>
@@ -96,15 +93,15 @@ function StatusPageSettings() {
     <section className="panel">
       <div className="panel-head"><h2>Public status page</h2>
         <span className="cap">Shows monitor names, status and uptime only</span></div>
-      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'end', padding: '12px 16px' }}>
-        <label>Slug <input value={slug} onChange={e => setSlug(e.target.value)} placeholder="my-company" /></label>
-        <label>Title <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Status" /></label>
+      <div className="form-grid">
+        <label className="field">Slug <input value={slug} onChange={e => setSlug(e.target.value)} placeholder="my-company" /></label>
+        <label className="field">Title <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Status" /></label>
         <label><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} /> Enabled</label>
         <button className="btn primary" disabled={save.isPending || !slug} onClick={() => save.mutate()}>Save status page</button>
         {enabled && slug && <a href={`/status/${slug}`} target="_blank" rel="noreferrer">Open public page</a>}
       </div>
-      {save.error && <p role="alert" style={{ padding: '0 16px' }}>{save.error.message}</p>}
-      {save.isSuccess && <p role="status" style={{ padding: '0 16px' }}>Saved.</p>}
+      {save.error && <p role="alert" style={{ marginTop: 14 }}>{save.error.message}</p>}
+      {save.isSuccess && <p role="status" style={{ marginTop: 14 }}>Saved.</p>}
     </section>
   )
 }
@@ -138,25 +135,25 @@ export function Monitors() {
       </div>
       <section className="panel">
         <div className="panel-head"><h2>Add a monitor</h2></div>
-        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'end', padding: '12px 16px' }}>
-          <label>Name <input value={name} onChange={e => setName(e.target.value)} placeholder="Main website" /></label>
-          <label>Kind <select value={kind} onChange={e => setKind(e.target.value)}>
+        <div className="form-grid">
+          <label className="field">Name <input value={name} onChange={e => setName(e.target.value)} placeholder="Main website" /></label>
+          <label className="field">Kind <select value={kind} onChange={e => setKind(e.target.value)}>
             <option value="http">Website (HTTP/HTTPS)</option>
             <option value="tcp">TCP port</option>
             <option value="heartbeat">Cron heartbeat</option>
           </select></label>
           {kind !== 'heartbeat' && (
-            <label>{kind === 'http' ? 'URL' : 'Host'} <input value={target} onChange={e => setTarget(e.target.value)}
+            <label className="field wide">{kind === 'http' ? 'URL' : 'Host'} <input value={target} onChange={e => setTarget(e.target.value)}
               placeholder={kind === 'http' ? 'https://example.com' : 'example.com'} size={32} /></label>
           )}
-          {kind === 'tcp' && <label>Port <input value={port} onChange={e => setPort(e.target.value)} size={6} /></label>}
-          <label>Every (seconds) <input value={interval} onChange={e => setIntervalSec(e.target.value)} size={8} /></label>
+          {kind === 'tcp' && <label className="field narrow">Port <input value={port} onChange={e => setPort(e.target.value)} size={6} /></label>}
+          <label className="field narrow">Every (seconds) <input value={interval} onChange={e => setIntervalSec(e.target.value)} size={8} /></label>
           <button className="btn primary" disabled={create.isPending || !name || (kind !== 'heartbeat' && !target)}
             onClick={() => create.mutate()}>Add monitor</button>
         </div>
-        {create.error && <p role="alert" style={{ padding: '0 16px' }}>{create.error.message}</p>}
+        {create.error && <p role="alert" style={{ marginTop: 14 }}>{create.error.message}</p>}
         {created?.pingUrl && (
-          <p role="status" style={{ padding: '0 16px' }}>
+          <p role="status" style={{ marginTop: 14 }}>
             Ping this URL from your cron job: <code>{window.location.origin}{created.pingUrl}</code> (shown once)
           </p>
         )}
@@ -167,10 +164,10 @@ export function Monitors() {
         {monitors.error && <div className="error">{monitors.error.message}</div>}
         {monitors.data?.length === 0 && <div className="empty">No monitors yet. Add your first website above.</div>}
         {!!monitors.data?.length && (
-          <table>
+          <div className="table-wrap"><table>
             <thead><tr><th>Monitor</th><th>Status</th><th>Last check</th><th>Actions</th></tr></thead>
             <tbody>{monitors.data.map(m => <MonitorRow key={m.id} monitor={m} />)}</tbody>
-          </table>
+          </table></div>
         )}
       </section>
       <BlacklistSection />
@@ -190,7 +187,7 @@ function BlacklistSection() {
     <section className="panel">
       <div className="panel-head"><h2>IP blacklist</h2>
         <span className="cap">DNSBL listing checks for your server IPs, every 15 minutes</span></div>
-      <div style={{ padding: '12px 16px' }}>
+      <div>
         <button className="btn" disabled={check.isPending} onClick={() => check.mutate()}>
           {check.isPending ? 'Checking…' : 'Check now'}</button>
         {check.error && <p role="alert">{check.error.message}</p>}

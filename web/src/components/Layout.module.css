@@ -1,25 +1,47 @@
-.shell { display: flex; min-height: 100%; }
-.rail { width: 224px; flex: none; display: flex; flex-direction: column; background: var(--rail); color: var(--rail-ink); padding: 22px 14px; }
-.brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 22px; color: #fff; font-weight: 600; font-size: 18px; }
-.item { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 7px; color: var(--rail-ink); text-decoration: none; margin-bottom: 2px; }
-.item:hover { color: #fff; }
-.active { background: var(--rail-active); color: #fff; }
-.soon { margin-left: auto; font-size: 11px; color: #6F819A; }
-.group { font-size: 12px; color: #6F819A; padding: 16px 12px 6px; }
-.rule { border: 0; border-top: 1px solid #243A57; margin: 12px 8px; }
-.plan { margin-top: auto; padding: 12px; border: 1px solid #243A57; border-radius: 8px; font-size: 12.5px; display: flex; flex-direction: column; gap: 3px; }
-.planTitle { color: #fff; font-weight: 600; }
-.upgrade { margin-top: 6px; color: #fff; font-weight: 600; text-decoration: none; }
-.upgrade:hover { text-decoration: underline; }
-.account { margin-top: 14px; padding: 14px 8px 0; border-top: 1px solid #243A57; display: flex; flex-direction: column; gap: 2px; }
-.who { color: #fff; font-weight: 500; font-size: 13px; }
-.email { color: #6F819A; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.signout { margin-top: 8px; align-self: flex-start; padding: 4px 0; border: 0; background: none; color: var(--rail-ink); font-size: 12.5px; text-decoration: underline; }
+.shell { display: flex; min-height: 100%; align-items: stretch; }
+.rail {
+  width: 242px; flex: none; display: flex; flex-direction: column;
+  background: linear-gradient(180deg, #16283F 0%, var(--rail) 220px);
+  color: var(--rail-ink); padding: 24px 16px 20px;
+  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+}
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 10px 26px; color: #fff; font-weight: 650; font-size: 19px; letter-spacing: -0.01em; }
+.rail nav { display: flex; flex-direction: column; }
+.item {
+  display: flex; align-items: center; gap: 10px; min-height: 40px;
+  padding: 8px 12px; border-radius: 9px; color: var(--rail-ink);
+  text-decoration: none; margin-bottom: 2px; font-weight: 500;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.item:hover { color: #fff; background: rgb(255 255 255 / 0.06); }
+.active { background: var(--rail-active); color: #fff; box-shadow: inset 3px 0 0 var(--info), 0 8px 18px -12px rgb(0 0 0 / 0.7); }
+.soon { margin-left: auto; font-size: 11px; color: #8496AE; }
+.group { font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: #7286A0; padding: 20px 12px 7px; }
+.rule { border: 0; border-top: 1px solid #243A57; margin: 14px 8px; }
+.plan {
+  margin-top: auto; padding: 14px; border: 1px solid #2A425F; border-radius: 12px;
+  background: rgb(255 255 255 / 0.045); font-size: 12.5px;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.planTitle { color: #fff; font-weight: 650; margin-bottom: 2px; }
+.upgrade { margin-top: 8px; color: #9DB9FF; font-weight: 650; text-decoration: none; }
+.upgrade:hover { color: #fff; text-decoration: underline; }
+.account { margin-top: 16px; padding: 16px 10px 0; border-top: 1px solid #243A57; display: flex; flex-direction: column; gap: 2px; }
+.who { color: #fff; font-weight: 600; font-size: 13.5px; }
+.email { color: #8496AE; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.signout { margin-top: 8px; align-self: flex-start; min-height: 32px; padding: 4px 0; border: 0; background: none; color: var(--rail-ink); font-size: 12.5px; text-decoration: underline; }
 .signout:hover { color: #fff; }
 .signout:disabled { opacity: 0.6; cursor: default; }
 .main { flex: 1; min-width: 0; }
 
-@media (max-width: 800px) {
+@media (max-width: 860px) {
   .shell { flex-direction: column; }
-  .rail { width: auto; }
+  .rail { width: auto; height: auto; position: static; padding: 16px; overflow: visible; }
+  .brand { padding: 0 4px 14px; }
+  .rail nav { flex-direction: row; overflow-x: auto; gap: 4px; padding-bottom: 4px; scrollbar-width: none; }
+  .rail nav::-webkit-scrollbar { display: none; }
+  .item { white-space: nowrap; margin-bottom: 0; }
+  .group, .rule, .plan { display: none; }
+  .account { flex-direction: row; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 12px; margin-top: 10px; }
+  .signout { margin-top: 0; margin-left: auto; }
 }

@@ -18,18 +18,19 @@ export function Incidents() {
       { severity: severity || undefined, search, offset: page * pageSize, limit: pageSize + 1 }), refetchInterval: 10_000 })
   return (
     <div className="page">
-      <h1>Incidents</h1>
-      {serverId && <Link to="/incidents">View all incidents</Link>}
+      <div className="page-head"><div><h1>Incidents</h1>
+        <div className="sub">Attacks and outages Kella detected, contained or resolved.</div></div>
+        {serverId && <Link className="btn" to="/incidents">View all incidents</Link>}</div>
       <section className="panel">
-        <div className="row">
-          <label>Search incidents<input value={search} maxLength={120} onChange={e => { setSearch(e.target.value); setPage(0) }} /></label>
-          <label>Status<select value={status} onChange={e => { setStatus(e.target.value as IncidentStatus | ''); setPage(0) }}>
+        <div className="form-grid" style={{ marginBottom: 18 }}>
+          <label className="field wide">Search incidents<input value={search} maxLength={120} onChange={e => { setSearch(e.target.value); setPage(0) }} /></label>
+          <label className="field narrow">Status<select value={status} onChange={e => { setStatus(e.target.value as IncidentStatus | ''); setPage(0) }}>
             <option value="">All</option>{['Open', 'Contained', 'Resolved'].map(s => <option key={s}>{s}</option>)}
           </select></label>
-          <label>Severity<select value={severity} onChange={e => { setSeverity(e.target.value as Severity | ''); setPage(0) }}>
+          <label className="field narrow">Severity<select value={severity} onChange={e => { setSeverity(e.target.value as Severity | ''); setPage(0) }}>
             <option value="">All</option>{['Info', 'Warning', 'Critical', 'Down'].map(s => <option key={s}>{s}</option>)}
           </select></label>
-          <label>Guard<select value={type} onChange={e => { setType(e.target.value); setPage(0) }}>
+          <label className="field narrow">Guard<select value={type} onChange={e => { setType(e.target.value); setPage(0) }}>
             <option value="">All</option>{['ssh', 'mail', 'web', 'voice', 'windows', 'database', 'container', 'kubernetes', 'server', 'service'].map(s => <option key={s}>{s}</option>)}
           </select></label>
         </div>
@@ -37,7 +38,7 @@ export function Incidents() {
         {error && <div className="error">Could not load incidents: {error.message}</div>}
         {data?.length === 0 && <div className="empty">No incidents yet.</div>}
         {!!data?.length && (
-          <table>
+          <div className="table-wrap"><table>
             <thead><tr><th>Incident</th><th>What happened</th><th>Severity</th><th>Status</th><th>Opened</th></tr></thead>
             <tbody>
               {data.slice(0, pageSize).map((i) => (
@@ -50,7 +51,7 @@ export function Incidents() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
         {(page > 0 || (data?.length ?? 0) > pageSize) && <nav aria-label="Incident pagination" className="row">
           <button className="btn" disabled={page === 0 || isPending} onClick={() => setPage(page - 1)}>Previous</button>
