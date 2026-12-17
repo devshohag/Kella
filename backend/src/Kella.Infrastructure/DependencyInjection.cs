@@ -19,6 +19,9 @@ public static class DependencyInjection
         services.AddScoped<IOrgContext>(sp => sp.GetRequiredService<OrgContext>());
         services.AddScoped<Ai.IncidentContextBuilder>();
         services.AddScoped<PlanLimitService>();
+        services.AddSingleton<Monitoring.MonitorService>();
+        services.AddSingleton<Monitoring.ExpiryService>();
+        services.AddSingleton<IpReputationService>();
 
         var cs = config.GetConnectionString("Postgres");
         // Unique name per host: EF's in-memory store is process-wide, so a fixed name would leak rows
@@ -154,8 +157,8 @@ public static class DependencyInjection
         services.AddHostedService(sp => sp.GetRequiredService<GraphMaintenanceService>());
         services.AddSingleton<RuleEngineService>();
         services.AddHostedService(sp => sp.GetRequiredService<RuleEngineService>());
-        services.AddSingleton<IpReputationService>();
         services.AddHostedService(sp => sp.GetRequiredService<IpReputationService>());
+        services.AddHostedService(sp => sp.GetRequiredService<Monitoring.ExpiryService>());
         services.AddSingleton<BaselineWriterService>();
         services.AddHostedService(sp => sp.GetRequiredService<BaselineWriterService>());
         services.AddSingleton<ServerHealthMonitor>();
@@ -163,6 +166,7 @@ public static class DependencyInjection
         services.AddSingleton<HoldExpiryService>();
         services.AddHostedService(sp => sp.GetRequiredService<HoldExpiryService>());
         services.AddHostedService<PendingActionExpiryService>();
+        services.AddHostedService(sp => sp.GetRequiredService<Monitoring.MonitorService>());
         services.AddSingleton<PlanRetentionService>();
         services.AddHostedService(sp => sp.GetRequiredService<PlanRetentionService>());
         services.AddHostedService<Alerting.AlertDeliveryWorker>();

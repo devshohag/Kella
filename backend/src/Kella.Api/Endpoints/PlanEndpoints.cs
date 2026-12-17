@@ -45,7 +45,7 @@ public static class PlanEndpoints
                 {
                     servers = await db.Servers.CountAsync(s => s.Status != ServerStatus.Disabled, ct),
                     members = await db.Users.CountAsync(ct),
-                    monitors = 0, // uptime monitors arrive in step L4
+                    monitors = await db.Monitors.CountAsync(ct),
                 },
             });
         });

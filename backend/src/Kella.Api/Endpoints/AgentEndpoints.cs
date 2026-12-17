@@ -52,7 +52,7 @@ public static class AgentEndpoints
         authed.MapPost("/commands/{id:guid}/ack", AckCommandAsync);
     }
 
-    private static async Task<IResult> EnrollAsync(EnrollRequest req, KellaDbContext db, OrgContext org, CommandSigner signer, PlanLimitService plans, CancellationToken ct)
+    private static async Task<IResult> EnrollAsync(EnrollRequest req, KellaDbContext db, OrgContext org, CommandSigner signer, PlanLimitService plans, EditionState edition, CancellationToken ct)
     {
         var keyHash = Tokens.Hash(req.EnrollmentKey);
         var organizationId = await CredentialOrganization.EnrollmentAsync(db, keyHash, ct);
@@ -63,6 +63,11 @@ public static class AgentEndpoints
             .FirstOrDefaultAsync(k => k.KeyHash == keyHash && k.ExpiresAt > DateTimeOffset.UtcNow && k.UsesLeft > 0, ct);
         if (key is null)
             return Results.Problem("Enrollment key is invalid or expired.", statusCode: 401);
+
+        // Lite is the Linux server guard: Windows agents belong to Full Kella.
+        if (edition.IsLite && (req.Os.Contains("windows", StringComparison.OrdinalIgnoreCase) ||
+                req.Os.Contains("kubernetes", StringComparison.OrdinalIgnoreCase)))
+            return Results.Problem("This edition supports Linux agents only. Windows and Kubernetes need Full Kella.", statusCode: 403);
 
         // Plan limit blocks the new server without consuming the enrollment key.
         var check = await plans.CheckServerAsync(id, ct);

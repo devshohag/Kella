@@ -12,6 +12,34 @@ export interface PlanUsage {
   } | null
   usage: { servers: number; members: number; monitors: number }
 }
+export interface Monitor {
+  id: string; name: string; kind: 'http' | 'tcp' | 'heartbeat'
+  target: string; port: number | null; intervalSec: number; graceSec: number
+  enabled: boolean; showOnStatusPage: boolean
+  status: 'unknown' | 'up' | 'down'; consecutiveFailures: number
+  lastCheckedAt: string | null; lastSuccessAt: string | null; lastFailureAt: string | null
+  lastPingAt: string | null; lastLatencyMs: number | null; lastStatusCode: number | null
+  lastError: string | null; sslExpiresAt: string | null; domainExpiresAt: string | null
+  pingUrl: string | null
+}
+export interface MonitorInput {
+  name: string; kind: string; target: string | null; port: number | null
+  intervalSec: number | null; graceSec: number | null; enabled: boolean; showOnStatusPage: boolean
+}
+export interface MonitorHistory {
+  uptimePct: number | null
+  checks: { ts: string; ok: boolean; latencyMs: number | null; statusCode: number | null; error: string | null }[]
+}
+export interface StatusPageSettings { slug: string | null; title: string; enabled: boolean }
+export interface PublicStatus {
+  title: string; updatedAt: string
+  monitors: { name: string; status: string; uptimePct: number | null }[]
+}
+export interface BlacklistData {
+  servers: { id: string; name: string; ip: string }[]
+  reputations: { ip: string; listed: boolean; returnCode: string | null; listedSince: string | null; lastChecked: string }[]
+  history: { ip: string; source: string; status: string; returnCode: string | null; firstSeenAt: string; lastSeenAt: string }[]
+}
 export type SshRuleParameters = { failureThreshold: number; windowMinutes: number; blockTtlSeconds: number }
 export type IncidentStatus = 'Open' | 'Contained' | 'Resolved'
 
@@ -407,6 +435,18 @@ export const api = {
   me: () => request<AuthUser>('/api/auth/me'),
   edition: () => request<EditionInfo>('/api/edition'),
   plan: () => request<PlanUsage>('/api/plan'),
+  monitors: () => request<Monitor[]>('/api/monitors'),
+  createMonitor: (input: MonitorInput) => request<Monitor>('/api/monitors', { method: 'POST', body: JSON.stringify(input) }),
+  updateMonitor: (id: string, input: MonitorInput) => request<Monitor>(`/api/monitors/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
+  deleteMonitor: (id: string) => request<void>(`/api/monitors/${id}`, { method: 'DELETE' }),
+  monitorHistory: (id: string) => request<MonitorHistory>(`/api/monitors/${id}/history`),
+  regeneratePingToken: (id: string) => request<Monitor>(`/api/monitors/${id}/ping-token`, { method: 'POST' }),
+  statusPage: () => request<StatusPageSettings>('/api/status-page'),
+  saveStatusPage: (input: { slug: string; title: string; enabled: boolean }) =>
+    request<StatusPageSettings>('/api/status-page', { method: 'PUT', body: JSON.stringify(input) }),
+  publicStatus: (slug: string) => request<PublicStatus>(`/api/public/status/${encodeURIComponent(slug)}`),
+  blacklist: () => request<BlacklistData>('/api/blacklist'),
+  checkBlacklist: () => request<{ ok: boolean }>('/api/blacklist/check', { method: 'POST' }),
   login: (email: string, password: string, totpCode?: string) =>
     request<LoginResult>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password, totpCode: totpCode || null }) }),
   logout: () => request<void>('/api/auth/logout', { method: 'POST' }),

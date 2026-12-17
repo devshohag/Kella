@@ -76,7 +76,7 @@ public sealed class IpReputationService(
             await CheckOrganizationAsync(organizationId, ct);
     }
 
-    private async Task CheckOrganizationAsync(Guid organizationId, CancellationToken ct)
+    public async Task CheckOrganizationAsync(Guid organizationId, CancellationToken ct = default)
     {
         using var scope = scopes.CreateScope();
         scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
@@ -86,9 +86,14 @@ public sealed class IpReputationService(
             .Select(o => o.Settings).SingleOrDefaultAsync(ct);
         if (settings is null) return;
         var servers = await db.Servers.Where(s => s.Status != ServerStatus.Disabled)
-            .OrderBy(s => s.Id).Select(s => s.Id).ToListAsync(ct);
-        var targets = servers.Select(id => (OrganizationId: organizationId, ServerId: id,
-                PublicIp: settings.GetValueOrDefault(MailSendingAddress.Key(id))))
+            .OrderBy(s => s.Id).Select(s => new { s.Id, s.PublicIp }).ToListAsync(ct);
+        // Full checks confirmed SMTP sending IPs. Lite has no Mail Guard, so it
+        // checks each server's public IP instead (step L5 blacklist check).
+        var lite = string.Equals(configuration?["Kella:Edition"], "Lite", StringComparison.OrdinalIgnoreCase);
+        var targets = servers.Select(server => (OrganizationId: organizationId, ServerId: server.Id,
+                PublicIp: lite ? server.PublicIp
+                    : settings.GetValueOrDefault(MailSendingAddress.Key(server.Id)),
+                Lite: lite))
             .Where(target => !string.IsNullOrEmpty(target.PublicIp)).DistinctBy(target => target.PublicIp);
         var now = DateTimeOffset.UtcNow;
 
@@ -130,7 +135,7 @@ public sealed class IpReputationService(
                     };
                     db.IpReputations.Add(rep);
 
-                    rep.IncidentId = (await OpenIncidentAsync(scope, db, target.OrganizationId, target.ServerId, target.PublicIp!, returnCode, source, now, ct)).Id;
+                    rep.IncidentId = (await OpenIncidentAsync(scope, db, target.OrganizationId, target.ServerId, target.PublicIp!, returnCode, source, now, ct, target.Lite)).Id;
                 }
                 else
                 {
@@ -142,7 +147,7 @@ public sealed class IpReputationService(
                         rep.ReturnCode = returnCode;
                         rep.ListedSince = now;
 
-                        rep.IncidentId = (await OpenIncidentAsync(scope, db, target.OrganizationId, target.ServerId, target.PublicIp!, returnCode, source, now, ct)).Id;
+                        rep.IncidentId = (await OpenIncidentAsync(scope, db, target.OrganizationId, target.ServerId, target.PublicIp!, returnCode, source, now, ct, target.Lite)).Id;
                     }
                     else
                     {
@@ -208,7 +213,8 @@ public sealed class IpReputationService(
         string? returnCode,
         string? source,
         DateTimeOffset now,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool lite = false)
     {
         var alertRouter = scope.ServiceProvider.GetRequiredService<IAlertRouter>();
 
@@ -216,10 +222,10 @@ public sealed class IpReputationService(
         {
             OrganizationId = organizationId,
             ServerId = serverId,
-            Type = "mail",
-            Subtype = "mail.ip_reputation",
+            Type = lite ? "server" : "mail",
+            Subtype = lite ? "server.ip_blacklisted" : "mail.ip_reputation",
             Severity = Severity.Warning,
-            Title = $"Sending IP {publicIp} listed on DNSBL",
+            Title = lite ? $"Server IP {publicIp} listed on a blacklist" : $"Sending IP {publicIp} listed on DNSBL",
             Summary = $"IP {publicIp} returned {returnCode} on {source}. Outbound delivery may be affected.",
             OpenedAt = now
         };
@@ -231,7 +237,7 @@ public sealed class IpReputationService(
         {
             OrganizationId = organizationId,
             ServerId = serverId,
-            RuleCode = "mail.ip_reputation",
+            RuleCode = lite ? "server.ip_blacklisted" : "mail.ip_reputation",
             Severity = Severity.Warning,
             Title = $"DNSBL Blacklisted: {publicIp}",
             Summary = $"Listed on DNSBL with return code {returnCode}. First detected at {now:u}.",

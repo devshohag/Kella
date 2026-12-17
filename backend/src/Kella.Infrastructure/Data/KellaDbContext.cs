@@ -45,6 +45,9 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     public DbSet<GraphRollup> GraphRollups => Set<GraphRollup>();
     public DbSet<MailboxCountry> MailboxCountries => Set<MailboxCountry>();
     public DbSet<PlanLimits> PlanLimits => Set<PlanLimits>();
+    public DbSet<UptimeMonitor> Monitors => Set<UptimeMonitor>();
+    public DbSet<MonitorCheck> MonitorChecks => Set<MonitorCheck>();
+    public DbSet<StatusPage> StatusPages => Set<StatusPage>();
 
     public Task<bool> IsOrganizationActiveAsync(Guid id, CancellationToken ct) =>
         Organizations.AnyAsync(o => o.Id == id && o.DisabledAt == null, ct);
@@ -182,6 +185,11 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
             .HasKey(x => new { x.OrganizationId, x.ServerId, x.Scope, x.Mailbox, x.Country });
         b.Entity<MailboxCountry>().HasIndex(x => new { x.OrganizationId, x.LastSeenAt });
         b.Entity<PlanLimits>().ToTable("plan_limits").HasKey(x => x.OrganizationId);
+        b.Entity<UptimeMonitor>().ToTable("monitors").HasIndex(x => new { x.OrganizationId, x.Enabled });
+        b.Entity<UptimeMonitor>().HasIndex(x => x.PingTokenHash).IsUnique();
+        b.Entity<MonitorCheck>().ToTable("monitor_checks").HasIndex(x => new { x.OrganizationId, x.MonitorId, x.Ts });
+        b.Entity<StatusPage>().ToTable("status_pages").HasKey(x => x.OrganizationId);
+        b.Entity<StatusPage>().HasIndex(x => x.Slug).IsUnique();
 
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(IOrgScoped).IsAssignableFrom(t.ClrType)))
         {

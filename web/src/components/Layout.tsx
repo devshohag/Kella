@@ -8,6 +8,7 @@ const nav = [
   { to: '/panel', label: 'Overview', end: true },
   { to: '/incidents', label: 'Incidents' },
   { to: '/servers', label: 'Servers' },
+  { to: '/monitors', label: 'Monitors' },
   { to: '/tenants', label: 'Tenants' },
   { to: '/risk-map', label: 'Risk Map' },
   { to: '/reports', label: 'Reports' },
@@ -76,6 +77,7 @@ export function Layout() {
             <div className={styles.planTitle}>Lite plan{plan.data.tier ? ` · Tier ${plan.data.tier}` : ''}</div>
             <div>{planUsageLabel(plan.data.usage.servers, plan.data.limits.servers, 'servers')}</div>
             <div>{planUsageLabel(plan.data.usage.members, plan.data.limits.members, 'members')}</div>
+            <div>{planUsageLabel(plan.data.usage.monitors, plan.data.limits.monitors, 'monitors')}</div>
             <a className={styles.upgrade} href="https://appsumo.com/account/" target="_blank" rel="noreferrer">
               Upgrade on AppSumo
             </a>

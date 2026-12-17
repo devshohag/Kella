@@ -192,9 +192,11 @@ plan_limits(organization_id PK, edition text, servers int, monitors int, monitor
 - [x] **L3 — Web-এ Lite:** মেনু লুকানো, প্ল্যানের ব্যবহার কার্ড, upgrade বোতাম (AppSumo-র অ্যাকাউন্ট পাতায় লিংক);
   বাংলা নয়, **ইংরেজি** (AppSumo-র বাজার বিদেশ)।
   Evidence (2026-12-17): `/api/edition` থেকে মেনু লুকানো (Mail/Voice/Database/Docker/Kubernetes/AI/Risk Map/Tenants), rail-এ plan usage card ("2 of 3 servers") আর AppSumo upgrade লিংক, English UI। Web lint 0, build pass, test 11/11।
-- [ ] **L4 — Uptime monitor (F9):** monitor CRUD, HTTP(S)/TCP চেক, ৩ বার পরপর ব্যর্থ হলে incident `uptime.down`, ফিরে এলে বন্ধ;
+- [x] **L4 — Uptime monitor (F9):** monitor CRUD, HTTP(S)/TCP চেক, ৩ বার পরপর ব্যর্থ হলে incident `uptime.down`, ফিরে এলে বন্ধ;
   ইতিহাস গ্রাফ। *শেষ হলে:* একটা বন্ধ ঠিকানায় ৩ মিনিটে Telegram-এ খবর।
-- [ ] **L5 — SSL/ডোমেইন মেয়াদ (F10):** দিনে একবার চেক, ৩০/৭/১ দিন আগে alert; WHOIS/RDAP দিয়ে ডোমেইনের মেয়াদ।
+  Evidence (2026-12-17): monitor CRUD + plan limit/interval check, worker থেকে HTTP(S)/TCP চেক (private/reserved target SSRF guard), ৩ ব্যর্থতায় `uptime.down` incident + alert route, recovery-তে resolve, ৭ দিনের history/uptime% API + web graph। Owner-approved যোগ: public status page (slug, enable/disable, শুধু নাম/status/uptime) আর cron heartbeat monitor (ping URL, grace, missed ping incident)। Lite-এ Windows/Kubernetes enrollment block (key consume হয় না)। Backend build `-warnaserror` pass; MonitorTests 4/4 pass (in-process runner); web lint/build/test 11/11 pass।
+- [x] **L5 — SSL/ডোমেইন মেয়াদ (F10):** দিনে একবার চেক, ৩০/৭/১ দিন আগে alert; WHOIS/RDAP দিয়ে ডোমেইনের মেয়াদ।
+  Evidence (2026-12-17): HTTPS monitor-এর SSL মেয়াদ (TLS cert) + RDAP domain মেয়াদ, ~দৈনিক worker চেক, ৩০/৭/১ দিন threshold-এ একবার করে `ssl.expiring`/`domain.expiring` incident + alert, renewal-এ threshold reset, dashboard-এ মেয়াদ তারিখ। Owner-approved যোগ: IP blacklist — Phase 3 DNSBL/reputation পুনর্ব্যবহার, Lite-এ server public IP চেক (১৫ মিনিট), listing-এ `server.ip_blacklisted` incident, `GET /api/blacklist` + check-now + verdict history, Monitors পাতায় UI। Backend build `-warnaserror` pass; ExpiryTests 4/4 pass (in-process runner); web lint/build/test 11/11 pass। সীমা: registrable domain শেষ দুই label (`co.uk` ধরনের suffix-এ ভুল হতে পারে)।
 - [ ] **L6 — AppSumo webhook (§৫.১):** endpoint, signature, idempotency, সব event, `test`; unit test প্রতিটা event আর
   ভুল signature-এ। *শেষ হলে:* Partner Portal-এর test webhook 200 পায়।
 - [ ] **L7 — OAuth আর সাইন আপ (§৫.২):** callback, token, license_key, নতুন/পুরনো ক্রেতা, কার্ড ছাড়া সাইন আপ, TOTP।

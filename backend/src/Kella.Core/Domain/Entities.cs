@@ -383,3 +383,68 @@ public sealed class PlanLimits : IOrgScoped
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
+
+public enum MonitorKind { Http, Tcp, Heartbeat }
+public enum MonitorStatus { Unknown, Up, Down }
+
+/// <summary>
+/// An uptime / TCP / cron-heartbeat monitor checked from the central worker
+/// (Lite step L4). Heartbeat monitors are pinged by the customer's job; the
+/// ping token itself is never stored, only its SHA-256 hash.
+/// </summary>
+public sealed class UptimeMonitor : Entity, IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public required string Name { get; set; }
+    public MonitorKind Kind { get; set; } = MonitorKind.Http;
+    /// <summary>HTTP(S) URL for Http monitors; host name or IP for Tcp monitors.</summary>
+    public string Target { get; set; } = "";
+    public int? Port { get; set; }
+    public int IntervalSec { get; set; } = 300;
+    /// <summary>Heartbeat only: extra seconds allowed after the expected interval.</summary>
+    public int GraceSec { get; set; } = 300;
+    public bool Enabled { get; set; } = true;
+    public bool ShowOnStatusPage { get; set; } = true;
+    public MonitorStatus Status { get; set; } = MonitorStatus.Unknown;
+    public int ConsecutiveFailures { get; set; }
+    public DateTimeOffset? LastCheckedAt { get; set; }
+    public DateTimeOffset? LastSuccessAt { get; set; }
+    public DateTimeOffset? LastFailureAt { get; set; }
+    public DateTimeOffset? LastPingAt { get; set; }
+    public int? LastLatencyMs { get; set; }
+    public int? LastStatusCode { get; set; }
+    public string? LastError { get; set; }
+    public string? PingTokenHash { get; set; }
+    /// <summary>The single open down incident for this monitor; cleared on recovery.</summary>
+    public Guid? IncidentId { get; set; }
+    // Expiry tracking (Lite step L5), filled by the daily expiry check.
+    public DateTimeOffset? SslExpiresAt { get; set; }
+    public DateTimeOffset? DomainExpiresAt { get; set; }
+    public DateTimeOffset? ExpiryCheckedAt { get; set; }
+    /// <summary>Comma list of thresholds already alerted, e.g. "30,7". Reset when the expiry date moves.</summary>
+    public string SslAlertsSent { get; set; } = "";
+    public string DomainAlertsSent { get; set; } = "";
+}
+
+/// <summary>One monitor check result; the rows are the history graph.</summary>
+public sealed class MonitorCheck : Entity, IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public Guid MonitorId { get; set; }
+    public DateTimeOffset Ts { get; set; } = DateTimeOffset.UtcNow;
+    public bool Ok { get; set; }
+    public int? LatencyMs { get; set; }
+    public int? StatusCode { get; set; }
+    public string? Error { get; set; }
+}
+
+/// <summary>Public status page settings for one organization (Lite step L4).</summary>
+public sealed class StatusPage : IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public required string Slug { get; set; }
+    public string Title { get; set; } = "Status";
+    public bool Enabled { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
