@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, type AlertContact, type AlertRoute, type OnCallPolicy, type SshRuleParameters } from '../api'
-import { alertChannelsForEdition, ruleVisibleInEdition, type Edition } from '../edition'
+import { alertChannelsForEdition, playbookActionsForEdition, ruleVisibleInEdition, type Edition } from '../edition'
 
 const deliveryChannels = ['telegram', 'email', 'whatsapp', 'voice'] as const
 
@@ -175,9 +175,9 @@ function RuleSettings({ edition }: { edition: Edition | undefined }) {
           value={rule.playbookActions === null ? 'default' : rule.playbookActions.length ? 'allow' : 'none'}
           disabled={playbook.isPending}
           onChange={event => playbook.mutate({ code: rule.code, scope,
-            actions: event.target.value === 'default' ? null : event.target.value === 'allow' ? rule.availableActions : [] })}>
+            actions: event.target.value === 'default' ? null : event.target.value === 'allow' ? playbookActionsForEdition(rule.availableActions, edition) : [] })}>
           <option value="default">Default</option>
-          <option value="allow">{rule.availableActions.map(action => ({
+          <option value="allow">{playbookActionsForEdition(rule.availableActions, edition).map(action => ({
             block_ip: 'Block IP', hold_sender: 'Hold sender', cap_site_cpu: 'Limit site CPU',
           }[action] ?? action)).join(', ')}</option>
           <option value="none">No actions</option>

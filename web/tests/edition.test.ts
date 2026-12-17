@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { alertChannelsForEdition, planUsageLabel, ruleVisibleInEdition, visibleInEdition } from '../src/edition.ts'
+import { alertChannelsForEdition, diagnosticChecksForEdition, incidentGuardsForEdition, planUsageLabel, playbookActionsForEdition, reportScopesForEdition, ruleVisibleInEdition, visibleInEdition } from '../src/edition.ts'
 
 test('Lite hides Mail, Voice, AI, Risk Map and Tenants navigation', () => {
   for (const path of ['/tenants', '/risk-map', '/mail', '/mail/security', '/voice',
@@ -41,4 +41,37 @@ test('Lite detection rules exclude Full-only guards', () => {
     assert.equal(ruleVisibleInEdition(code, 'full'), true, code)
   }
   assert.equal(ruleVisibleInEdition('mail.bruteforce_ip', 'full'), true)
+})
+
+test('Lite incident guard filter excludes Full-only guards', () => {
+  const lite = incidentGuardsForEdition('lite')
+  for (const guard of ['mail', 'voice', 'windows', 'database', 'kubernetes']) {
+    assert.equal(lite.includes(guard), false, guard)
+  }
+  for (const guard of ['ssh', 'web', 'container', 'server', 'service', 'uptime']) {
+    assert.equal(lite.includes(guard), true, guard)
+  }
+  assert.ok(incidentGuardsForEdition('full').includes('mail'))
+  assert.ok(incidentGuardsForEdition(undefined).includes('kubernetes'))
+})
+
+test('Lite report scopes exclude tenant/mail/voice/cluster scopes', () => {
+  assert.deepEqual(reportScopesForEdition('lite'), ['organization', 'server'])
+  assert.ok(reportScopesForEdition('full').includes('mailbox'))
+  assert.ok(reportScopesForEdition(undefined).includes('customer'))
+})
+
+test('Lite diagnostic checks exclude mail and Windows logs', () => {
+  const lite = diagnosticChecksForEdition('lite', false).map(c => c.value)
+  assert.deepEqual(lite, ['proc', 'auth-log'])
+  const liteWindows = diagnosticChecksForEdition('lite', true).map(c => c.value)
+  assert.equal(liteWindows.some(v => v.startsWith('windows-')), false)
+  assert.ok(diagnosticChecksForEdition('full', false).some(c => c.value === 'mail-log'))
+  assert.ok(diagnosticChecksForEdition('full', true).some(c => c.value === 'windows-security-log'))
+})
+
+test('Lite playbook actions exclude mail hold_sender', () => {
+  assert.deepEqual(playbookActionsForEdition(['block_ip', 'hold_sender'], 'lite'), ['block_ip'])
+  assert.deepEqual(playbookActionsForEdition(['block_ip', 'hold_sender'], 'full'),
+    ['block_ip', 'hold_sender'])
 })

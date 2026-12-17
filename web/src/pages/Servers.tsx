@@ -5,6 +5,7 @@ import { api, timeAgo, type ContainerRow, type EnrollmentKey, type ServerListIte
 import { ServerMetrics } from './ServerMetrics'
 import { ServerFileChanges } from './ServerFileChanges'
 import styles from './Servers.module.css'
+import { diagnosticChecksForEdition, type Edition } from '../edition'
 
 type Step = { label: string; status: 'waiting' | 'done' | 'active' }
 
@@ -24,7 +25,7 @@ function WindowsActivity({ serverId }: { serverId: string }) {
   </details>
 }
 
-function ServerDiagnostics({ server }: { server: ServerListItem }) {
+function ServerDiagnostics({ server, edition }: { server: ServerListItem; edition: Edition | undefined }) {
   const [name, setName] = useState('proc')
   const windows = server.capabilities?.['platform.windows'] === 'available'
   const run = useMutation({ mutationFn: () => api.runDiagnostic(server.id, name) })
@@ -37,15 +38,8 @@ function ServerDiagnostics({ server }: { server: ServerListItem }) {
   return <details>
     <summary>Diagnostics</summary>
     <label>Check <select value={name} onChange={e => setName(e.target.value)}>
-      <option value="proc">Host uptime source</option>
-      {windows ? <>
-        <option value="windows-security-log">Windows Security log</option>
-        <option value="windows-system-log">Windows System log</option>
-        <option value="windows-defender-log">Microsoft Defender log</option>
-      </> : <>
-        <option value="auth-log">Authentication log</option>
-        <option value="mail-log">Mail log</option>
-      </>}
+      {diagnosticChecksForEdition(edition, windows).map(check =>
+        <option key={check.value} value={check.value}>{check.label}</option>)}
     </select></label>
     <button className="btn" disabled={server.status !== 'Online' || run.isPending || (!!run.data && (!result.data || result.data.status === 'Queued') && !result.isError)}
       onClick={() => run.mutate()}>Run check</button>
@@ -242,7 +236,7 @@ export function Servers() {
                 <tr key={s.id}>
                   <td><b style={{ fontWeight: 500 }}>{s.name}</b><div className="cap mono">{s.publicIp ?? '—'}</div>
                     <ServerMetrics serverId={s.id} /><ServerFileChanges serverId={s.id} />
-                    {s.capabilities?.['platform.windows'] === 'available' && <WindowsActivity serverId={s.id} />}
+                    {!isLite && s.capabilities?.['platform.windows'] === 'available' && <WindowsActivity serverId={s.id} />}
                     <ServerHealth server={s} />
                     <Link to={`/incidents?serverId=${encodeURIComponent(s.id)}`}>View incidents</Link></td>
                   <td>{s.detected.map((d) => <span key={d} className="chip">{d}</span>)}
@@ -251,7 +245,7 @@ export function Servers() {
                       <ul>{Object.entries(s.capabilities).sort(([a], [b]) => a.localeCompare(b)).map(([name, status]) =>
                         <li key={name}>{name} · {name.startsWith('version.') ? status : status.replaceAll('-', ' ')}</li>)}</ul>
                     </details>}
-                    {(session.data?.role === 'Owner' || session.data?.role === 'Admin') && <ServerDiagnostics server={s} />}
+                    {(session.data?.role === 'Owner' || session.data?.role === 'Admin') && <ServerDiagnostics server={s} edition={edition.data?.edition} />}
                   </td>
                   <td>{s.guards.map((g) => <span key={g} className="chip guard">{g}</span>)}</td>
                   <td><span className={`pill ${s.status === 'Online' ? 'ok' : s.status === 'Offline' ? 'crit' : s.status === 'Degraded' ? 'warn' : ''}`}>{s.status}</span></td>

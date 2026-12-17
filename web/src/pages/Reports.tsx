@@ -3,8 +3,8 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type ReportRange } from '../api'
 import { ReportSummaries } from './ReportSummaries'
+import { reportScopesForEdition } from '../edition'
 
-const scopes = ['organization', 'customer', 'server', 'site', 'mailbox', 'trunk', 'cluster']
 const idPattern = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 
 function initialDates() {
@@ -14,6 +14,8 @@ function initialDates() {
 
 export function Reports() {
   const session = useQuery({ queryKey: ['me'], queryFn: api.me })
+  const edition = useQuery({ queryKey: ['edition'], queryFn: api.edition, retry: false, staleTime: 300_000 })
+  const scopes = reportScopesForEdition(edition.data?.edition)
   const canConfigure = !session.data?.restricted && ['Owner', 'Admin'].includes(session.data?.role ?? '')
   const [dates, setDates] = useState(initialDates)
   const [kind, setKind] = useState('organization')

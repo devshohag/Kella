@@ -3,8 +3,10 @@ import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api, severityClass, timeAgo, type IncidentStatus, type Severity } from '../api'
 import { IncidentAnalysis } from './IncidentAnalysis'
+import { incidentGuardsForEdition } from '../edition'
 
 export function Incidents() {
+  const edition = useQuery({ queryKey: ['edition'], queryFn: api.edition, retry: false, staleTime: 300_000 })
   const [params] = useSearchParams()
   const serverId = params.get('serverId') ?? undefined
   const [status, setStatus] = useState<IncidentStatus | ''>('')
@@ -31,7 +33,7 @@ export function Incidents() {
             <option value="">All</option>{['Info', 'Warning', 'Critical', 'Down'].map(s => <option key={s}>{s}</option>)}
           </select></label>
           <label className="field narrow">Guard<select value={type} onChange={e => { setType(e.target.value); setPage(0) }}>
-            <option value="">All</option>{['ssh', 'mail', 'web', 'voice', 'windows', 'database', 'container', 'kubernetes', 'server', 'service'].map(s => <option key={s}>{s}</option>)}
+            <option value="">All</option>{incidentGuardsForEdition(edition.data?.edition).map(s => <option key={s}>{s}</option>)}
           </select></label>
         </div>
         {isPending && <p role="status">Loading incidents…</p>}

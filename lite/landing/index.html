@@ -176,13 +176,39 @@ footer{background:var(--rail-2);color:var(--rail-ink);border-top:1px solid rgb(2
   .strip-in{grid-template-columns:1fr 1fr;gap:20px;padding:32px 24px}
   .cta-band h2{font-size:29px}.term-body{font-size:12.5px;padding:18px}
 }
+
+/* Interactive demo dashboard */
+.mock-nav{cursor:pointer;border:0;background:none;color:inherit;font:inherit;text-align:left;width:100%}
+.mock-nav:hover{background:rgb(255 255 255/.07);color:#fff}
+.mock-nav:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.demo-tabs{display:none;gap:6px;overflow-x:auto;padding:12px 14px 0;scrollbar-width:none}
+.demo-tabs::-webkit-scrollbar{display:none}
+.demo-tab{flex:none;border:1px solid var(--line);background:#fff;color:var(--muted);border-radius:999px;padding:6px 14px;font-size:13px;font-weight:600;cursor:pointer;font-family:var(--font)}
+.demo-tab.on{background:var(--rail);border-color:var(--rail);color:#fff}
+.demo-panel{display:none}
+.demo-panel.on{display:block}
+.demo-hint{display:flex;align-items:center;gap:8px;justify-content:center;color:var(--muted);font-size:13.5px;margin:44px auto -34px;padding:0 24px;text-align:center;max-width:640px}
+.demo-hint .live-dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px var(--ok-bg);flex:none}
+.row-list{display:grid;gap:10px}
+.row-item{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid var(--line-soft);border-radius:var(--radius);box-shadow:var(--shadow-card);padding:14px 16px;flex-wrap:wrap}
+.row-item .grow{flex:1;min-width:140px}
+.row-item b{font-size:14.5px}
+.row-item .cap{color:var(--muted);font-size:12.5px}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;white-space:nowrap;background:var(--surface-soft);color:var(--muted);border:1px solid var(--line-soft)}
+.pill.ok{background:var(--ok-bg);color:var(--ok-ink);border-color:transparent}
+.pill.warn{background:var(--warn-bg);color:var(--warn-ink);border-color:transparent}
+.pill.crit{background:#fdecec;color:#a12b2b;border-color:transparent}
+.uptime-bars{display:flex;gap:2px;align-items:flex-end}
+.uptime-bars i{width:5px;height:16px;border-radius:2px;background:var(--ok);display:block}
+.uptime-bars i.bad{background:#e05252}
+@media (max-width:760px){.demo-tabs{display:flex}.demo-hint{margin-top:36px}}
 </style>
 </head>
 <body>
 <header class="nav"><div class="wrap nav-in">
   <a class="logo" href="#"><span class="logo-mark" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></span>Kella</a>
   <nav class="nav-links" aria-label="Main"><a href="#features">Features</a><a href="#how">How it works</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a></nav>
-  <div class="nav-cta"><a class="btn btn-ghost" href="#pricing">Sign in</a><a class="btn btn-primary" href="#pricing">Get Kella</a></div>
+  <div class="nav-cta"><a class="btn btn-ghost demo-link" href="#">Live demo</a><a class="btn btn-ghost" href="#pricing">Sign in</a><a class="btn btn-primary" href="#pricing">Get Kella</a></div>
 </div></header>
 <main>
 <section class="hero">
@@ -190,7 +216,7 @@ footer{background:var(--rail-2);color:var(--rail-ink);border-top:1px solid rgb(2
     <p class="eyebrow">Server guard for small teams</p>
     <h1>Protect every Linux server <span class="accent">in one command</span></h1>
     <p class="sub">Attacks blocked automatically, downtime alerts in seconds. Built for freelancers, agencies and small hosting teams running 2–25 VPS without a security person.</p>
-    <div class="hero-ctas"><a class="btn btn-primary btn-lg" href="#pricing">Get Kella on AppSumo</a><a class="btn btn-ghost btn-lg" href="#how">See how it works</a></div>
+    <div class="hero-ctas"><a class="btn btn-primary btn-lg" href="#pricing">Get Kella on AppSumo</a><a class="btn btn-ghost btn-lg demo-link" href="#">▶ Live demo</a></div>
     <div class="trust">
       <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Ubuntu &amp; Debian</span>
       <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>5-minute install</span>
@@ -198,16 +224,19 @@ footer{background:var(--rail-2);color:var(--rail-ink);border-top:1px solid rgb(2
       <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>60-day refund</span>
     </div>
   </div>
+  <p class="demo-hint"><span class="live-dot"></span>Interactive demo — click the dashboard tabs below to look around.</p>
   <div class="mock-wrap">
-    <div class="mock" role="img" aria-label="Kella dashboard preview: servers online, attack chart and open incidents">
+    <div class="mock" aria-label="Interactive Kella demo dashboard">
       <div class="mock-bar" aria-hidden="true"><span class="dot" style="background:#f26d6d"></span><span class="dot" style="background:#f5c04e"></span><span class="dot" style="background:#43c98a"></span><span class="mock-url">app.kella.example/panel</span></div>
       <div class="mock-body">
-        <aside class="mock-rail" aria-hidden="true">
+        <aside class="mock-rail">
           <span class="logo"><span class="logo-mark"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></span>Kella</span>
-          <span class="mock-nav on">Overview</span><span class="mock-nav">Incidents</span><span class="mock-nav">Servers</span><span class="mock-nav">Monitors</span><span class="mock-nav">Reports</span><span class="mock-nav">Alerts</span>
+          <button type="button" class="mock-nav on" data-demo-tab="overview" aria-pressed="true">Overview</button><button type="button" class="mock-nav" data-demo-tab="incidents" aria-pressed="false">Incidents</button><button type="button" class="mock-nav" data-demo-tab="servers" aria-pressed="false">Servers</button><button type="button" class="mock-nav" data-demo-tab="monitors" aria-pressed="false">Monitors</button><button type="button" class="mock-nav" data-demo-tab="alerts" aria-pressed="false">Alerts</button>
           <div class="mock-plan"><b>Lite plan · Tier 2</b>4 of 10 servers<br>12 of 30 monitors<br><span class="up">Upgrade on AppSumo</span></div>
         </aside>
-        <div class="mock-main" aria-hidden="true">
+        <div class="demo-tabs" role="tablist" aria-label="Demo dashboard sections"><button type="button" class="demo-tab on" data-demo-tab="overview">Overview</button><button type="button" class="demo-tab" data-demo-tab="incidents">Incidents</button><button type="button" class="demo-tab" data-demo-tab="servers">Servers</button><button type="button" class="demo-tab" data-demo-tab="monitors">Monitors</button><button type="button" class="demo-tab" data-demo-tab="alerts">Alerts</button></div>
+        <div class="mock-main">
+          <div class="demo-panel on" data-demo-panel="overview">
           <h3>2 open incidents, contained automatically</h3>
           <p class="m-sub">Your servers, monitors and attacks stopped — at a glance.</p>
           <div class="stats">
@@ -233,6 +262,46 @@ footer{background:var(--rail-2);color:var(--rail-ink);border-top:1px solid rgb(2
               <tr><td class="inc-id inc-hide">INC-2002</td><td>SSH password guessing from 198.51.100.23</td><td class="inc-hide"><span class="badge warn"><i></i>Warning</span></td><td><span class="badge ok"><i></i>Blocked</span></td></tr>
               <tr><td class="inc-id inc-hide">INC-2001</td><td>SSH password guessing from 198.51.100.87</td><td class="inc-hide"><span class="badge warn"><i></i>Warning</span></td><td><span class="badge ok"><i></i>Blocked</span></td></tr>
             </table>
+          </div>
+
+          </div>
+          <div class="demo-panel" data-demo-panel="incidents">
+            <h3>Incidents</h3><p class="m-sub">Attacks and outages Kella detected, contained or resolved.</p>
+            <div class="panel" style="margin-bottom:0"><table class="inc">
+              <tr><th class="inc-hide">Incident</th><th>What happened</th><th class="inc-hide">Severity</th><th>Status</th></tr>
+              <tr><td class="inc-id inc-hide">INC-2002</td><td>SSH password guessing from 198.51.100.23 on web-01</td><td class="inc-hide"><span class="badge warn"><i></i>Warning</span></td><td><span class="badge ok"><i></i>Blocked</span></td></tr>
+              <tr><td class="inc-id inc-hide">INC-2001</td><td>Failed service: nginx.service on web-01</td><td class="inc-hide"><span class="badge warn"><i></i>Critical</span></td><td>Open</td></tr>
+              <tr><td class="inc-id inc-hide">INC-1998</td><td>Container down: shop-api exited on app-01</td><td class="inc-hide"><span class="badge warn"><i></i>Critical</span></td><td><span class="badge ok"><i></i>Resolved</span></td></tr>
+              <tr><td class="inc-id inc-hide">INC-1995</td><td>SSL certificate for shop.example.com expires in 7 days</td><td class="inc-hide"><span class="badge warn"><i></i>Warning</span></td><td>Open</td></tr>
+            </table></div>
+          </div>
+          <div class="demo-panel" data-demo-panel="servers">
+            <h3>Servers</h3><p class="m-sub">Install the Linux agent to report services and server health.</p>
+            <div class="row-list">
+              <div class="row-item"><span class="grow"><b>web-01</b><br><span class="cap">Ubuntu 24.04 · heartbeat 12s ago</span></span><span class="pill ok">Online</span><span class="pill crit">failed: nginx</span><span class="pill ok">3 containers running</span></div>
+              <div class="row-item"><span class="grow"><b>db-01</b><br><span class="cap">Debian 12 · heartbeat 9s ago</span></span><span class="pill ok">Online</span><span class="pill ok">no failed services</span></div>
+              <div class="row-item"><span class="grow"><b>app-01</b><br><span class="cap">Ubuntu 22.04 · heartbeat 20s ago</span></span><span class="pill ok">Online</span><span class="pill ok">shop-api running</span><span class="pill warn">worker restarted ×3</span></div>
+              <div class="row-item"><span class="grow"><b>mail-01</b><br><span class="cap">Ubuntu 24.04 · heartbeat 15s ago</span></span><span class="pill ok">Online</span><span class="pill ok">IP not blacklisted</span></div>
+            </div>
+          </div>
+          <div class="demo-panel" data-demo-panel="monitors">
+            <h3>Monitors</h3><p class="m-sub">Uptime, keyword, speed and cron heartbeat checks.</p>
+            <div class="row-list">
+              <div class="row-item"><span class="grow"><b>Main website</b><br><span class="cap">https://shop.example.com · every 1 min · 182 ms</span></span><span class="uptime-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="pill ok">Up · 100%</span></div>
+              <div class="row-item"><span class="grow"><b>API health</b><br><span class="cap">keyword “ok” · slower than 800 ms alerts · 240 ms</span></span><span class="uptime-bars"><i></i><i></i><i class="bad"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="pill ok">Up · 99.9%</span></div>
+              <div class="row-item"><span class="grow"><b>Nightly backup</b><br><span class="cap">Cron heartbeat · expected every 24 h · last ping 3 h ago</span></span><span class="pill ok">On schedule</span></div>
+              <div class="row-item"><span class="grow"><b>Status page</b><br><span class="cap">status.shop.example.com · public</span></span><span class="pill ok">All systems normal</span></div>
+            </div>
+          </div>
+          <div class="demo-panel" data-demo-panel="alerts">
+            <h3>Alerts</h3><p class="m-sub">Where incident alerts go — and reminders until you acknowledge.</p>
+            <div class="row-list">
+              <div class="row-item"><span class="grow"><b>Telegram</b><br><span class="cap">Private chat · critical + down</span></span><span class="pill ok">Connected</span></div>
+              <div class="row-item"><span class="grow"><b>Slack</b><br><span class="cap">#ops-alerts · all severities</span></span><span class="pill ok">Connected</span></div>
+              <div class="row-item"><span class="grow"><b>Discord</b><br><span class="cap">#server-alerts · critical + down</span></span><span class="pill ok">Connected</span></div>
+              <div class="row-item"><span class="grow"><b>Email + webhook</b><br><span class="cap">Weekly report Mondays · signed webhook</span></span><span class="pill ok">Connected</span></div>
+              <div class="row-item"><span class="grow"><b>Reminders</b><br><span class="cap">Unacknowledged critical alerts repeat every 30 min, up to 5 times</span></span><span class="pill">On</span></div>
+            </div>
           </div>
         </div>
       </div>
@@ -330,6 +399,24 @@ footer{background:var(--rail-2);color:var(--rail-ink);border-top:1px solid rgb(2
   <p class="foot-note">© Kella. Protect every Linux server in one command.</p>
 </div></footer>
 <script>
+// TODO(owner): point DEMO_URL at the real demo once the Lite domain is final.
+var DEMO_URL = 'https://app.<lite-domain>/demo';
+document.querySelectorAll('.demo-link').forEach(function(a){a.href=DEMO_URL;});
+function showDemoTab(name){
+  document.querySelectorAll('[data-demo-panel]').forEach(function(p){
+    p.classList.toggle('on', p.getAttribute('data-demo-panel')===name);
+  });
+  document.querySelectorAll('[data-demo-tab]').forEach(function(b){
+    var on=b.getAttribute('data-demo-tab')===name;
+    b.classList.toggle('on',on); b.setAttribute('aria-pressed',on?'true':'false');
+  });
+  var url=document.querySelector('.mock-url');
+  if(url) url.textContent='app.kella.example/'+(name==='overview'?'panel':name);
+}
+document.querySelectorAll('[data-demo-tab]').forEach(function(b){
+  b.addEventListener('click',function(){showDemoTab(b.getAttribute('data-demo-tab'));});
+});
+
 document.getElementById('copyBtn').addEventListener('click',function(){
   var cmd=document.getElementById('installCmd').textContent,btn=this;
   function done(){btn.textContent='Copied ✓';setTimeout(function(){btn.textContent='Copy command';},2000);}
