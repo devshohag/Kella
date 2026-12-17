@@ -7,7 +7,11 @@
 .soon { margin-left: auto; font-size: 11px; color: #6F819A; }
 .group { font-size: 12px; color: #6F819A; padding: 16px 12px 6px; }
 .rule { border: 0; border-top: 1px solid #243A57; margin: 12px 8px; }
-.account { margin-top: auto; padding: 14px 8px 0; border-top: 1px solid #243A57; display: flex; flex-direction: column; gap: 2px; }
+.plan { margin-top: auto; padding: 12px; border: 1px solid #243A57; border-radius: 8px; font-size: 12.5px; display: flex; flex-direction: column; gap: 3px; }
+.planTitle { color: #fff; font-weight: 600; }
+.upgrade { margin-top: 6px; color: #fff; font-weight: 600; text-decoration: none; }
+.upgrade:hover { text-decoration: underline; }
+.account { margin-top: 14px; padding: 14px 8px 0; border-top: 1px solid #243A57; display: flex; flex-direction: column; gap: 2px; }
 .who { color: #fff; font-weight: 500; font-size: 13px; }
 .email { color: #6F819A; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .signout { margin-top: 8px; align-self: flex-start; padding: 4px 0; border: 0; background: none; color: var(--rail-ink); font-size: 12.5px; text-decoration: underline; }

@@ -630,3 +630,11 @@ Analysis (`/api/graph/nodes/{id}/blast-radius`, `/exposure`, `/shared`, `/campai
 The 2026-12-05 repair adds one-minute coalesced source-readiness reporting, explicit Mail/Database setup warnings, and the [mail-filter validation, conflict and history rules](MAIL-FILTER-INTEGRATION.md#validation-conflicting-revisions-and-history). Conflicting same-time observations do not authorize controls or establish a current verdict. Historical actions retain their original evidence authorization across revisions. Process discovery and an empty dashboard remain distinct from an operating collector.
 
 Risk Map rendering groups omitted loaded nodes by type with searchable member pages and aggregate relationship counts; actual nodes and stored graph data remain authoritative. Dense labels are shown on interaction. Meghly Voice is an opt-in alternative voice transport using HTTPS `POST /v1/calls`, tenant-scoped provider credentials, explicit Kella organization binding and stable delivery idempotency. Only Critical/Down incident calls and explicit channel tests are accepted; an accepted call is not an answered call. AI summaries reuse asynchronous Gemini with org-scoped encrypted credentials and an explicit central credential-storage readiness indicator. Configuration, limitations and separate live checks are documented in [LIVE-GUARD-INTEGRATIONS.md](LIVE-GUARD-INTEGRATIONS.md).
+
+### 19.7 Kella Lite edition
+
+`Kella:Edition` selects the product edition: `Full` (default, this specification) or `Lite`, the
+AppSumo Linux server guard specified in `lite/KELLA-LITE-APPSUMO.md`. Pricing, licensing,
+self-signup and plan limits are allowed **only** in the Lite edition; §18 exclusions still apply to
+Full. Lite returns 404 for Mail/Voice/Database/Docker/Kubernetes guard, AI, Risk Map and
+tenant/workspace endpoint groups, and runs as a separate deployment with its own database.

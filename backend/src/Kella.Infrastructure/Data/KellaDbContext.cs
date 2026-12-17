@@ -44,6 +44,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     public DbSet<GraphState> GraphStates => Set<GraphState>();
     public DbSet<GraphRollup> GraphRollups => Set<GraphRollup>();
     public DbSet<MailboxCountry> MailboxCountries => Set<MailboxCountry>();
+    public DbSet<PlanLimits> PlanLimits => Set<PlanLimits>();
 
     public Task<bool> IsOrganizationActiveAsync(Guid id, CancellationToken ct) =>
         Organizations.AnyAsync(o => o.Id == id && o.DisabledAt == null, ct);
@@ -180,6 +181,7 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
         b.Entity<MailboxCountry>().ToTable("mailbox_countries")
             .HasKey(x => new { x.OrganizationId, x.ServerId, x.Scope, x.Mailbox, x.Country });
         b.Entity<MailboxCountry>().HasIndex(x => new { x.OrganizationId, x.LastSeenAt });
+        b.Entity<PlanLimits>().ToTable("plan_limits").HasKey(x => x.OrganizationId);
 
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(IOrgScoped).IsAssignableFrom(t.ClrType)))
         {

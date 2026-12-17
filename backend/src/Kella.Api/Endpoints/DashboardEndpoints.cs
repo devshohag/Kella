@@ -3,6 +3,7 @@ using Kella.Core.Actions;
 using Kella.Core.Domain;
 using Kella.Core.Events;
 using Kella.Core.Rules;
+using Kella.Infrastructure;
 using Kella.Infrastructure.Data;
 using Kella.Infrastructure.Pipeline;
 using Kella.Infrastructure.Security;
@@ -184,8 +185,10 @@ public static class DashboardEndpoints
             var server = await db.Servers.AsNoTracking().FirstOrDefaultAsync(s => s.Id == serverId, ct);
             return server is null ? Results.NoContent() : Results.Ok(new ServerListItem(server.Id, server.Name, server.PublicIp, server.Status.ToString(), server.Detected, server.Guards, server.LastSeenAt, server.Capabilities, server.LastHeartbeatAt));
         });
-        writes.MapPost("/servers/enrollment-keys", async (KellaDbContext db, Infrastructure.OrgContext org, IConfiguration cfg, CancellationToken ct) =>
+        writes.MapPost("/servers/enrollment-keys", async (KellaDbContext db, Infrastructure.OrgContext org, IConfiguration cfg, PlanLimitService plans, CancellationToken ct) =>
         {
+            var check = await plans.CheckServerAsync(org.OrganizationId!.Value, ct);
+            if (!check.Allowed) return PlanEndpoints.PlanLimitError(check);
             var key = Tokens.Create("kella_");
             var entity = new EnrollmentKey
             {
@@ -202,8 +205,8 @@ public static class DashboardEndpoints
                 value.Query.Length == 0 && value.Fragment.Length == 0
                 ? value.AbsoluteUri.TrimEnd('/') : "https://your-kella-host";
             var quotedCloud = "'" + cloud.Replace("'", "'\"'\"'", StringComparison.Ordinal) + "'";
-            return new EnrollmentKeyResponse(key, entity.ExpiresAt,
-                $"sudo sh ./install.sh --release-public-key ./trusted-kella-release.pem --cloud {quotedCloud} --key {key}", entity.Id);
+            return Results.Ok(new EnrollmentKeyResponse(key, entity.ExpiresAt,
+                $"sudo sh ./install.sh --release-public-key ./trusted-kella-release.pem --cloud {quotedCloud} --key {key}", entity.Id));
         });
 
         g.MapGet("/incidents", async (KellaDbContext db, HttpContext http, string? status, string? type, Guid? serverId,

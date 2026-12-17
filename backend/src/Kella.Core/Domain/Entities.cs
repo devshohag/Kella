@@ -361,3 +361,25 @@ public sealed class GraphRollup : IOrgScoped
     public DateTimeOffset ComputedAt { get; set; }
     public int DurationMs { get; set; }
 }
+
+/// <summary>
+/// Lite edition plan limits for one organization (lite/KELLA-LITE-APPSUMO.md §5.3).
+/// Absent in Full edition, where nothing is limited by plan.
+/// </summary>
+public sealed class PlanLimits : IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public string Edition { get; set; } = "lite";
+    public int Tier { get; set; } = 1;
+    public int Servers { get; set; } = 3;
+    public int Monitors { get; set; } = 10;
+    public int MonitorIntervalSec { get; set; } = 300;
+    public int RetentionDays { get; set; } = 14;
+    public int Members { get; set; } = 1;
+    public bool WebGuard { get; set; }
+    public bool WhiteLabel { get; set; }
+    /// <summary>Where the plan came from: appsumo | direct.</summary>
+    public string Source { get; set; } = "direct";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}

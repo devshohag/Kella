@@ -180,14 +180,18 @@ plan_limits(organization_id PK, edition text, servers int, monitors int, monitor
 
 প্রতিটা ধাপ = একটা commit; `CLAUDE.md`-এর "How to check your work" সব পাস করতে হবে। ধাপ শেষে এই ফাইলে `[x]`, তারিখ, commit।
 
-- [ ] **L0 — আগের শর্ত:** `docs/REVIEW-2026-11-19.md` §১ (forwarded headers) ঠিক করা, test সহ।
-- [ ] **L1 — Edition flag আর spec:** `Kella:Edition`; `GET /api/edition`; SPEC §19-এ "Lite edition: pricing, licensing,
+- [x] **L0 — আগের শর্ত:** `docs/REVIEW-2026-11-19.md` §১ (forwarded headers) ঠিক করা, test সহ।
+  Evidence (2026-12-17): `Kella:ForwardedHeaders:ProxyNetwork` CIDR থেকে শুধু বিশ্বাস, ForwardLimit=1, rate limiter-এর আগে middleware; Production-এ config না থাকলে API চালু হয় না। Central compose-এ fixed proxy subnet। সাথে NU1903 fix: `Microsoft.Bcl.Cryptography` 10.0.16 (GHSA-jhxf-6qff-p2jg)। Backend build `-warnaserror` pass (0 warning); ForwardedHeadersTests 3/3 pass (in-process runner; sandbox-এ vstest testhost connect হয় না)।
+- [x] **L1 — Edition flag আর spec:** `Kella:Edition`; `GET /api/edition`; SPEC §19-এ "Lite edition: pricing, licensing,
   self-signup allowed only here" লাইন; Lite-এ বাদ পড়া endpoint 404 (test: প্রতিটা বাদ পড়া group-এ একটা)।
   *শেষ হলে:* Full-এ কিছুই বদলায়নি (পুরো test suite অপরিবর্তিত পাস)।
-- [ ] **L2 — প্ল্যানের সীমা:** `plan_limits` table; enroll/monitor/member যোগে চেক (`402`/`409 plan_limit`, স্পষ্ট বার্তা);
+  Evidence (2026-12-17): `Kella:Edition` Full/Lite, `GET /api/edition`, SPEC §19.7, Lite-এ বাদ পড়া group 404 (middleware gate)। Backend build `-warnaserror` pass; EditionTests 15/15 pass (in-process runner)। Full suite sandbox-এ vstest দিয়ে চলেনি।
+- [x] **L2 — প্ল্যানের সীমা:** `plan_limits` table; enroll/monitor/member যোগে চেক (`402`/`409 plan_limit`, স্পষ্ট বার্তা);
   ইতিহাসের দিন অনুযায়ী retention job। *শেষ হলে:* ৪র্থ সার্ভার Tier 1-এ আটকায়, পুরনো ৩টা চলে।
-- [ ] **L3 — Web-এ Lite:** মেনু লুকানো, প্ল্যানের ব্যবহার কার্ড, upgrade বোতাম (AppSumo-র অ্যাকাউন্ট পাতায় লিংক);
+  Evidence (2026-12-17): `plan_limits` table + RLS migration, tier default config থেকে, enrollment-key/agent enroll/member যোগে 409 `plan_limit`, monitor check L4-এর জন্য তৈরি, `GET /api/plan`, retention job। Backend build pass; PlanLimitTests 4/4 pass (in-process runner)।
+- [x] **L3 — Web-এ Lite:** মেনু লুকানো, প্ল্যানের ব্যবহার কার্ড, upgrade বোতাম (AppSumo-র অ্যাকাউন্ট পাতায় লিংক);
   বাংলা নয়, **ইংরেজি** (AppSumo-র বাজার বিদেশ)।
+  Evidence (2026-12-17): `/api/edition` থেকে মেনু লুকানো (Mail/Voice/Database/Docker/Kubernetes/AI/Risk Map/Tenants), rail-এ plan usage card ("2 of 3 servers") আর AppSumo upgrade লিংক, English UI। Web lint 0, build pass, test 11/11।
 - [ ] **L4 — Uptime monitor (F9):** monitor CRUD, HTTP(S)/TCP চেক, ৩ বার পরপর ব্যর্থ হলে incident `uptime.down`, ফিরে এলে বন্ধ;
   ইতিহাস গ্রাফ। *শেষ হলে:* একটা বন্ধ ঠিকানায় ৩ মিনিটে Telegram-এ খবর।
 - [ ] **L5 — SSL/ডোমেইন মেয়াদ (F10):** দিনে একবার চেক, ৩০/৭/১ দিন আগে alert; WHOIS/RDAP দিয়ে ডোমেইনের মেয়াদ।

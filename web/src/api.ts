@@ -1,6 +1,17 @@
 // Typed client for the dashboard API (SPEC §14). Keep types in sync with backend/src/Kella.Api/Endpoints.
 
 export type Severity = 'Info' | 'Warning' | 'Critical' | 'Down'
+export interface EditionInfo { edition: 'full' | 'lite' }
+export interface PlanUsage {
+  edition: 'full' | 'lite'
+  tier: number | null
+  source: string | null
+  limits: {
+    servers: number; monitors: number; monitorIntervalSec: number
+    retentionDays: number; members: number; webGuard: boolean; whiteLabel: boolean
+  } | null
+  usage: { servers: number; members: number; monitors: number }
+}
 export type SshRuleParameters = { failureThreshold: number; windowMinutes: number; blockTtlSeconds: number }
 export type IncidentStatus = 'Open' | 'Contained' | 'Resolved'
 
@@ -394,6 +405,8 @@ export const api = {
   saveAlertContact: ({ id, phone, telegramChatId }: AlertContact) => request<void>(`/api/settings/alerts/contacts/${id}`,
     { method: 'PUT', body: JSON.stringify({ phone, telegramChatId }) }),
   me: () => request<AuthUser>('/api/auth/me'),
+  edition: () => request<EditionInfo>('/api/edition'),
+  plan: () => request<PlanUsage>('/api/plan'),
   login: (email: string, password: string, totpCode?: string) =>
     request<LoginResult>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password, totpCode: totpCode || null }) }),
   logout: () => request<void>('/api/auth/logout', { method: 'POST' }),

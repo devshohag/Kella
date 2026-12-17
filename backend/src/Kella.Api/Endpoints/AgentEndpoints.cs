@@ -52,7 +52,7 @@ public static class AgentEndpoints
         authed.MapPost("/commands/{id:guid}/ack", AckCommandAsync);
     }
 
-    private static async Task<IResult> EnrollAsync(EnrollRequest req, KellaDbContext db, OrgContext org, CommandSigner signer, CancellationToken ct)
+    private static async Task<IResult> EnrollAsync(EnrollRequest req, KellaDbContext db, OrgContext org, CommandSigner signer, PlanLimitService plans, CancellationToken ct)
     {
         var keyHash = Tokens.Hash(req.EnrollmentKey);
         var organizationId = await CredentialOrganization.EnrollmentAsync(db, keyHash, ct);
@@ -63,6 +63,10 @@ public static class AgentEndpoints
             .FirstOrDefaultAsync(k => k.KeyHash == keyHash && k.ExpiresAt > DateTimeOffset.UtcNow && k.UsesLeft > 0, ct);
         if (key is null)
             return Results.Problem("Enrollment key is invalid or expired.", statusCode: 401);
+
+        // Plan limit blocks the new server without consuming the enrollment key.
+        var check = await plans.CheckServerAsync(id, ct);
+        if (!check.Allowed) return PlanEndpoints.PlanLimitError(check);
 
         key.UsesLeft--;
 

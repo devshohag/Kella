@@ -18,6 +18,7 @@ x-app: &app
     Kella__Commands__PrivateKey: ${KELLA_COMMAND_KEY:?Set KELLA_COMMAND_KEY}
     Kella__PublicApiUrl: ${KELLA_PUBLIC_URL:?Set KELLA_PUBLIC_URL}
     Kella__WebOrigins__0: ${KELLA_PUBLIC_URL:?Set KELLA_PUBLIC_URL}
+    Kella__ForwardedHeaders__ProxyNetwork: ${KELLA_PROXY_SUBNET:-172.30.17.0/24}
     Kella__HostMetrics__VictoriaMetricsUrl: http://metrics:8428
   depends_on:
     roles: { condition: service_completed_successfully }
@@ -130,6 +131,13 @@ services:
     depends_on:
       api: { condition: service_healthy }
       web: { condition: service_healthy }
+
+networks:
+  default:
+    ipam:
+      config:
+        # Fixed subnet so the API can trust forwarded headers only from Caddy.
+        - subnet: ${KELLA_PROXY_SUBNET:-172.30.17.0/24}
 
 volumes:
   postgres: { name: "${KELLA_POSTGRES_VOLUME:-kella-postgres}" }

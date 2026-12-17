@@ -6,7 +6,7 @@ GRANT EXECUTE ON FUNCTION public.kella_login_org(text), public.kella_telegram_or
     public.kella_agent_org(text), public.kella_enrollment_org(text) TO kella_runtime;
 GRANT SELECT ON organizations TO kella_runtime;
 GRANT UPDATE ("Settings") ON organizations TO kella_runtime;
-GRANT SELECT, UPDATE ON users TO kella_runtime;
+GRANT SELECT, INSERT, UPDATE ON users TO kella_runtime;
 GRANT SELECT ON rules TO kella_runtime;
 GRANT SELECT, INSERT, UPDATE ON servers, enrollment_keys, telegram_updates TO kella_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON auth_sessions, assets, workspaces, tenants,
@@ -20,3 +20,4 @@ GRANT SELECT, INSERT, UPDATE ON ip_reputation_checks TO kella_runtime;
 GRANT USAGE ON SCHEMA graph TO kella_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON graph.graph_nodes, graph.graph_edges, graph.graph_state, graph.graph_rollups TO kella_runtime;
 COMMIT;
+GRANT SELECT, INSERT, UPDATE, DELETE ON plan_limits TO kella_runtime;

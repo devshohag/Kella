@@ -18,6 +18,7 @@ public static class DependencyInjection
         services.AddScoped<OrgContext>();
         services.AddScoped<IOrgContext>(sp => sp.GetRequiredService<OrgContext>());
         services.AddScoped<Ai.IncidentContextBuilder>();
+        services.AddScoped<PlanLimitService>();
 
         var cs = config.GetConnectionString("Postgres");
         // Unique name per host: EF's in-memory store is process-wide, so a fixed name would leak rows
@@ -162,6 +163,8 @@ public static class DependencyInjection
         services.AddSingleton<HoldExpiryService>();
         services.AddHostedService(sp => sp.GetRequiredService<HoldExpiryService>());
         services.AddHostedService<PendingActionExpiryService>();
+        services.AddSingleton<PlanRetentionService>();
+        services.AddHostedService(sp => sp.GetRequiredService<PlanRetentionService>());
         services.AddHostedService<Alerting.AlertDeliveryWorker>();
         services.AddHostedService<WebWafActions>();
         if (services.Any(service => service.ServiceType == typeof(VictoriaHostMetrics)))

@@ -47,6 +47,21 @@ if (args is ["org-admin", .. var command])
 }
 
 var builder = WebApplication.CreateBuilder(args);
+var edition = Kella.Api.Edition.Parse(builder.Configuration);
+builder.Services.AddSingleton(new Kella.Api.EditionState(edition));
+
+// Behind Caddy every request arrives from the proxy container, so rate limits and
+// audit logs must use the forwarded client address (docs/REVIEW-2026-11-19.md §1).
+// Only the configured proxy network is trusted; production refuses to start
+// without it rather than silently sharing one rate-limit bucket for everyone.
+var proxyNetwork = builder.Configuration["Kella:ForwardedHeaders:ProxyNetwork"];
+if (builder.Environment.IsProduction() && string.IsNullOrWhiteSpace(proxyNetwork))
+    throw new InvalidOperationException(
+        "Set Kella__ForwardedHeaders__ProxyNetwork to the reverse-proxy network CIDR (for example 172.30.17.0/24) in Production.");
+if (!string.IsNullOrWhiteSpace(proxyNetwork))
+    builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(
+        Kella.Api.ForwardedHeadersSetup.CreateOptions(proxyNetwork)));
+
 builder.Services.AddSingleton<Kella.Infrastructure.Ai.AiKeyCipher>();
 builder.Services.AddSingleton<Kella.Infrastructure.Ai.AiProviderFactory>();
 builder.Services.AddScoped<Kella.Infrastructure.Reports.OperationalReports>();
@@ -181,6 +196,9 @@ var devBypass = devMode && app.Configuration.GetValue("Kella:DevOrg:Enabled", tr
 await DatabaseSeeder.InitializeAsync(app, devBypass);
 
 app.UseExceptionHandler();
+app.UseLiteEditionGate(edition);
+if (!string.IsNullOrWhiteSpace(proxyNetwork))
+    app.UseForwardedHeaders(); // before the rate limiter partitions by client IP
 app.UseRequestDecompression();
 app.UseCors();
 app.UseRateLimiter();
@@ -221,10 +239,12 @@ if (devBypass)
         DatabaseSeeder.DevEnrollmentKey);
 }
 
+app.MapEditionEndpoints(edition);
 app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapAuthEndpoints();
 app.MapAgentEndpoints();
 app.MapDashboardEndpoints(requireAuth: !devBypass);
+app.MapPlanEndpoints(requireAuth: !devBypass);
 app.MapIncidentEndpoints();
 app.MapAiSettingsEndpoints();
 app.MapIncidentAnalysisEndpoints();
