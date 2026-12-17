@@ -204,6 +204,31 @@ public static class AgentEndpoints
         if (heartbeatAt is { } sample && (tracked.LastHeartbeatAt is null || sample > tracked.LastHeartbeatAt))
             tracked.LastHeartbeatAt = sample;
         tracked.AgentVersion = batch.AgentVersion;
+        // Phase E snapshots keep per-server service/container status current.
+        foreach (var e in batch.Events)
+        {
+            if (e.Type == EventTypes.ServicesSnapshot && e.Attrs is not null)
+            {
+                tracked.FailedServices = (e.Attrs.GetValueOrDefault("failed") ?? "")
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(u => u.Length <= 128).Take(50).ToList();
+                tracked.ServicesCheckedAt = now;
+            }
+            else if (e.Type == EventTypes.ContainersSnapshot && e.Attrs is not null &&
+                     e.Attrs.TryGetValue("containers", out var containers) && containers.Length <= 4000)
+            {
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(containers);
+                    if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
+                    {
+                        tracked.ContainersJson = containers;
+                        tracked.ContainersCheckedAt = now;
+                    }
+                }
+                catch (System.Text.Json.JsonException) { /* ignore malformed snapshot */ }
+            }
+        }
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException)
         {

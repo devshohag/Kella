@@ -21,10 +21,13 @@ export interface Monitor {
   lastPingAt: string | null; lastLatencyMs: number | null; lastStatusCode: number | null
   lastError: string | null; sslExpiresAt: string | null; domainExpiresAt: string | null
   pingUrl: string | null
+  keyword: string | null; keywordMustContain: boolean
+  responseTimeThresholdMs: number | null; pausedUntil: string | null
 }
 export interface MonitorInput {
   name: string; kind: string; target: string | null; port: number | null
   intervalSec: number | null; graceSec: number | null; enabled: boolean; showOnStatusPage: boolean
+  keyword?: string | null; keywordMustContain?: boolean; responseTimeThresholdMs?: number | null
 }
 export interface MonitorHistory {
   uptimePct: number | null
@@ -82,7 +85,13 @@ export interface ServerListItem {
   guards: string[]
   lastSeenAt: string | null
   lastHeartbeatAt?: string | null
+  pausedUntil?: string | null
+  failedServices?: string[]
+  servicesCheckedAt?: string | null
+  containersJson?: string | null
+  containersCheckedAt?: string | null
 }
+export interface ContainerRow { name: string; image: string; state: string; restarts: number }
 
 export interface HostMetrics {
   ts: string
@@ -308,7 +317,7 @@ export interface SupportLicense {
 export interface AlertSettings { routes: AlertRoute[]; supportedChannels: string[] }
 export interface AlertContact { id: string; name: string; email: string; phone: string | null; telegramChatId: string | null }
 export interface OnCallPolicy { timeZone: string; quietStart: string | null; quietEnd: string | null;
-  primary: string[]; backup: string[]; escalationMinutes: number }
+  primary: string[]; backup: string[]; escalationMinutes: number; reminderMinutes?: number; reminderMax?: number }
 export interface OnCallSettings { policy: OnCallPolicy; contacts: AlertContact[]; configured: Record<string, boolean> }
 export interface AuditEntry { id: string; ts: string; actorType: string; actorId: string; verb: string; target: string }
 
@@ -459,6 +468,8 @@ export const api = {
   deleteMonitor: (id: string) => request<void>(`/api/monitors/${id}`, { method: 'DELETE' }),
   monitorHistory: (id: string) => request<MonitorHistory>(`/api/monitors/${id}/history`),
   regeneratePingToken: (id: string) => request<Monitor>(`/api/monitors/${id}/ping-token`, { method: 'POST' }),
+  pauseMonitor: (id: string, minutes: number) => request<Monitor>(`/api/monitors/${id}/pause`, { method: 'POST', body: JSON.stringify({ minutes }) }),
+  pauseServer: (id: string, minutes: number) => request<ServerListItem>(`/api/servers/${id}/pause`, { method: 'POST', body: JSON.stringify({ minutes }) }),
   statusPage: () => request<StatusPageSettings>('/api/status-page'),
   saveStatusPage: (input: { slug: string; title: string; enabled: boolean }) =>
     request<StatusPageSettings>('/api/status-page', { method: 'PUT', body: JSON.stringify(input) }),

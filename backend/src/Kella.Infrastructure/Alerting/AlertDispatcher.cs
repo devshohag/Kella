@@ -159,6 +159,28 @@ public sealed class AlertDeliveryWorker(IServiceScopeFactory scopes, ILogger<Ale
             foreach (var incident in missing) await router.RouteAsync(incident, ct);
 
             var policy = NotificationPolicy.Read(organization.Settings);
+            // Phase E reminders: unacknowledged critical/down incidents re-alert
+            // every ReminderMinutes, capped at ReminderMax, via the same channels.
+            if (policy.ReminderMax > 0)
+            {
+                var reminderDue = now.AddMinutes(-policy.ReminderMinutes);
+                var remind = await db.Incidents.Where(i => i.Status != IncidentStatus.Resolved &&
+                        i.AcknowledgedAt == null && i.Severity >= Severity.Critical &&
+                        i.ReminderCount < policy.ReminderMax &&
+                        (i.LastReminderAt ?? i.ReopenedAt ?? i.OpenedAt) <= reminderDue)
+                    .OrderBy(i => i.OpenedAt).Take(50).ToListAsync(ct);
+                foreach (var incident in remind)
+                {
+                    incident.ReminderCount++;
+                    incident.LastReminderAt = now;
+                    incident.UpdatedAt = now;
+                }
+                if (remind.Count > 0)
+                {
+                    await db.SaveChangesAsync(ct);
+                    foreach (var incident in remind) await router.RouteReminderAsync(incident, ct);
+                }
+            }
             if (policy.Backup.Length == 0) continue;
             var due = now.AddMinutes(-policy.EscalationMinutes);
             var incidents = await db.Incidents.AsNoTracking()

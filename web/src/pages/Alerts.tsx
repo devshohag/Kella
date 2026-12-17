@@ -49,8 +49,14 @@ function OnCall({ userId, edition }: { userId: string; edition: Edition | undefi
           <label>Escalate after (minutes) <input type="number" required min={1} max={1440}
             value={Number.isNaN(values.escalationMinutes) ? '' : values.escalationMinutes}
             onChange={e => setDraft({ ...values, escalationMinutes: e.target.valueAsNumber })} /></label>
+          <label>Remind every (minutes) <input type="number" min={5} max={1440}
+            value={values.reminderMinutes ?? 30}
+            onChange={e => setDraft({ ...values, reminderMinutes: e.target.valueAsNumber })} /></label>
+          <label>Max reminders <input type="number" min={0} max={20}
+            value={values.reminderMax ?? 5}
+            onChange={e => setDraft({ ...values, reminderMax: e.target.valueAsNumber })} /></label>
         </div>
-        <p className="cap">Critical and down incidents bypass quiet hours. Backup responders receive unacknowledged critical and down incidents after the escalation window.</p>
+        <p className="cap">Critical and down incidents bypass quiet hours. Backup responders receive unacknowledged critical and down incidents after the escalation window. Unacknowledged critical incidents also re-alert as reminders until acknowledged or the cap is reached.</p>
         <label>Primary responders<select multiple value={values.primary}
           onChange={e => setDraft({ ...values, primary: Array.from(e.target.selectedOptions, option => option.value) })}>
           {contacts.map(c => <option key={c.id} value={c.id} disabled={values.backup.includes(c.id)}>{c.name}</option>)}

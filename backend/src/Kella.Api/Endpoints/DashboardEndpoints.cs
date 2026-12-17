@@ -14,7 +14,9 @@ public sealed record OverviewDto(int ServersOnline, int ServersTotal, int Tenant
 public sealed record IncidentListItem(Guid Id, string Number, string Title, string Severity, string Status, DateTimeOffset OpenedAt, string Type,
     DateTimeOffset UpdatedAt, Guid? AssignedToId, DateTimeOffset? AcknowledgedAt);
 public sealed record ServerListItem(Guid Id, string Name, string? PublicIp, string Status, IReadOnlyList<string> Detected, IReadOnlyList<string> Guards, DateTimeOffset? LastSeenAt,
-    IReadOnlyDictionary<string, string>? Capabilities = null, DateTimeOffset? LastHeartbeatAt = null);
+    IReadOnlyDictionary<string, string>? Capabilities = null, DateTimeOffset? LastHeartbeatAt = null,
+    DateTimeOffset? PausedUntil = null, IReadOnlyList<string>? FailedServices = null,
+    DateTimeOffset? ServicesCheckedAt = null, string? ContainersJson = null, DateTimeOffset? ContainersCheckedAt = null);
 public sealed record EnrollmentKeyResponse(string Key, DateTimeOffset ExpiresAt, string InstallCommand, Guid Id);
 public sealed record PackageUpdateSummary(DateTimeOffset Ts, uint Total, uint Security);
 public sealed record FileChangeItem(Guid Id, DateTimeOffset Ts, string Path, string Change, string? PreviousMode, string? Mode);
@@ -73,12 +75,12 @@ public static class DashboardEndpoints
 
         g.MapGet("/servers", async (KellaDbContext db, CancellationToken ct) =>
             (await db.Servers.OrderBy(s => s.Name).ToListAsync(ct))
-                .Select(s => new ServerListItem(s.Id, s.Name, s.PublicIp, s.Status.ToString(), s.Detected, s.Guards, s.LastSeenAt, s.Capabilities, s.LastHeartbeatAt)));
+                .Select(s => ToServerItem(s)));
 
         g.MapGet("/servers/{id:guid}", async (Guid id, KellaDbContext db, CancellationToken ct) =>
         {
             var s = await db.Servers.FirstOrDefaultAsync(s => s.Id == id, ct);
-            return s is null ? Results.NotFound() : Results.Ok(new ServerListItem(s.Id, s.Name, s.PublicIp, s.Status.ToString(), s.Detected, s.Guards, s.LastSeenAt, s.Capabilities, s.LastHeartbeatAt));
+            return s is null ? Results.NotFound() : Results.Ok(ToServerItem(s));
         });
 
         g.MapGet("/servers/{id:guid}/metrics", async (Guid id, KellaDbContext db, CancellationToken ct) =>
@@ -173,6 +175,24 @@ public static class DashboardEndpoints
                 await Task.Delay(2000, ct);
             }
         });
+
+        g.MapGroup("").AddEndpointFilter<ResponderFilter>().MapPost("/servers/{id:guid}/pause",
+            async (Guid id, PauseInput input, KellaDbContext db, CancellationToken ct) =>
+            {
+                var server = await db.Servers.FirstOrDefaultAsync(x => x.Id == id, ct);
+                if (server is null) return Results.NotFound();
+                var minutes = input.Minutes ?? 60;
+                server.PausedUntil = minutes <= 0 ? null
+                    : DateTimeOffset.UtcNow.AddMinutes(Math.Min(minutes, 60 * 24 * 30));
+                server.UpdatedAt = DateTimeOffset.UtcNow;
+                db.AuditLog.Add(new AuditEntry
+                {
+                    OrganizationId = server.OrganizationId, ActorType = "user", ActorId = "dashboard",
+                    Verb = minutes <= 0 ? "server.resumed" : "server.paused", Target = $"server:{server.Id}",
+                });
+                await db.SaveChangesAsync(ct);
+                return Results.Ok(ToServerItem(server));
+            });
 
         var writes = g.MapGroup("").AddEndpointFilter<ResponderFilter>();
         writes.MapGet("/servers/enrollment-keys/{id:guid}/server", async (Guid id, KellaDbContext db, CancellationToken ct) =>
@@ -612,6 +632,10 @@ public static class DashboardEndpoints
             return null;
         }
     }
+
+    private static ServerListItem ToServerItem(Server s) => new(s.Id, s.Name, s.PublicIp,
+        s.Status.ToString(), s.Detected, s.Guards, s.LastSeenAt, s.Capabilities, s.LastHeartbeatAt,
+        s.PausedUntil, s.FailedServices, s.ServicesCheckedAt, s.ContainersJson, s.ContainersCheckedAt);
 
     private static IncidentListItem ToListItem(Incident i) =>
         new(i.Id, $"INC-{i.Number}", i.Title, i.Severity.ToString(), i.Status.ToString(), i.OpenedAt, i.Type,

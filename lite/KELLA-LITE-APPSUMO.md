@@ -62,6 +62,10 @@
 | F10 ✳ | **SSL আর ডোমেইনের মেয়াদ** — ৩০/৭/১ দিন আগে খবর | নতুন (worker-এ) |
 | F11 ✳ | **সাপ্তাহিক রিপোর্ট ইমেইলে** — "এই সপ্তাহে কতগুলো আক্রমণ ঠেকানো" | Phase 9 reports থেকে ছোট রূপ |
 | F12 ✳ | **AppSumo লাইসেন্স, নিজে সাইন আপ, প্ল্যানের সীমা** | নতুন (§৫) |
+| F13 ✳ | **Failed systemd service alert** — agent নিজে খুঁজে বের করে, incident `service.failed`, ঠিক হলে resolve | Phase E (2026-12-18) |
+| F14 ✳ | **Docker container down alert** — socket থাকলে zero-config, read-only, incident `container.down` | Phase E |
+| F15 ✳ | **Keyword + response-time uptime check** — পেজে keyword আছে কিনা, ধীর হলে alert, latency history | Phase E |
+| F16 ✳ | **Maintenance window + alert reminder** — monitor/server pause, ack না করলে ৩০ মিনিট পরপর re-alert (cap ৫) | Phase E |
 
 ### থাকবে না (মূল Kella-তে থাকবে; Lite-এ লুকানো)
 

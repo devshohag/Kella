@@ -28,6 +28,9 @@ only event summaries and IPs.
 | Alerts (Telegram/email/Slack/Discord/webhook) | ✓ | ✓ | ✓ |
 | Weekly report | ✓ | ✓ | ✓ + your logo |
 | Web attack analysis | — | ✓ | ✓ |
+| Failed systemd service + Docker container alerts | ✓ | ✓ | ✓ |
+| Keyword + response-time checks | ✓ | ✓ | ✓ |
+| Maintenance windows + alert reminders | ✓ | ✓ | ✓ |
 
 ## FAQ answers
 - **OS?** Ubuntu 22.04/24.04, Debian 12. Windows/mail/voice/Kubernetes are

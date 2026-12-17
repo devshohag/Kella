@@ -85,6 +85,8 @@ public static class DependencyInjection
         services.AddSingleton<IRule, DatabaseRule>();
         services.AddSingleton<IRule, InfrastructureRule>();
         services.AddSingleton<IRule, ServiceAvailabilityRule>();
+        services.AddSingleton<IRule, ServiceFailedRule>();
+        services.AddSingleton<IRule, ContainerDownRule>();
         services.AddSingleton<IRule, MailBruteForceIpRule>();
         services.AddSingleton<IRule, MailBruteForceAccountRule>();
         services.AddSingleton<IRule, MailFilterHealthRule>();

@@ -61,6 +61,14 @@ public sealed class Server : Entity, IOrgScoped
     public List<string> Detected { get; set; } = [];
     public List<string> Guards { get; set; } = [];
     public Dictionary<string, string> Capabilities { get; set; } = [];
+    /// <summary>Maintenance window (Phase E): while in the future, no new incidents/alerts for this server.</summary>
+    public DateTimeOffset? PausedUntil { get; set; }
+    /// <summary>systemd units currently in failed state, from the agent snapshot (Phase E).</summary>
+    public List<string> FailedServices { get; set; } = [];
+    public DateTimeOffset? ServicesCheckedAt { get; set; }
+    /// <summary>JSON array of {name,image,state,restarts} from the agent Docker snapshot (Phase E).</summary>
+    public string ContainersJson { get; set; } = "[]";
+    public DateTimeOffset? ContainersCheckedAt { get; set; }
 }
 
 public sealed class EnrollmentKey : Entity, IOrgScoped
@@ -143,6 +151,9 @@ public sealed class Incident : Entity, IOrgScoped
     public string? AcknowledgedBy { get; set; }
     public Guid? AssignedToId { get; set; }
     public DateTimeOffset? ReopenedAt { get; set; }
+    /// <summary>Unacknowledged-critical reminders sent so far (Phase E).</summary>
+    public int ReminderCount { get; set; }
+    public DateTimeOffset? LastReminderAt { get; set; }
     public string? AiAnalysisJson { get; set; }
 }
 
@@ -405,6 +416,13 @@ public sealed class UptimeMonitor : Entity, IOrgScoped
     public int GraceSec { get; set; } = 300;
     public bool Enabled { get; set; } = true;
     public bool ShowOnStatusPage { get; set; } = true;
+    /// <summary>Optional keyword check for HTTP monitors (Phase E).</summary>
+    public string? Keyword { get; set; }
+    public bool KeywordMustContain { get; set; } = true;
+    /// <summary>Fail the check when slower than this (Phase E).</summary>
+    public int? ResponseTimeThresholdMs { get; set; }
+    /// <summary>Maintenance window: while in the future, checks record but never alert.</summary>
+    public DateTimeOffset? PausedUntil { get; set; }
     public MonitorStatus Status { get; set; } = MonitorStatus.Unknown;
     public int ConsecutiveFailures { get; set; }
     public DateTimeOffset? LastCheckedAt { get; set; }

@@ -1,7 +1,7 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { api, timeAgo, type EnrollmentKey, type ServerListItem } from '../api'
+import { api, timeAgo, type ContainerRow, type EnrollmentKey, type ServerListItem } from '../api'
 import { ServerMetrics } from './ServerMetrics'
 import { ServerFileChanges } from './ServerFileChanges'
 import styles from './Servers.module.css'
@@ -53,6 +53,46 @@ function ServerDiagnostics({ server }: { server: ServerListItem }) {
     {result.error && <p role="alert">{result.error.message}</p>}
     {run.data && <p role="status">{result.data?.status ?? 'Queued'}{result.data?.output && ` · ${result.data.output}`}</p>}
   </details>
+}
+
+function ServerHealth({ server }: { server: ServerListItem }) {
+  const queryClient = useQueryClient()
+  const pause = useMutation({
+    mutationFn: (minutes: number) => api.pauseServer(server.id, minutes),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['servers'] }),
+  })
+  let containers: ContainerRow[] = []
+  try { containers = JSON.parse(server.containersJson ?? '[]') as ContainerRow[] } catch { containers = [] }
+  const [now] = useState(() => Date.now())
+  const paused = server.pausedUntil && new Date(server.pausedUntil).getTime() > now
+  return (
+    <div style={{ marginTop: 8 }}>
+      {server.servicesCheckedAt && (
+        <div className="cap">
+          Services: {server.failedServices?.length
+            ? <span className="pill crit">failed: {server.failedServices.join(', ')}</span>
+            : <span className="pill ok">no failed services</span>}
+        </div>
+      )}
+      {server.containersCheckedAt && containers.length > 0 && (
+        <div className="cap" style={{ marginTop: 4 }}>
+          Containers: {containers.map(c => (
+            <span key={c.name} className={`pill ${c.state === 'running' ? 'ok' : 'crit'}`}
+              title={`${c.image} · restarts ${c.restarts}`} style={{ marginRight: 4 }}>
+              {c.name} · {c.state}
+            </span>
+          ))}
+        </div>
+      )}
+      <div style={{ marginTop: 6 }}>
+        {paused
+          ? <><span className="pill warn">maintenance until {new Date(server.pausedUntil!).toLocaleString()}</span>{' '}
+            <button className="btn" disabled={pause.isPending} onClick={() => pause.mutate(0)}>End maintenance</button></>
+          : <button className="btn" disabled={pause.isPending} onClick={() => pause.mutate(60)}>Maintenance 1h</button>}
+        {pause.error && <p role="alert">{pause.error.message}</p>}
+      </div>
+    </div>
+  )
 }
 
 function buildSteps(server: ServerListItem | null): Step[] {
@@ -203,6 +243,7 @@ export function Servers() {
                   <td><b style={{ fontWeight: 500 }}>{s.name}</b><div className="cap mono">{s.publicIp ?? '—'}</div>
                     <ServerMetrics serverId={s.id} /><ServerFileChanges serverId={s.id} />
                     {s.capabilities?.['platform.windows'] === 'available' && <WindowsActivity serverId={s.id} />}
+                    <ServerHealth server={s} />
                     <Link to={`/incidents?serverId=${encodeURIComponent(s.id)}`}>View incidents</Link></td>
                   <td>{s.detected.map((d) => <span key={d} className="chip">{d}</span>)}
                     {s.capabilities && Object.keys(s.capabilities).length > 0 && <details>

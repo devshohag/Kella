@@ -9,7 +9,9 @@ using Microsoft.EntityFrameworkCore;
 namespace Kella.Api.Endpoints;
 
 public sealed record MonitorInput(string Name, string Kind, string? Target, int? Port,
-    int? IntervalSec, int? GraceSec, bool? Enabled, bool? ShowOnStatusPage);
+    int? IntervalSec, int? GraceSec, bool? Enabled, bool? ShowOnStatusPage,
+    string? Keyword = null, bool? KeywordMustContain = null, int? ResponseTimeThresholdMs = null);
+public sealed record PauseInput(int? Minutes);
 public sealed record StatusPageInput(string Slug, string? Title, bool Enabled);
 
 /// <summary>
@@ -70,6 +72,9 @@ public static partial class MonitorEndpoints
             monitor.GraceSec = updated.GraceSec;
             monitor.Enabled = updated.Enabled;
             monitor.ShowOnStatusPage = updated.ShowOnStatusPage;
+            monitor.Keyword = updated.Keyword;
+            monitor.KeywordMustContain = updated.KeywordMustContain;
+            monitor.ResponseTimeThresholdMs = updated.ResponseTimeThresholdMs;
             monitor.UpdatedAt = DateTimeOffset.UtcNow;
             Audit(db, monitor.OrganizationId, "monitor.updated", monitor.Id);
             await db.SaveChangesAsync(ct);
@@ -97,6 +102,19 @@ public static partial class MonitorEndpoints
             monitor.PingTokenHash = Tokens.Hash(token);
             await db.SaveChangesAsync(ct);
             return Results.Ok(ToDto(monitor, token));
+        });
+
+        write.MapPost("/{id:guid}/pause", async (Guid id, PauseInput input, KellaDbContext db, CancellationToken ct) =>
+        {
+            var monitor = await db.Monitors.FirstOrDefaultAsync(m => m.Id == id, ct);
+            if (monitor is null) return Results.NotFound();
+            var minutes = input.Minutes ?? 60;
+            monitor.PausedUntil = minutes <= 0 ? null
+                : DateTimeOffset.UtcNow.AddMinutes(Math.Min(minutes, 60 * 24 * 30));
+            monitor.UpdatedAt = DateTimeOffset.UtcNow;
+            Audit(db, monitor.OrganizationId, minutes <= 0 ? "monitor.resumed" : "monitor.paused", monitor.Id);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(ToDto(monitor, null));
         });
 
         g.MapGet("/{id:guid}/history", async (Guid id, KellaDbContext db, CancellationToken ct) =>
@@ -250,6 +268,9 @@ public static partial class MonitorEndpoints
             GraceSec = Math.Clamp(input.GraceSec ?? 300, 0, 86400),
             Enabled = input.Enabled ?? true,
             ShowOnStatusPage = input.ShowOnStatusPage ?? true,
+            Keyword = string.IsNullOrWhiteSpace(input.Keyword) ? null : input.Keyword.Trim()[..Math.Min(200, input.Keyword.Trim().Length)],
+            KeywordMustContain = input.KeywordMustContain ?? true,
+            ResponseTimeThresholdMs = input.ResponseTimeThresholdMs is { } t ? Math.Clamp(t, 100, 60000) : null,
         }, null);
     }
 
@@ -264,6 +285,8 @@ public static partial class MonitorEndpoints
         lastFailureAt = m.LastFailureAt, lastPingAt = m.LastPingAt,
         lastLatencyMs = m.LastLatencyMs, lastStatusCode = m.LastStatusCode, lastError = m.LastError,
         sslExpiresAt = m.SslExpiresAt, domainExpiresAt = m.DomainExpiresAt,
+        keyword = m.Keyword, keywordMustContain = m.KeywordMustContain,
+        responseTimeThresholdMs = m.ResponseTimeThresholdMs, pausedUntil = m.PausedUntil,
         pingUrl = pingToken is null ? null : $"/api/heartbeat/{pingToken}",
     };
 

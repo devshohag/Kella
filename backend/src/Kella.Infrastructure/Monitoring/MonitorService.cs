@@ -63,6 +63,8 @@ public sealed class MonitorService(
         var monitors = await db.Monitors.Where(m => m.Enabled).OrderBy(m => m.Id).ToListAsync(ct);
         foreach (var monitor in monitors)
         {
+            // Maintenance window (Phase E): paused monitors never alert.
+            if (monitor.PausedUntil is { } pausedUntil && pausedUntil > now) continue;
             if (monitor.Kind == MonitorKind.Heartbeat)
             {
                 await CheckHeartbeatAsync(scope, db, monitor, now, ct);
@@ -71,7 +73,7 @@ public sealed class MonitorService(
             if (monitor.LastCheckedAt is { } last && last.AddSeconds(monitor.IntervalSec) > now) continue;
             var result = monitor.Kind == MonitorKind.Tcp
                 ? await CheckTcpAsync(monitor.Target, monitor.Port ?? 443, ct)
-                : await CheckHttpAsync(monitor.Target, ct);
+                : await CheckHttpAsync(monitor.Target, ct, monitor.Keyword, monitor.KeywordMustContain, monitor.ResponseTimeThresholdMs);
             await ApplyResultAsync(scope, db, monitor, result, now, ct);
         }
         // History is bounded: keep 90 days of check rows.
@@ -183,7 +185,8 @@ public sealed class MonitorService(
         _ => monitor.Target,
     };
 
-    public async Task<MonitorCheckResult> CheckHttpAsync(string url, CancellationToken ct)
+    public async Task<MonitorCheckResult> CheckHttpAsync(string url, CancellationToken ct,
+        string? keyword = null, bool keywordMustContain = true, int? responseTimeThresholdMs = null)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
             uri.Scheme is not ("http" or "https") || uri.UserInfo.Length > 0)
@@ -194,11 +197,34 @@ public sealed class MonitorService(
         try
         {
             using var response = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
-            sw.Stop();
             var code = (int)response.StatusCode;
-            return code is >= 200 and < 400
-                ? new(true, (int)sw.ElapsedMilliseconds, code, null)
-                : new(false, (int)sw.ElapsedMilliseconds, code, $"HTTP {code}");
+            string? body = null;
+            if (!string.IsNullOrEmpty(keyword) && code is >= 200 and < 400)
+            {
+                // Bounded read: keyword must appear in the first 256 KB.
+                await using var stream = await response.Content.ReadAsStreamAsync(ct);
+                var buffer = new byte[256 * 1024];
+                var read = 0;
+                int n;
+                while (read < buffer.Length && (n = await stream.ReadAsync(buffer.AsMemory(read), ct)) > 0)
+                    read += n;
+                body = System.Text.Encoding.UTF8.GetString(buffer, 0, read);
+            }
+            sw.Stop();
+            var latency = (int)sw.ElapsedMilliseconds;
+            if (code is < 200 or >= 400)
+                return new(false, latency, code, $"HTTP {code}");
+            if (body is not null && keyword is not null)
+            {
+                var found = body.Contains(keyword, StringComparison.OrdinalIgnoreCase);
+                if (keywordMustContain && !found)
+                    return new(false, latency, code, $"Keyword not found: \"{keyword}\"");
+                if (!keywordMustContain && found)
+                    return new(false, latency, code, $"Forbidden keyword found: \"{keyword}\"");
+            }
+            if (responseTimeThresholdMs is { } threshold && latency > threshold)
+                return new(false, latency, code, $"Slow response: {latency} ms (limit {threshold} ms)");
+            return new(true, latency, code, null);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {

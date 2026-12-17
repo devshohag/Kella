@@ -874,7 +874,13 @@ namespace Kella.Infrastructure.Migrations
                     b.Property<Guid?>("WorkspaceId")
                         .HasColumnType("uuid");
 
-                    b.HasKey("Id");
+                                        b.Property<DateTimeOffset?>("LastReminderAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("ReminderCount")
+                        .HasColumnType("integer");
+
+b.HasKey("Id");
 
                     b.HasIndex("OrganizationId", "Number")
                         .IsUnique();
@@ -1464,7 +1470,24 @@ namespace Kella.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.HasKey("Id");
+                                        b.PrimitiveCollection<string>("FailedServices")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("ContainersJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTimeOffset?>("ContainersCheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("PausedUntil")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("ServicesCheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+b.HasKey("Id");
 
                     b.HasIndex("KeyHash");
 
@@ -1647,7 +1670,19 @@ namespace Kella.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.HasKey("Id");
+                                        b.Property<string>("Keyword")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("KeywordMustContain")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset?>("PausedUntil")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("ResponseTimeThresholdMs")
+                        .HasColumnType("integer");
+
+b.HasKey("Id");
 
                     b.HasIndex("PingTokenHash")
                         .IsUnique();

@@ -110,6 +110,7 @@ func (a *Agent) startPlatform(start func(func(context.Context))) {
 	if len(a.cfg.MonitoredServices) > 0 {
 		start(a.serviceLoop)
 	}
+	start(a.healthLoop)
 	if collect.HasPackageUpdateSource() {
 		start(a.packageUpdatesLoop)
 	}

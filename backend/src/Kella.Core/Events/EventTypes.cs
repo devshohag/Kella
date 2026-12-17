@@ -10,6 +10,12 @@ public static class EventTypes
     public const string ServiceDown = "server.service_down";
     public const string ServiceUp = "server.service_up";
     public const string PackageUpdates = "server.package_updates";
+    public const string ServiceFailed = "server.service_failed";
+    public const string ServiceRecovered = "server.service_recovered";
+    public const string ServicesSnapshot = "server.services_snapshot";
+    public const string ContainersSnapshot = "server.containers_snapshot";
+    public const string ContainerDown = "container.down";
+    public const string ContainerUp = "container.up";
     public const string WindowsRdpFailed = "server.windows_rdp_failed";
     public const string WindowsRdpSucceeded = "server.windows_rdp_succeeded";
     public const string WindowsActivity = "server.windows_activity";

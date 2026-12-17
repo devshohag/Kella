@@ -66,6 +66,9 @@ public sealed class RuleEngineService(
                 : null;
             if (login is { } loginEvidence) evt.Attrs["country"] = loginEvidence.Country;
             RuleMatch? outboundSpike = null;
+            // Maintenance window (Phase E): paused server opens no new incidents.
+            var pausedServer = evt.ServerId != Guid.Empty && await db.Servers.AsNoTracking()
+                .AnyAsync(s => s.Id == evt.ServerId && s.PausedUntil != null && s.PausedUntil > DateTimeOffset.UtcNow, ct);
             foreach (var rule in _rules.Where(r => r.EventTypes.Contains(evt.Type)))
             {
                 if (organization is null || organization.DisabledAt.HasValue) break;
@@ -84,6 +87,7 @@ public sealed class RuleEngineService(
                     _ => Evaluate(rule, evt, organization)
                 };
                 if (match is null) continue;
+                if (pausedServer && !match.IsRecovery) continue;
                 if (rule is MailOutboundSpikeRule) outboundSpike = match;
                 if (mode == RulePolicy.Disabled) continue;
                 if (mode == RulePolicy.AlertOnly) match = match with { Actions = [] };

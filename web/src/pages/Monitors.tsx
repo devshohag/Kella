@@ -18,6 +18,19 @@ function History({ id }: { id: string }) {
             style={{ width: 6, height: 18, borderRadius: 2, background: c.ok ? 'var(--ok, #2e9e5b)' : 'var(--crit, #d33)' }} />
         ))}
       </div>
+      <div className="cap" style={{ marginTop: 10 }}>
+        Response time (last {checks.length} checks)
+        {checks.some(c => c.latencyMs !== null) &&
+          ` · avg ${Math.round(checks.reduce((a, c) => a + (c.latencyMs ?? 0), 0) / Math.max(1, checks.filter(c => c.latencyMs !== null).length))} ms`}
+      </div>
+      <div aria-hidden="true" style={{ display: 'flex', gap: 2, marginTop: 6, alignItems: 'flex-end', height: 44 }}>
+        {checks.map((c, i) => {
+          const max = Math.max(100, ...checks.map(x => x.latencyMs ?? 0))
+          const h = c.latencyMs === null ? 3 : Math.max(3, Math.round(42 * c.latencyMs / max))
+          return <span key={i} title={`${new Date(c.ts).toLocaleString()} ${c.latencyMs ?? '—'} ms`}
+            style={{ width: 6, height: h, borderRadius: 2, background: c.ok ? 'var(--accent, #2f5bea)' : 'var(--crit, #d33)' }} />
+        })}
+      </div>
     </div>
   )
 }
@@ -25,6 +38,7 @@ function History({ id }: { id: string }) {
 function MonitorRow({ monitor }: { monitor: Monitor }) {
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
+  const [now] = useState(() => Date.now())
   const [pingUrl, setPingUrl] = useState<string | null>(monitor.pingUrl)
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['monitors'] })
   const remove = useMutation({ mutationFn: () => api.deleteMonitor(monitor.id), onSuccess: invalidate })
@@ -34,6 +48,10 @@ function MonitorRow({ monitor }: { monitor: Monitor }) {
       intervalSec: monitor.intervalSec, graceSec: monitor.graceSec,
       enabled: !monitor.enabled, showOnStatusPage: monitor.showOnStatusPage,
     }),
+    onSuccess: invalidate,
+  })
+  const maintenance = useMutation({
+    mutationFn: (minutes: number) => api.pauseMonitor(monitor.id, minutes),
     onSuccess: invalidate,
   })
   const regenerate = useMutation({
@@ -51,12 +69,18 @@ function MonitorRow({ monitor }: { monitor: Monitor }) {
           {monitor.kind === 'heartbeat' ? `heartbeat every ${monitor.intervalSec}s + ${monitor.graceSec}s grace`
             : `${monitor.target}${monitor.port ? `:${monitor.port}` : ''} · every ${monitor.intervalSec}s`}
           {expiry('SSL', monitor.sslExpiresAt)}{expiry('Domain', monitor.domainExpiresAt)}
+          {monitor.keyword && <span> · keyword {monitor.keywordMustContain ? 'must contain' : 'must not contain'} “{monitor.keyword}”</span>}
+          {monitor.responseTimeThresholdMs && <span> · slow over {monitor.responseTimeThresholdMs} ms</span>}
+          {monitor.pausedUntil && new Date(monitor.pausedUntil).getTime() > now &&
+            <span> · maintenance until {new Date(monitor.pausedUntil).toLocaleString()}</span>}
         </div>
         {pingUrl && <div className="cap">Ping URL: <code>{window.location.origin}{pingUrl}</code></div>}
         {open && <History id={monitor.id} />}
       </td>
       <td><span className={`pill ${monitor.status === 'up' ? 'ok' : monitor.status === 'down' ? 'crit' : ''}`}>
-        {monitor.enabled ? monitor.status : 'paused'}</span></td>
+        {!monitor.enabled ? 'paused'
+          : monitor.pausedUntil && new Date(monitor.pausedUntil).getTime() > now ? 'maintenance'
+          : monitor.status}</span></td>
       <td className="cap">
         {monitor.lastCheckedAt ? timeAgo(monitor.lastCheckedAt) : 'never'}
         {monitor.lastLatencyMs !== null && ` · ${monitor.lastLatencyMs} ms`}
@@ -64,7 +88,10 @@ function MonitorRow({ monitor }: { monitor: Monitor }) {
       </td>
       <td><div className="actions">
         <button className="btn" onClick={() => setOpen(!open)}>{open ? 'Hide history' : 'History'}</button><button className="btn" disabled={toggle.isPending} onClick={() => toggle.mutate()}>
-          {monitor.enabled ? 'Pause' : 'Resume'}</button>{monitor.kind === 'heartbeat' && (
+          {monitor.enabled ? 'Disable' : 'Enable'}</button>
+        {monitor.pausedUntil && new Date(monitor.pausedUntil).getTime() > now
+          ? <button className="btn" disabled={maintenance.isPending} onClick={() => maintenance.mutate(0)}>End maintenance</button>
+          : <button className="btn" disabled={maintenance.isPending} onClick={() => maintenance.mutate(60)}>Maintenance 1h</button>}{monitor.kind === 'heartbeat' && (
           <button className="btn" disabled={regenerate.isPending} onClick={() => regenerate.mutate()}>New ping URL</button>
         )}<button className="btn danger" disabled={remove.isPending}
           onClick={() => { if (confirm(`Delete monitor ${monitor.name}?`)) remove.mutate() }}>Delete</button></div>
@@ -114,12 +141,17 @@ export function Monitors() {
   const [target, setTarget] = useState('')
   const [port, setPort] = useState('443')
   const [interval, setIntervalSec] = useState('300')
+  const [keyword, setKeyword] = useState('')
+  const [keywordMustContain, setKeywordMustContain] = useState(true)
+  const [threshold, setThreshold] = useState('')
   const [created, setCreated] = useState<Monitor | null>(null)
   const create = useMutation({
     mutationFn: () => api.createMonitor({
       name, kind, target: kind === 'heartbeat' ? null : target,
       port: kind === 'tcp' ? Number(port) : null,
       intervalSec: Number(interval), graceSec: 300, enabled: true, showOnStatusPage: true,
+      keyword: kind === 'http' && keyword ? keyword : null, keywordMustContain,
+      responseTimeThresholdMs: kind === 'http' && threshold ? Number(threshold) : null,
     }),
     onSuccess: (m) => {
       setCreated(m); setName(''); setTarget('')
@@ -148,6 +180,16 @@ export function Monitors() {
           )}
           {kind === 'tcp' && <label className="field narrow">Port <input value={port} onChange={e => setPort(e.target.value)} size={6} /></label>}
           <label className="field narrow">Every (seconds) <input value={interval} onChange={e => setIntervalSec(e.target.value)} size={8} /></label>
+          {kind === 'http' && <>
+            <label className="field">Keyword (optional) <input value={keyword} onChange={e => setKeyword(e.target.value)} placeholder="e.g. Add to cart" /></label>
+            <label className="field">Keyword rule <select value={keywordMustContain ? 'contains' : 'not-contains'}
+              onChange={e => setKeywordMustContain(e.target.value === 'contains')}>
+              <option value="contains">Page must contain it</option>
+              <option value="not-contains">Page must not contain it</option>
+            </select></label>
+            <label className="field narrow">Slow over (ms, optional) <input value={threshold} inputMode="numeric"
+              onChange={e => setThreshold(e.target.value)} placeholder="2000" size={8} /></label>
+          </>}
           <button className="btn primary" disabled={create.isPending || !name || (kind !== 'heartbeat' && !target)}
             onClick={() => create.mutate()}>Add monitor</button>
         </div>

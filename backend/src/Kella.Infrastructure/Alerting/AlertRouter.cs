@@ -21,6 +21,15 @@ public sealed class AlertRouter(KellaDbContext db, OrgContext org, IEnumerable<I
 
     public Task RouteAsync(Incident incident, CancellationToken ct) => RouteAsync(incident, false, ct);
 
+    /// <summary>Phase E reminder: re-alert an unacknowledged critical incident, bypassing dedup.</summary>
+    public async Task RouteReminderAsync(Incident incident, CancellationToken ct)
+    {
+        if (incident.OrganizationId != org.OrganizationId) return;
+        var deliveries = await PlanAsync(incident.Id, incident.OrganizationId, false, ct, reminder: true);
+        foreach (var id in deliveries)
+            await dispatcher.DispatchAsync(id, DateTimeOffset.UtcNow, ct);
+    }
+
     public async Task RouteAsync(Incident incident, bool escalation, CancellationToken ct)
     {
         if (incident.OrganizationId != org.OrganizationId) return;
@@ -29,7 +38,7 @@ public sealed class AlertRouter(KellaDbContext db, OrgContext org, IEnumerable<I
             await dispatcher.DispatchAsync(id, DateTimeOffset.UtcNow, ct);
     }
 
-    private async Task<List<Guid>> PlanAsync(Guid id, Guid organizationId, bool escalation, CancellationToken ct)
+    private async Task<List<Guid>> PlanAsync(Guid id, Guid organizationId, bool escalation, CancellationToken ct, bool reminder = false)
     {
         await using var transaction = await IpActionGate.LockDeliveryAsync(db, organizationId, ct);
         var organization = await db.Organizations.AsNoTracking().SingleOrDefaultAsync(o => o.Id == organizationId && o.DisabledAt == null, ct);
@@ -56,7 +65,7 @@ public sealed class AlertRouter(KellaDbContext db, OrgContext org, IEnumerable<I
             (incident.ReopenedAt is null || d.CreatedAt >= incident.ReopenedAt)).ToList();
         if (escalation && generation.Count > 0) return [];
         if (recovery && generation.Any(d => d.Severity == Severity.Info)) return [];
-        if (!recovery && generation.Count > 0 && incident.Severity <= generation.Max(d => d.Severity ?? Severity.Info))
+        if (!reminder && !recovery && generation.Count > 0 && incident.Severity <= generation.Max(d => d.Severity ?? Severity.Info))
         {
             var announced = generation.SelectMany(d => d.ActionIds).ToHashSet();
             if (actionIds.All(announced.Contains)) return [];
@@ -76,6 +85,7 @@ public sealed class AlertRouter(KellaDbContext db, OrgContext org, IEnumerable<I
         var body = incident.Summary + (server is null ? "" : $"\nServer: {server.Name} ({server.PublicIp ?? server.Hostname})");
         var title = recovery ? $"Server {server?.Name ?? "reporting agent"} resumed reporting" : incident.Title;
         if (escalation) title = "Escalation: " + title;
+        if (reminder) title = "Reminder: " + title;
         var message = new AlertMessage(id, incident.Number, recovery ? Severity.Info : incident.Severity, title, body,
             actions.Take(8).Select(a => a.Label ?? a.Kind).ToList());
 
