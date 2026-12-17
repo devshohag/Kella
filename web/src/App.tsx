@@ -5,6 +5,7 @@ import { Layout } from './components/Layout'
 import { RequireAuth } from './components/RequireAuth'
 import { IncidentDetail, Incidents } from './pages/Incidents'
 import { Login } from './pages/Login'
+import { Signup } from './pages/Signup'
 import { Overview } from './pages/Overview'
 import { Servers } from './pages/Servers'
 import { Soon } from './pages/Soon'
@@ -37,6 +38,7 @@ export default function App() {
     <Routes>
       <Route index element={<Landing />} />
       <Route path="login" element={<Login />} />
+      <Route path="signup" element={<Signup />} />
       <Route path="status/:slug" element={<PublicStatusRoute />} />
       <Route
         element={

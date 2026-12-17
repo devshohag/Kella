@@ -182,9 +182,9 @@ public static class GuardEndpoints
         g.MapGet("/settings/alerts", async (KellaDbContext db, CancellationToken ct) =>
         {
             var saved = await db.AlertRoutes.AsNoTracking().ToListAsync(ct);
-            string[] Defaults(Severity severity) => severity switch { Severity.Info => ["dashboard"], Severity.Warning => ["dashboard", "telegram"], Severity.Critical => ["dashboard", "telegram", "email", "whatsapp"], _ => ["dashboard", "telegram", "email", "whatsapp", "voice"] };
+            string[] Defaults(Severity severity) => severity switch { Severity.Info => ["dashboard"], Severity.Warning => ["dashboard", "telegram", "slack", "discord", "webhook"], Severity.Critical => ["dashboard", "telegram", "email", "whatsapp", "slack", "discord", "webhook"], _ => ["dashboard", "telegram", "email", "whatsapp", "voice", "slack", "discord", "webhook"] };
             var routes = Enum.GetValues<Severity>().Select(s => new AlertRouteInput(s.ToString(), saved.FirstOrDefault(r => r.Severity == s)?.Channels ?? Defaults(s).ToList()));
-            return Results.Ok(new { routes, supportedChannels = new[] { "dashboard", "telegram", "email", "whatsapp", "voice" } });
+            return Results.Ok(new { routes, supportedChannels = new[] { "dashboard", "telegram", "email", "whatsapp", "voice", "slack", "discord", "webhook" } });
         });
         var admin = g.MapGroup("").AddEndpointFilter<AdminFilter>();
         admin.MapGroup("").RequireAuthorization().MapNotificationSettings();

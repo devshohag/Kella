@@ -23,3 +23,4 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON graph.graph_nodes, graph.graph_edges, gr
 COMMIT;
 GRANT SELECT, INSERT, UPDATE, DELETE ON plan_limits TO kella_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON monitors, monitor_checks, status_pages TO kella_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON appsumo_licenses, appsumo_events, org_alert_channels TO kella_runtime;

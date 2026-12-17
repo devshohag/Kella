@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 namespace Kella.Infrastructure.Reports;
 
 public sealed class ReportSummaryWorker(IServiceScopeFactory scopes, SmtpNotification smtp,
+    Microsoft.Extensions.Configuration.IConfiguration config,
     ILogger<ReportSummaryWorker> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
@@ -33,15 +34,21 @@ public sealed class ReportSummaryWorker(IServiceScopeFactory scopes, SmtpNotific
         foreach (var organization in organizations)
         {
             var schedule = SummarySchedule.Read(organization);
-            if ((!schedule.Weekly && !schedule.Daily) || schedule.Recipients.Length == 0) continue;
+            // Lite (L8): the weekly "attacks stopped" report is on by default
+            // for owners/admins unless the organization configured its own schedule.
+            var liteDefault = string.Equals(config["Kella:Edition"], "Lite", StringComparison.OrdinalIgnoreCase) &&
+                              schedule.Recipients.Length == 0;
+            if (liteDefault) schedule = schedule with { Weekly = true };
+            if ((!schedule.Weekly && !schedule.Daily) || (schedule.Recipients.Length == 0 && !liteDefault)) continue;
             var timeZoneId = NotificationPolicy.Read(organization.Settings).TimeZone;
             if (!TimeZoneInfo.TryFindSystemTimeZoneById(timeZoneId, out var zone)) continue;
             using var scope = scopes.CreateScope();
             scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organization.Id);
             var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
             var reports = scope.ServiceProvider.GetRequiredService<OperationalReports>();
-            var recipients = await db.Users.AsNoTracking().Where(u => schedule.Recipients.Contains(u.Id) &&
-                u.Role != UserRole.Viewer && u.WorkspaceAccessId == null && u.TenantAccessId == null).ToListAsync(ct);
+            var recipients = await db.Users.AsNoTracking().Where(u =>
+                (liteDefault ? u.Role == UserRole.Owner || u.Role == UserRole.Admin : schedule.Recipients.Contains(u.Id)) &&
+                u.WorkspaceAccessId == null && u.TenantAccessId == null).ToListAsync(ct);
             foreach (var period in schedule.Due(now, zone))
             {
                 var known = await db.ReportSummaryDeliveries.AsNoTracking().Where(d => d.PeriodKey == period.Key)
@@ -56,7 +63,10 @@ public sealed class ReportSummaryWorker(IServiceScopeFactory scopes, SmtpNotific
                     db.ReportSummaryDeliveries.Add(new ReportSummaryDelivery
                     {
                         OrganizationId = organization.Id, RecipientId = target.Id, RecipientEmail = target.Email,
-                        PeriodKey = period.Key, Subject = $"Kella operational summary {period.Key}",
+                        PeriodKey = period.Key,
+                        Subject = period.Key.StartsWith("weekly:", StringComparison.Ordinal)
+                            ? $"Kella weekly report: attacks stopped {period.Key[7..]}"
+                            : $"Kella operational summary {period.Key}",
                         Body = body, NextAttemptAt = now,
                     });
                 try { await db.SaveChangesAsync(ct); }
@@ -113,6 +123,9 @@ public sealed class ReportSummaryWorker(IServiceScopeFactory scopes, SmtpNotific
         var text = new StringBuilder();
         text.AppendLine($"UTC period {report.Range.From:u} to {report.Range.To:u}");
         text.AppendLine($"Incidents {report.Incidents.Count} · findings {report.Findings.Count} · actions {report.Actions.Count} · health observations {report.Health.Count}");
+        var stopped = report.Actions.Count(a => a.Outcome == "Succeeded" &&
+            a.Kind is "block_ip" or "hold_sender");
+        text.AppendLine($"Attacks stopped this period: {stopped}");
         foreach (var row in report.Incidents.Take(20))
             text.AppendLine($"INC-{row.Number} {row.Severity} {row.Status} {row.Type}");
         if (report.Truncated) text.AppendLine("Result limit reached. Run a shorter report in the dashboard.");

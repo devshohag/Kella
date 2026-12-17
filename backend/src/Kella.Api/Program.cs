@@ -231,6 +231,30 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
+// Lite refund grace (L6): a deactivated license makes the dashboard read-only
+// immediately; agent events keep flowing for 7 days (checked at ingest).
+app.Use(async (ctx, next) =>
+{
+    var mutation = ctx.Request.Path.StartsWithSegments("/api") &&
+        !HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method) &&
+        !HttpMethods.IsOptions(ctx.Request.Method) &&
+        !ctx.Request.Path.StartsWithSegments("/api/auth") &&
+        !ctx.Request.Path.StartsWithSegments("/api/appsumo") &&
+        !ctx.Request.Path.StartsWithSegments("/api/agent");
+    if (mutation && ctx.User.Identity?.IsAuthenticated == true &&
+        Guid.TryParse(ctx.User.FindFirst("org")?.Value, out var orgId))
+    {
+        var licenses = ctx.RequestServices.GetRequiredService<Kella.Infrastructure.Licensing.AppSumoLicenseService>();
+        if (await licenses.DeactivatedLicenseAsync(orgId, ctx.RequestAborted) is not null)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await ctx.Response.WriteAsJsonAsync(new { error = "license_inactive", message = "This license was deactivated. The dashboard is read-only during the grace period." });
+            return;
+        }
+    }
+    await next();
+});
+
 if (devBypass)
 {
     app.UseDevOrg();
@@ -240,6 +264,7 @@ if (devBypass)
 }
 
 app.MapEditionEndpoints(edition);
+app.MapAppSumoEndpoints();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapAuthEndpoints();
 app.MapAgentEndpoints();

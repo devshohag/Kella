@@ -19,6 +19,11 @@ public static class DependencyInjection
         services.AddScoped<IOrgContext>(sp => sp.GetRequiredService<OrgContext>());
         services.AddScoped<Ai.IncidentContextBuilder>();
         services.AddScoped<PlanLimitService>();
+        services.AddSingleton(new Licensing.AppSumoOptions(config));
+        services.AddScoped<Licensing.AppSumoLicenseService>();
+        services.AddSingleton<Licensing.IAppSumoOAuthClient>(sp => new Licensing.AppSumoOAuthClient(
+            sp.GetRequiredService<Licensing.AppSumoOptions>(),
+            new HttpClientHandler { AllowAutoRedirect = false }));
         services.AddSingleton<Monitoring.MonitorService>();
         services.AddSingleton<Monitoring.ExpiryService>();
         services.AddSingleton<IpReputationService>();
@@ -69,6 +74,7 @@ public static class DependencyInjection
                 _ => throw new InvalidOperationException("Unsupported Kella voice provider. Use meghly or twilio."),
             });
         services.AddScoped<Alerting.AlertDispatcher>();
+        services.AddSingleton<Alerting.WebhookAlertChannel>();
 
         // Built-in rules (SPEC §9). Add new rules here.
         var holdTtlSeconds = config.GetValue("Kella:Mail:HoldTtlSeconds", MailDefaults.HoldTtlSeconds);

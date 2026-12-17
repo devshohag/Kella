@@ -65,7 +65,9 @@ public sealed class SummaryScheduleTests
         await db.SaveChangesAsync(ct);
         var transmission = CaptureAsync();
         var worker = new ReportSummaryWorker(root.GetRequiredService<IServiceScopeFactory>(),
-            root.GetRequiredService<SmtpNotification>(), NullLogger<ReportSummaryWorker>.Instance);
+            root.GetRequiredService<SmtpNotification>(),
+            root.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(),
+            NullLogger<ReportSummaryWorker>.Instance);
         await worker.ProcessOnceAsync(now, ct);
         await worker.ProcessOnceAsync(now, ct);
         var item = await db.ReportSummaryDeliveries.AsNoTracking().SingleAsync(ct);

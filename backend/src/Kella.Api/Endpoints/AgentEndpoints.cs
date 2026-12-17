@@ -129,9 +129,13 @@ public static class AgentEndpoints
         address.AddressFamily == (key.EndsWith("v4", StringComparison.Ordinal)
             ? System.Net.Sockets.AddressFamily.InterNetwork : System.Net.Sockets.AddressFamily.InterNetworkV6);
 
-    private static async Task<IResult> PostEventsAsync(EventBatch batch, HttpContext http, KellaDbContext db, CancellationToken ct)
+    private static async Task<IResult> PostEventsAsync(EventBatch batch, HttpContext http, KellaDbContext db,
+        Kella.Infrastructure.Licensing.AppSumoLicenseService licenses, CancellationToken ct)
     {
         var server = AgentAuthFilter.CurrentServer(http);
+        // Lite refund grace (L6): after 7 days deactivated, new events stop.
+        if (!await licenses.AcceptsAgentEventsAsync(server.OrganizationId, DateTimeOffset.UtcNow, ct))
+            return Results.Problem("This license was deactivated and the grace period has ended.", statusCode: 403);
         if (batch.ServerId != server.Id) return Results.Problem("serverId does not match token.", statusCode: 403);
         var now = DateTimeOffset.UtcNow;
         if (batch.Events is null || batch.SchemaVersion != 1 || batch.Platform?.Length > 32 ||

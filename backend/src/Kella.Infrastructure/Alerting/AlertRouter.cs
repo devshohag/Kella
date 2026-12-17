@@ -14,9 +14,9 @@ public sealed class AlertRouter(KellaDbContext db, OrgContext org, IEnumerable<I
     public static string[] Defaults(Severity severity) => severity switch
     {
         Severity.Info => ["dashboard"],
-        Severity.Warning => ["dashboard", "telegram"],
-        Severity.Critical => ["dashboard", "email", "telegram", "whatsapp"],
-        _ => ["dashboard", "email", "telegram", "whatsapp", "voice"],
+        Severity.Warning => ["dashboard", "telegram", "slack", "discord", "webhook"],
+        Severity.Critical => ["dashboard", "email", "telegram", "whatsapp", "slack", "discord", "webhook"],
+        _ => ["dashboard", "email", "telegram", "whatsapp", "voice", "slack", "discord", "webhook"],
     };
 
     public Task RouteAsync(Incident incident, CancellationToken ct) => RouteAsync(incident, false, ct);
@@ -89,8 +89,24 @@ public sealed class AlertRouter(KellaDbContext db, OrgContext org, IEnumerable<I
                 continue;
             }
 
-            if (!Enum.TryParse<AlertChannelKind>(channelName, true, out var kind) || !Enum.IsDefined(kind) ||
-                channels.LastOrDefault(c => c.Kind == kind) is not { } channel || !AlertDispatcher.Configured(channel) ||
+            if (!Enum.TryParse<AlertChannelKind>(channelName, true, out var kind) || !Enum.IsDefined(kind))
+            {
+                Add(channelName, "Unavailable", "skipped", null, null);
+                continue;
+            }
+            // Organization webhook destinations (Slack/Discord/generic, L8): one
+            // delivery per configured channel, no user recipient.
+            if (WebhookAlertChannel.IsOrgWebhookKind(kind))
+            {
+                var destinations = await db.OrgAlertChannels.AsNoTracking()
+                    .Where(c => c.Kind == channelName && c.Enabled).OrderBy(c => c.CreatedAt).ToListAsync(ct);
+                if (destinations.Count == 0) Add(channelName, "No channel configured", "skipped", null, null);
+                foreach (var destination in destinations)
+                    Add(channelName, destination.Name.Length > 0 ? destination.Name : channelName,
+                        "pending", null, destination.Url);
+                continue;
+            }
+            if (channels.LastOrDefault(c => c.Kind == kind) is not { } channel || !AlertDispatcher.Configured(channel) ||
                 (kind == AlertChannelKind.Voice && message.Severity < Severity.Critical))
             {
                 Add(channelName, "Unavailable", "skipped", null, null);
@@ -110,7 +126,7 @@ public sealed class AlertRouter(KellaDbContext db, OrgContext org, IEnumerable<I
 
         void Add(string channel, string recipient, string status, User? user, string? address)
         {
-            var input = $"{id:N}|{incident.ReopenedAt?.UtcTicks}|{escalation}|{recovery}|{incident.Severity}|{string.Join(',', actionIds)}|{channel}|{user?.Id:N}";
+            var input = $"{id:N}|{incident.ReopenedAt?.UtcTicks}|{escalation}|{recovery}|{incident.Severity}|{string.Join(',', actionIds)}|{channel}|{user?.Id:N}|{address}";
             var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
             var delivery = new AlertDelivery
             {

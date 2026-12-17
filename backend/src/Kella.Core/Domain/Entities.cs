@@ -448,3 +448,52 @@ public sealed class StatusPage : IOrgScoped
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
+
+/// <summary>
+/// An AppSumo lifetime-deal license (Lite step L6). Not org-scoped: a license
+/// exists before any organization is attached (purchase precedes signup), so
+/// the webhook resolves it by license key alone, like a credential lookup.
+/// </summary>
+public sealed class AppSumoLicense
+{
+    public Guid LicenseKey { get; set; }
+    public Guid? OrganizationId { get; set; }
+    public int Tier { get; set; } = 1;
+    /// <summary>inactive | active | deactivated (refunded; 7-day read-only grace).</summary>
+    public string Status { get; set; } = "inactive";
+    public Guid? PrevLicenseKey { get; set; }
+    public Guid? ParentLicenseKey { get; set; }
+    public int UnitQuantity { get; set; } = 1;
+    public DateTimeOffset? ActivatedAt { get; set; }
+    public DateTimeOffset? DeactivatedAt { get; set; }
+    public string? LastEvent { get; set; }
+    public DateTimeOffset? LastEventAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>Every AppSumo webhook received, for support and idempotency (Lite step L6).</summary>
+public sealed class AppSumoEvent
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+    public Guid LicenseKey { get; set; }
+    public required string Event { get; set; }
+    public DateTimeOffset EventTimestamp { get; set; }
+    /// <summary>The payload's created_at; stable across retries, part of the idempotency key.</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+    public required string PayloadJson { get; set; }
+    public DateTimeOffset ReceivedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>An organization webhook alert destination: Slack, Discord or a generic signed webhook (Lite step L8).</summary>
+public sealed class OrgAlertChannel : Entity, IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    /// <summary>slack | discord | webhook</summary>
+    public required string Kind { get; set; }
+    public string Name { get; set; } = "";
+    public required string Url { get; set; }
+    /// <summary>Generic webhook only: HMAC signing secret. Never returned by the API.</summary>
+    public string? Secret { get; set; }
+    public bool Enabled { get; set; } = true;
+}

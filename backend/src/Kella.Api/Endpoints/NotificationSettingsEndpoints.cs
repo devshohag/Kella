@@ -12,6 +12,7 @@ namespace Kella.Api.Endpoints;
 public static class NotificationSettingsEndpoints
 {
     public sealed record ContactInput(string? Phone, string? TelegramChatId);
+    public sealed record OrgChannelInput(string Kind, string? Name, string Url, string? Secret);
 
     public static void MapNotificationSettings(this RouteGroupBuilder admin)
     {
@@ -60,6 +61,64 @@ public static class NotificationSettingsEndpoints
             { return Results.Conflict(); }
             return Results.NoContent();
         });
+        // Organization webhook destinations: Slack / Discord / generic (Lite step L8).
+        admin.MapGet("/settings/alerts/channels", async (KellaDbContext db, CancellationToken ct) =>
+            Results.Ok(await db.OrgAlertChannels.AsNoTracking().OrderBy(c => c.CreatedAt)
+                .Select(c => new { c.Id, c.Kind, c.Name, c.Url, c.Enabled, hasSecret = c.Secret != null })
+                .ToListAsync(ct)));
+        admin.MapPost("/settings/alerts/channels", async (OrgChannelInput input, KellaDbContext db, OrgContext org,
+            HttpContext http, CancellationToken ct) =>
+        {
+            var kind = input.Kind.Trim().ToLowerInvariant();
+            if (kind is not ("slack" or "discord" or "webhook")) return Results.BadRequest();
+            if (WebhookAlertChannel.ValidateUrl(kind, input.Url.Trim()) is { } error)
+                return Results.Problem(error, statusCode: 400);
+            if (await db.OrgAlertChannels.CountAsync(c => c.Enabled, ct) >= 20)
+                return Results.Problem("At most 20 alert channels.", statusCode: 409);
+            var channel = new OrgAlertChannel
+            {
+                OrganizationId = org.OrganizationId!.Value, Kind = kind,
+                Name = (input.Name ?? "").Trim(), Url = input.Url.Trim(),
+                Secret = string.IsNullOrWhiteSpace(input.Secret) ? null : input.Secret.Trim(),
+            };
+            db.OrgAlertChannels.Add(channel);
+            TenantEndpoints.Audit(db, channel.OrganizationId, http, "alerts.channel_added", $"{kind}:{channel.Id}");
+            await db.SaveChangesAsync(ct);
+            return Results.Created($"/api/settings/alerts/channels/{channel.Id}",
+                new { channel.Id, channel.Kind, channel.Name, channel.Url, channel.Enabled, hasSecret = channel.Secret != null });
+        });
+        admin.MapDelete("/settings/alerts/channels/{id:guid}", async (Guid id, KellaDbContext db,
+            HttpContext http, CancellationToken ct) =>
+        {
+            var channel = await db.OrgAlertChannels.SingleOrDefaultAsync(c => c.Id == id, ct);
+            if (channel is null) return Results.NotFound();
+            db.OrgAlertChannels.Remove(channel);
+            TenantEndpoints.Audit(db, channel.OrganizationId, http, "alerts.channel_removed", $"{channel.Kind}:{id}");
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+        admin.MapPost("/settings/alerts/channels/{id:guid}/test", async (Guid id, KellaDbContext db,
+            HttpContext http, WebhookAlertChannel webhooks, CancellationToken ct) =>
+        {
+            var channel = await db.OrgAlertChannels.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, ct);
+            if (channel is null) return Results.NotFound();
+            var sent = true;
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(20));
+                await webhooks.SendAsync(channel,
+                    new AlertMessage(Guid.Empty, 0, Severity.Info, "Test alert", "Kella channel test.", [],
+                        OrganizationId: channel.OrganizationId), timeout.Token);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested &&
+                ex is HttpRequestException or InvalidOperationException or OperationCanceledException)
+            { sent = false; }
+            TenantEndpoints.Audit(db, channel.OrganizationId, http,
+                sent ? "alerts.channel_tested" : "alerts.channel_test_failed", $"{channel.Kind}:{id}");
+            await db.SaveChangesAsync(ct);
+            return sent ? Results.NoContent() : Results.Problem("The channel did not confirm acceptance.", statusCode: 502);
+        }).RequireRateLimiting("webhook");
         admin.MapPost("/settings/alerts/test/{channelName}", (string channelName, KellaDbContext db, HttpContext http,
             IEnumerable<IAlertChannel> channels, CancellationToken ct) => TestAsync(channelName, db, http, channels, ct))
             .RequireRateLimiting("webhook");

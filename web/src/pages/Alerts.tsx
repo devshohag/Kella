@@ -208,6 +208,55 @@ function IpAllowlistSettings() {
   </section>
 }
 
+function OrgChannels() {
+  const qc = useQueryClient()
+  const query = useQuery({ queryKey: ['alertChannels'], queryFn: api.alertChannels })
+  const [kind, setKind] = useState('slack')
+  const [name, setName] = useState('')
+  const [url, setUrl] = useState('')
+  const [secret, setSecret] = useState('')
+  const refresh = () => qc.invalidateQueries({ queryKey: ['alertChannels'] })
+  const add = useMutation({
+    mutationFn: () => api.addAlertChannel({ kind, name, url, secret: secret || null }),
+    onSuccess: async () => { await refresh(); setName(''); setUrl(''); setSecret('') },
+  })
+  const remove = useMutation({ mutationFn: api.deleteAlertChannel, onSuccess: refresh })
+  const test = useMutation({ mutationFn: api.testAlertChannel })
+  return <section className="panel">
+    <h2>Slack, Discord and webhook alerts</h2>
+    <p className="sub">Send incident alerts to a Slack or Discord channel, or to your own signed webhook. Enable the channel in the routing table above.</p>
+    {query.error && <p role="alert">{query.error.message}</p>}
+    {query.data && query.data.length > 0 && <table>
+      <thead><tr><th>Kind</th><th>Name</th><th>URL</th><th>Action</th></tr></thead>
+      <tbody>{query.data.map(channel => <tr key={channel.id}>
+        <td>{channel.kind}</td><td>{channel.name || '—'}</td><td className="mono">{channel.url}</td>
+        <td>
+          <button className="btn" disabled={test.isPending} onClick={() => test.mutate(channel.id)}>Send test</button>
+          <button className="btn" disabled={remove.isPending} onClick={() => remove.mutate(channel.id)}>Remove</button>
+        </td>
+      </tr>)}</tbody>
+    </table>}
+    {test.error && <p role="alert">{test.error.message}</p>}
+    {test.isSuccess && <p role="status">The channel accepted the test.</p>}
+    <form onSubmit={event => { event.preventDefault(); add.mutate() }}>
+      <div className="row">
+        <label>Kind <select value={kind} onChange={e => setKind(e.target.value)}>
+          <option value="slack">Slack</option>
+          <option value="discord">Discord</option>
+          <option value="webhook">Webhook</option>
+        </select></label>
+        <label>Name <input value={name} onChange={e => setName(e.target.value)} placeholder="Ops channel" /></label>
+        <label>Webhook URL <input value={url} onChange={e => setUrl(e.target.value)} required
+          placeholder="https://hooks.slack.com/services/…" /></label>
+        {kind === 'webhook' && <label>Signing secret <input value={secret} onChange={e => setSecret(e.target.value)}
+          placeholder="Optional HMAC secret" /></label>}
+      </div>
+      <button className="btn primary" disabled={add.isPending || !url}>Add channel</button>
+    </form>
+    {add.error && <p role="alert">{add.error.message}</p>}
+  </section>
+}
+
 export function Alerts() {
   const qc = useQueryClient()
   const query = useQuery({ queryKey: ['alertSettings'], queryFn: api.alertSettings })
@@ -223,7 +272,7 @@ export function Alerts() {
   const routes = draft ?? query.data?.routes ?? []
   return <div className="page"><div><h1>Alert settings</h1><p className="sub">Choose which channels receive each severity. Dashboard alerts are always enabled.</p></div>
     {query.error && <p className="error">{query.error.message}</p>}
-    <section className="panel"><h2>Severity and channels</h2><table><thead><tr><th>Severity</th>{['dashboard','telegram','email','whatsapp','voice'].map(c => <th key={c}>{c === 'whatsapp' ? 'WhatsApp' : c[0].toUpperCase() + c.slice(1)}</th>)}</tr></thead><tbody>{routes.map(route => <tr key={route.severity}><td>{route.severity}</td>{['dashboard','telegram','email','whatsapp','voice'].map(channel => <td key={channel}><input type="checkbox" aria-label={`${route.severity} ${channel}`} checked={route.channels.includes(channel)} disabled={!canEdit || channel === 'dashboard' || save.isPending || !query.data?.supportedChannels.includes(channel)} onChange={e => { setDraft(routes.map(r => r.severity === route.severity ? { ...r, channels: e.target.checked ? [...r.channels, channel] : r.channels.filter(c => c !== channel) } : r)); save.reset() }} /></td>)}</tr>)}</tbody></table>
+    <section className="panel"><h2>Severity and channels</h2><table><thead><tr><th>Severity</th>{['dashboard','telegram','email','whatsapp','voice','slack','discord','webhook'].map(c => <th key={c}>{c === 'whatsapp' ? 'WhatsApp' : c[0].toUpperCase() + c.slice(1)}</th>)}</tr></thead><tbody>{routes.map(route => <tr key={route.severity}><td>{route.severity}</td>{['dashboard','telegram','email','whatsapp','voice','slack','discord','webhook'].map(channel => <td key={channel}><input type="checkbox" aria-label={`${route.severity} ${channel}`} checked={route.channels.includes(channel)} disabled={!canEdit || channel === 'dashboard' || save.isPending || !query.data?.supportedChannels.includes(channel)} onChange={e => { setDraft(routes.map(r => r.severity === route.severity ? { ...r, channels: e.target.checked ? [...r.channels, channel] : r.channels.filter(c => c !== channel) } : r)); save.reset() }} /></td>)}</tr>)}</tbody></table>
       {canEdit && <button className="btn primary" disabled={!draft || save.isPending} onClick={() => save.mutate(routes)}>Save alert routing</button>}
       {save.error && <p className="error">{save.error.message}</p>}{save.isSuccess && <p role="status">Alert routing saved.</p>}
     </section>
@@ -240,6 +289,7 @@ export function Alerts() {
     {canEdit && <RuleSettings />}
     {canEdit && <SshRuleSettings />}
     {canEdit && <IpAllowlistSettings />}
+    {canEdit && <OrgChannels />}
     {canEdit && me.data && <OnCall userId={me.data.id} />}
   </div>
 }

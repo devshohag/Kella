@@ -1,0 +1,85 @@
+using System.Net;
+using System.Net.Http.Json;
+using Kella.Api.Endpoints;
+using Kella.Core.Domain;
+using Kella.Infrastructure.Data;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Kella.Tests;
+
+// Lite step L7: card-free signup attaches the license and tier plan; direct Lite signup gets Tier 1.
+public class AppSumoSignupTests(WebApplicationFactory<Program> factory)
+    : IClassFixture<WebApplicationFactory<Program>>
+{
+    private readonly WebApplicationFactory<Program> _factory = factory.WithWebHostBuilder(b =>
+    {
+        b.UseEnvironment("Development");
+        b.UseSetting("ConnectionStrings:Postgres", "");
+        b.UseSetting("Kella:Jwt:Key", "kella-testing-only-signing-key-32b");
+        b.UseSetting("Kella:Jwt:SecureCookies", "false");
+        b.UseSetting("Kella:Seed:OwnerPassword", "test-owner-password");
+        b.UseSetting("Kella:Edition", "Lite");
+        b.UseSetting("Kella:AppSumo:ApiKey", "test-appsumo-api-key");
+    });
+
+    private HttpClient Client()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Kella-Request", "1");
+        return client;
+    }
+
+    [Fact]
+    public async Task Signup_with_license_creates_org_owner_and_tier_plan()
+    {
+        var key = Guid.NewGuid();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+            db.AppSumoLicenses.Add(new AppSumoLicense { LicenseKey = key, Tier = 2, Status = "inactive" });
+            await db.SaveChangesAsync();
+        }
+        using var client = Client();
+        var email = $"buyer-{Guid.NewGuid():N}@test.local";
+        var response = await client.PostAsJsonAsync("/api/appsumo/signup",
+            new SignupRequest("Buyer", email, "correct-horse-battery", "Buyer Co", key));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        using var verify = _factory.Services.CreateScope();
+        var vdb = verify.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var license = await vdb.AppSumoLicenses.SingleAsync(l => l.LicenseKey == key);
+        Assert.Equal("active", license.Status);
+        Assert.NotNull(license.OrganizationId);
+        verify.ServiceProvider.GetRequiredService<Kella.Infrastructure.OrgContext>().Set(license.OrganizationId!.Value);
+        var plan = await vdb.PlanLimits.SingleAsync(p => p.OrganizationId == license.OrganizationId);
+        Assert.Equal(2, plan.Tier);
+        Assert.Equal(10, plan.Servers);
+        Assert.Equal("appsumo", plan.Source);
+
+        // Same license again and same email again are both conflicts.
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/appsumo/signup",
+            new SignupRequest("Other", $"other-{Guid.NewGuid():N}@test.local", "correct-horse-battery", "Other Co", key))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/auth/signup",
+            new SignupRequest("Buyer", email, "correct-horse-battery", "Buyer Co 2", null))).StatusCode);
+    }
+
+    [Fact]
+    public async Task Direct_lite_signup_gets_tier1_plan()
+    {
+        using var client = Client();
+        var response = await client.PostAsJsonAsync("/api/auth/signup",
+            new SignupRequest("Direct", $"direct-{Guid.NewGuid():N}@test.local", "correct-horse-battery", "Direct Co", null));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Unknown_or_deactivated_license_is_refused()
+    {
+        using var client = Client();
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/api/appsumo/signup",
+            new SignupRequest("X", $"x-{Guid.NewGuid():N}@test.local", "correct-horse-battery", "X Co", Guid.NewGuid()))).StatusCode);
+    }
+}

@@ -48,6 +48,9 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     public DbSet<UptimeMonitor> Monitors => Set<UptimeMonitor>();
     public DbSet<MonitorCheck> MonitorChecks => Set<MonitorCheck>();
     public DbSet<StatusPage> StatusPages => Set<StatusPage>();
+    public DbSet<AppSumoLicense> AppSumoLicenses => Set<AppSumoLicense>();
+    public DbSet<AppSumoEvent> AppSumoEvents => Set<AppSumoEvent>();
+    public DbSet<OrgAlertChannel> OrgAlertChannels => Set<OrgAlertChannel>();
 
     public Task<bool> IsOrganizationActiveAsync(Guid id, CancellationToken ct) =>
         Organizations.AnyAsync(o => o.Id == id && o.DisabledAt == null, ct);
@@ -190,6 +193,13 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
         b.Entity<MonitorCheck>().ToTable("monitor_checks").HasIndex(x => new { x.OrganizationId, x.MonitorId, x.Ts });
         b.Entity<StatusPage>().ToTable("status_pages").HasKey(x => x.OrganizationId);
         b.Entity<StatusPage>().HasIndex(x => x.Slug).IsUnique();
+        b.Entity<AppSumoLicense>().ToTable("appsumo_licenses").HasKey(x => x.LicenseKey);
+        b.Entity<AppSumoLicense>().HasIndex(x => x.OrganizationId);
+        var appsumoEvents = b.Entity<AppSumoEvent>().ToTable("appsumo_events");
+        appsumoEvents.HasIndex(x => new { x.LicenseKey, x.Event, x.CreatedAt }).IsUnique();
+        appsumoEvents.Property(x => x.PayloadJson).HasColumnType("jsonb");
+        b.Entity<OrgAlertChannel>().ToTable("org_alert_channels")
+            .HasIndex(x => new { x.OrganizationId, x.Kind, x.Enabled });
 
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(IOrgScoped).IsAssignableFrom(t.ClrType)))
         {

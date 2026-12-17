@@ -298,6 +298,13 @@ export interface GuardData {
   since: string
 }
 export interface AlertRoute { severity: Severity; channels: string[] }
+export interface OrgAlertChannel { id: string; kind: 'slack' | 'discord' | 'webhook'; name: string; url: string; enabled: boolean; hasSecret: boolean }
+export interface SupportLicense {
+  licenseKey: string; tier: number; status: string; organizationId: string | null
+  activatedAt: string | null; deactivatedAt: string | null; lastEvent: string | null
+  organization: { id: string; name: string } | null
+  events: { event: string; eventTimestamp: string; receivedAt: string }[]
+}
 export interface AlertSettings { routes: AlertRoute[]; supportedChannels: string[] }
 export interface AlertContact { id: string; name: string; email: string; phone: string | null; telegramChatId: string | null }
 export interface OnCallPolicy { timeZone: string; quietStart: string | null; quietEnd: string | null;
@@ -358,7 +365,12 @@ export interface RiskRow { nodeId: string; type: string; key: string; name: stri
 export interface CampaignRow { attackerId: string; ip: string; tenants: number; guards: number; servers: number; attempts: number;
   firstSeen: string; lastSeen: string; targets: { nodeId: string; type: string; key: string; guard: string | null; count: number }[] }
 
+export interface SignupInput { name: string; email: string; password: string; organizationName: string; licenseKey: string | null }
+
 export const api = {
+  signup: (input: SignupInput) => request<{ organizationId: string; totpSetupRequired: boolean }>(
+    input.licenseKey ? '/api/appsumo/signup' : '/api/auth/signup',
+    { method: 'POST', body: JSON.stringify(input) }),
   mailSecurity: (customer: string, days: number, offset = 0, decision = '', held = false) => request<MailSecurityData>('/api/mail-security?' +
     mailSecurityQuery(customer, days) + '&offset=' + offset + '&decision=' + encodeURIComponent(decision) + '&held=' + held),
   mailSecurityReportUrl: (customer: string, days: number) => '/api/mail-security/report.csv?' + mailSecurityQuery(customer, days),
@@ -428,6 +440,12 @@ export const api = {
   setActionPause: (paused: boolean) => request<void>('/api/settings/actions', { method: 'PUT', body: JSON.stringify({ paused }) }),
   saveAlertSettings: (routes: AlertRoute[]) => request<void>('/api/settings/alerts', { method: 'PUT', body: JSON.stringify({ routes }) }),
   testAlert: (channel: string) => request<void>(`/api/settings/alerts/test/${channel}`, { method: 'POST' }),
+  alertChannels: () => request<OrgAlertChannel[]>('/api/settings/alerts/channels'),
+  addAlertChannel: (input: { kind: string; name: string; url: string; secret: string | null }) =>
+    request<OrgAlertChannel>('/api/settings/alerts/channels', { method: 'POST', body: JSON.stringify(input) }),
+  deleteAlertChannel: (id: string) => request<void>(`/api/settings/alerts/channels/${id}`, { method: 'DELETE' }),
+  testAlertChannel: (id: string) => request<void>(`/api/settings/alerts/channels/${id}/test`, { method: 'POST' }),
+  supportLicense: (key: string) => request<SupportLicense>(`/api/support/licenses/${encodeURIComponent(key)}`),
   onCall: () => request<OnCallSettings>('/api/settings/alerts/on-call'),
   saveOnCall: (policy: OnCallPolicy) => request<void>('/api/settings/alerts/on-call', { method: 'PUT', body: JSON.stringify(policy) }),
   saveAlertContact: ({ id, phone, telegramChatId }: AlertContact) => request<void>(`/api/settings/alerts/contacts/${id}`,
