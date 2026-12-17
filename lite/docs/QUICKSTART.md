@@ -1,0 +1,31 @@
+# Kella Lite — Getting started (3 steps)
+
+## 1. Create your account
+Activate from AppSumo (or sign up directly): name, email, password — no card.
+Set up two-factor authentication (TOTP) at first login; it protects the
+controls that can block IPs on your servers.
+
+## 2. Install the agent (one command)
+In the dashboard, **Servers → Create install command**, then run the command
+it shows you on your Ubuntu 22.04/24.04 or Debian 12 server as root:
+
+```bash
+sudo sh ./install.sh --release-public-key ./trusted-kella-release.pem \
+  --cloud 'https://<lite-domain>' --key <your-enrollment-key>
+```
+
+The installer verifies the signed release bundle before installing, enrolls
+the server, and starts the `kella-agent` systemd service. Your server appears
+in the dashboard within a minute. Diagnostics: `install.sh --diagnostics`.
+Uninstall: `install.sh --uninstall` (config and queued events are preserved).
+
+## 3. Turn on alerts and monitors
+- **Alerts:** connect Telegram and/or email; Slack, Discord and signed
+  webhooks are under Alerts → Channels. Send a test alert to confirm.
+- **Monitors:** add your websites (HTTP/TCP), enable the public status page
+  if you want one, and add a heartbeat monitor for cron jobs — ping its URL
+  from the job, we alert if the ping stops.
+- **Allowlist:** add your office/home IP so it can never be blocked.
+
+That's it. SSH brute-force attacks are blocked automatically; you get an
+alert with a one-tap unblock, and a weekly "attacks stopped" report.

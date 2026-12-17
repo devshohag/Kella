@@ -15,6 +15,14 @@ public sealed class AppSumoOAuthClient(AppSumoOptions options, HttpMessageHandle
     public async Task<Guid?> LicenseKeyForCodeAsync(string code, CancellationToken ct = default)
     {
         if (!options.OAuthConfigured || string.IsNullOrWhiteSpace(code)) return null;
+        try { return await ExchangeAsync(code, ct); }
+        // Network failure / timeout talking to AppSumo must fail the login
+        // gracefully (redirect to /login?appsumo=failed), never a 500.
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return null; }
+    }
+
+    private async Task<Guid?> ExchangeAsync(string code, CancellationToken ct)
+    {
         using var http = new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(15) };
         using var tokenRequest = new HttpRequestMessage(HttpMethod.Post, $"{options.BaseUrl}/openid/token/")
         {

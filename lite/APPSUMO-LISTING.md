@@ -1,0 +1,45 @@
+# AppSumo listing copy — draft (owner finalizes name/domain/price)
+
+**Name:** Kella Lite (pending owner decision)
+**Headline:** Protect every Linux server in one command — attacks blocked
+automatically, downtime alerts in seconds.
+**For:** Freelancers, agencies and small hosting teams running 2–25 VPS
+without a security person. Replaces an uptime tool + fail2ban + a server
+monitor, in one dashboard.
+
+## Description
+Paste one command on your Ubuntu/Debian server. Within a minute Kella is
+watching it: SSH brute-force attacks are blocked at the firewall
+automatically, and you get a Telegram/email/Slack/Discord alert with a
+one-tap unblock. The same dashboard watches your websites (uptime + public
+status page), cron jobs (heartbeat pings), SSL certificates and domains
+(expiry warnings 30/7/1 days ahead) and your server IPs against blacklists.
+Every Monday a short report tells you how many attacks were stopped and
+what needs attention. No raw logs or file contents ever leave your server —
+only event summaries and IPs.
+
+## Tiers (plan file values; $49 entry tier proposed, owner undecided)
+| | Tier 1 $59 | Tier 2 $119 | Tier 3 $199 |
+|---|---|---|---|
+| Servers | 3 | 10 | 25 |
+| Monitors | 10, 5-min | 30, 1-min | 100, 1-min |
+| History | 14 days | 30 days | 90 days |
+| Members | 1 | 3 | 10 |
+| Alerts (Telegram/email/Slack/Discord/webhook) | ✓ | ✓ | ✓ |
+| Weekly report | ✓ | ✓ | ✓ + your logo |
+| Web attack analysis | — | ✓ | ✓ |
+
+## FAQ answers
+- **OS?** Ubuntu 22.04/24.04, Debian 12. Windows/mail/voice/Kubernetes are
+  in full Kella (monthly).
+- **Card needed to activate?** No.
+- **Wrong block?** One-tap unblock; allowlisted IPs are never blocked.
+- **Data collected?** Event summaries + IPs, never raw logs/file contents.
+- **Upgrade later?** Yes, in your AppSumo account; limits rise instantly.
+- **Support?** Email + deal-page Q&A, 24h response target at launch.
+
+## Assets still to produce (owner)
+Screenshots (Overview, blocked-attack incident, Servers, Monitors/status
+page, Telegram alert, weekly report email) and a 2-minute video: paste
+command → server appears → simulated attack → blocked → phone alert →
+unblock. Support email and legal entity for privacy/terms.

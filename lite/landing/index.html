@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kella — Protect every Linux server in one command</title>
+<meta name="description" content="SSH brute-force auto-block, uptime and SSL monitoring, instant alerts. One command install for Ubuntu and Debian servers.">
+<style>
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;color:#14201a;background:#f7faf8;line-height:1.55}
+.wrap{max-width:960px;margin:0 auto;padding:24px}
+header{display:flex;justify-content:space-between;align-items:center}
+.logo{font-weight:800;font-size:24px}.cta{background:#0a7a42;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700}
+.hero{text-align:center;padding:64px 0 40px}h1{font-size:42px;line-height:1.15;margin:0 0 16px}
+.sub{font-size:19px;color:#3c4a42;max-width:680px;margin:0 auto 28px}
+code{background:#0e1a13;color:#b7f0cd;padding:14px 18px;border-radius:8px;display:inline-block;font-size:15px;overflow-x:auto;max-width:100%}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin:40px 0}
+.card{background:#fff;border:1px solid #dfe8e1;border-radius:12px;padding:20px}
+.card h3{margin-top:0}.price{font-size:34px;font-weight:800}
+table{width:100%;border-collapse:collapse;background:#fff}td,th{border:1px solid #dfe8e1;padding:10px;text-align:left}
+footer{color:#5a6a60;font-size:14px;padding:32px 0}
+</style></head><body><div class="wrap">
+<header><div class="logo">Kella</div><a class="cta" href="#pricing">Get Kella</a></header>
+<section class="hero">
+<h1>Protect every Linux server in one command</h1>
+<p class="sub">Attacks blocked automatically, downtime alerts in seconds. Built for freelancers, agencies and small hosting teams running 2–25 VPS without a security person.</p>
+<code>curl -fsSL https://&lt;lite-domain&gt;/install.sh | sudo sh -s -- --key YOUR_KEY</code>
+<p>Ubuntu 22.04/24.04 and Debian 12. Your server appears in the dashboard in under a minute.</p>
+</section>
+<section class="grid">
+<div class="card"><h3>SSH brute force, auto-blocked</h3><p>Repeated failed logins are blocked at the firewall automatically. One tap to unblock, allowlist for your own IPs so you never lock yourself out.</p></div>
+<div class="card"><h3>Uptime + status page</h3><p>HTTP/TCP monitors, a public status page for your clients, and cron heartbeat checks that catch silent job failures.</p></div>
+<div class="card"><h3>SSL, domain &amp; blacklist</h3><p>Certificate and domain expiry warnings 30/7/1 days ahead, plus IP blacklist checks so your mail keeps landing.</p></div>
+<div class="card"><h3>Alerts where you are</h3><p>Telegram, email, Slack, Discord and signed webhooks. Server down, disk full, file changed, security updates waiting.</p></div>
+<div class="card"><h3>Weekly report</h3><p>Every Monday: attacks stopped, uptime, and what needs attention — proof your servers were guarded all week.</p></div>
+<div class="card"><h3>Lightweight agent</h3><p>One small Go binary, signed commands, queued events that survive network drops. No raw logs or file contents ever leave your server.</p></div>
+</section>
+<h2 id="pricing">Pricing</h2>
+<!-- Owner decision pending: plan file says $59/$119/$199; a $49 entry tier was proposed. -->
+<table><tr><th></th><th>Tier 1 — $59</th><th>Tier 2 — $119</th><th>Tier 3 — $199</th></tr>
+<tr><td>Servers</td><td>3</td><td>10</td><td>25</td></tr>
+<tr><td>Uptime monitors</td><td>10 (5 min)</td><td>30 (1 min)</td><td>100 (1 min)</td></tr>
+<tr><td>History</td><td>14 days</td><td>30 days</td><td>90 days</td></tr>
+<tr><td>Team members</td><td>1</td><td>3</td><td>10</td></tr>
+<tr><td>Alerts + weekly report</td><td>✓</td><td>✓</td><td>✓ + your logo</td></tr></table>
+<p>One-time payment on AppSumo. No card needed to activate.</p>
+<h2>FAQ</h2>
+<p><strong>Which systems?</strong> Ubuntu 22.04/24.04 and Debian 12. Windows, mail, voice and Kubernetes guarding are in full Kella.</p>
+<p><strong>What data do you collect?</strong> Event summaries and IPs (e.g. “12 failed SSH logins from 203.0.113.9”), never raw logs or file contents.</p>
+<p><strong>What if a block is wrong?</strong> Unblock in one tap from the alert; allowlisted IPs are never blocked.</p>
+<footer>© Kella · <a href="../docs/PRIVACY.md">Privacy</a> · <a href="../docs/TERMS.md">Terms</a> · <a href="../docs/SUPPORT.md">Support</a></footer>
+</div></body></html>
