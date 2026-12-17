@@ -29,3 +29,17 @@ Uninstall: `install.sh --uninstall` (config and queued events are preserved).
 
 That's it. SSH brute-force attacks are blocked automatically; you get an
 alert with a one-tap unblock, and a weekly "attacks stopped" report.
+Failed systemd services (for example nginx or MySQL crashing) also alert
+automatically, with no setup.
+
+**Docker servers:** if Docker is installed, container-down alerts turn on
+automatically — the agent detects the standard Docker socket
+(`/var/run/docker.sock`) and only reads container state; it never starts,
+stops or changes containers. The default install runs the agent as root
+(it reads protected logs and manages the firewall), so no extra Docker
+permission step is needed. If you run rootless Docker or a custom socket
+path, or you have hardened the agent to a non-root user, container alerts
+stay off until that user can read the socket — note that access to the
+Docker socket is effectively root-equivalent, so only grant it deliberately.
+Containers you stopped on purpose do not alert; only a container that was
+running and then exits or restart-loops does.

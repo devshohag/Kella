@@ -1,8 +1,16 @@
 # Kella Lite — FAQ
 
 **Which operating systems?** Ubuntu 22.04/24.04 and Debian 12 (Linux agents
-only in Lite). Windows, mail, voice, Docker and Kubernetes guarding are part
-of full Kella.
+only in Lite). Windows, mail, voice and Kubernetes guarding are part of
+full Kella. Lite does include read-only Docker container-down alerts and
+failed systemd service alerts on your Linux servers.
+
+**Do Docker container alerts need setup?** No. If Docker is installed, the
+agent detects the standard socket and watches container state read-only —
+it never starts, stops or changes containers, and containers you stopped
+on purpose do not alert. Rootless Docker or a custom socket path may need
+the socket made readable to the agent; Docker socket access is effectively
+root-equivalent, so grant it deliberately.
 
 **How heavy is the agent?** One small Go binary under systemd. It sends a
 heartbeat and summarized events (gzip, queued on disk during network drops).
