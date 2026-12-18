@@ -56,7 +56,7 @@ Never commit with failing builds or tests. Never delete or skip a test to make i
 2. **Small vertical slices.** One feature end to end (agent → API → worker → UI) per task, with tests.
 3. **Event type names, API routes and table names in the spec are a contract.** Do not rename them.
 4. **Hot path stays deterministic.** No LLM calls in ingest, aggregation, rules or playbooks. AI only in `Kella.Worker/Ai`.
-5. **Tenant scoping.** Every query goes through `KellaDbContext` with the organization filter. `IgnoreQueryFilters()` is allowed only in: agent enrollment and agent token lookup (`AgentEndpoints.cs`), auth login (email lookup before an organization is known, `AuthEndpoints.cs`), migrations/seeding, and tests. Nowhere else.
+5. **Tenant scoping.** Every query goes through `KellaDbContext` with the organization filter. `IgnoreQueryFilters()` is allowed only in: agent enrollment and agent token lookup (`AgentEndpoints.cs`), auth login and Lite signup (email lookup before an organization is known, `AuthEndpoints.cs`, `AppSumoEndpoints.cs`), migrations/seeding, and tests. Nowhere else.
 6. **Every infrastructure-changing action** goes through `actions` + `agent_commands` + `audit_log`. No shortcuts.
 7. **Agent safety.** Agent must refuse unsigned/expired commands, never block allowlisted IPs or the cloud endpoint IP, and keep RSS < 50 MB.
 8. **Parsers need real log samples** in `agent/internal/parsers/testdata/` and table-driven tests.

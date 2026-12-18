@@ -5,6 +5,7 @@ import { Layout } from './components/Layout'
 import { RequireAuth } from './components/RequireAuth'
 import { IncidentDetail, Incidents } from './pages/Incidents'
 import { Login } from './pages/Login'
+import { Signup } from './pages/Signup'
 import { Overview } from './pages/Overview'
 import { Servers } from './pages/Servers'
 import { Soon } from './pages/Soon'
@@ -19,10 +20,17 @@ import { AiSettings } from './pages/AiSettings'
 import { MailSecurity } from './pages/MailSecurity'
 import { Landing } from './pages/Landing'
 import { AdminPanel } from './pages/AdminPanel'
+import { Monitors, PublicStatusPage } from './pages/Monitors'
+import { useParams } from 'react-router-dom'
 
 function DashboardHome() {
   const session = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: 30_000 })
   return session.data?.restricted ? <Navigate to="/incidents" replace /> : <Overview />
+}
+
+function PublicStatusRoute() {
+  const { slug } = useParams()
+  return <PublicStatusPage slug={slug ?? ''} />
 }
 
 export default function App() {
@@ -30,6 +38,8 @@ export default function App() {
     <Routes>
       <Route index element={<Landing />} />
       <Route path="login" element={<Login />} />
+      <Route path="signup" element={<Signup />} />
+      <Route path="status/:slug" element={<PublicStatusRoute />} />
       <Route
         element={
           <RequireAuth>
@@ -42,6 +52,7 @@ export default function App() {
         <Route path="incidents" element={<Incidents />} />
         <Route path="incidents/:id" element={<IncidentDetail />} />
         <Route path="servers" element={<Servers />} />
+        <Route path="monitors" element={<Monitors />} />
         <Route path="tenants" element={<Tenants />} />
         <Route path="risk-map" element={<RiskMap />} />
         <Route path="reports" element={<Reports />} />

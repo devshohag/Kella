@@ -85,6 +85,7 @@ public sealed class ServerHealthMonitor(
                 var status = reference <= cutoff ? ServerStatus.Offline :
                     reference <= warningCutoff ? ServerStatus.Degraded : ServerStatus.Online;
                 if (status == server.Status) continue;
+                var paused = server.PausedUntil is { } until && until > now;
                 server.Status = status;
                 server.UpdatedAt = now;
                 if (status != ServerStatus.Offline)
@@ -118,7 +119,7 @@ public sealed class ServerHealthMonitor(
                     i.ServerId == server.Id &&
                     i.Subtype == "server.down" &&
                     i.Status != IncidentStatus.Resolved, ct);
-                if (alreadyOpen)
+                if (alreadyOpen || paused)
                 {
                     try { await db.SaveChangesAsync(ct); }
                     catch (DbUpdateConcurrencyException) { db.ChangeTracker.Clear(); }

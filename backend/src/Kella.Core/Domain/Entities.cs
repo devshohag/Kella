@@ -61,6 +61,14 @@ public sealed class Server : Entity, IOrgScoped
     public List<string> Detected { get; set; } = [];
     public List<string> Guards { get; set; } = [];
     public Dictionary<string, string> Capabilities { get; set; } = [];
+    /// <summary>Maintenance window (Phase E): while in the future, no new incidents/alerts for this server.</summary>
+    public DateTimeOffset? PausedUntil { get; set; }
+    /// <summary>systemd units currently in failed state, from the agent snapshot (Phase E).</summary>
+    public List<string> FailedServices { get; set; } = [];
+    public DateTimeOffset? ServicesCheckedAt { get; set; }
+    /// <summary>JSON array of {name,image,state,restarts} from the agent Docker snapshot (Phase E).</summary>
+    public string ContainersJson { get; set; } = "[]";
+    public DateTimeOffset? ContainersCheckedAt { get; set; }
 }
 
 public sealed class EnrollmentKey : Entity, IOrgScoped
@@ -143,6 +151,9 @@ public sealed class Incident : Entity, IOrgScoped
     public string? AcknowledgedBy { get; set; }
     public Guid? AssignedToId { get; set; }
     public DateTimeOffset? ReopenedAt { get; set; }
+    /// <summary>Unacknowledged-critical reminders sent so far (Phase E).</summary>
+    public int ReminderCount { get; set; }
+    public DateTimeOffset? LastReminderAt { get; set; }
     public string? AiAnalysisJson { get; set; }
 }
 
@@ -360,4 +371,147 @@ public sealed class GraphRollup : IOrgScoped
     public required string Json { get; set; }
     public DateTimeOffset ComputedAt { get; set; }
     public int DurationMs { get; set; }
+}
+
+/// <summary>
+/// Lite edition plan limits for one organization (lite/KELLA-LITE-APPSUMO.md §5.3).
+/// Absent in Full edition, where nothing is limited by plan.
+/// </summary>
+public sealed class PlanLimits : IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public string Edition { get; set; } = "lite";
+    public int Tier { get; set; } = 1;
+    public int Servers { get; set; } = 3;
+    public int Monitors { get; set; } = 10;
+    public int MonitorIntervalSec { get; set; } = 300;
+    public int RetentionDays { get; set; } = 14;
+    public int Members { get; set; } = 1;
+    public bool WebGuard { get; set; }
+    public bool WhiteLabel { get; set; }
+    /// <summary>Where the plan came from: appsumo | direct.</summary>
+    public string Source { get; set; } = "direct";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public enum MonitorKind { Http, Tcp, Heartbeat }
+public enum MonitorStatus { Unknown, Up, Down }
+
+/// <summary>
+/// An uptime / TCP / cron-heartbeat monitor checked from the central worker
+/// (Lite step L4). Heartbeat monitors are pinged by the customer's job; the
+/// ping token itself is never stored, only its SHA-256 hash.
+/// </summary>
+public sealed class UptimeMonitor : Entity, IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public required string Name { get; set; }
+    public MonitorKind Kind { get; set; } = MonitorKind.Http;
+    /// <summary>HTTP(S) URL for Http monitors; host name or IP for Tcp monitors.</summary>
+    public string Target { get; set; } = "";
+    public int? Port { get; set; }
+    public int IntervalSec { get; set; } = 300;
+    /// <summary>Heartbeat only: extra seconds allowed after the expected interval.</summary>
+    public int GraceSec { get; set; } = 300;
+    public bool Enabled { get; set; } = true;
+    public bool ShowOnStatusPage { get; set; } = true;
+    /// <summary>Optional keyword check for HTTP monitors (Phase E).</summary>
+    public string? Keyword { get; set; }
+    public bool KeywordMustContain { get; set; } = true;
+    /// <summary>Fail the check when slower than this (Phase E).</summary>
+    public int? ResponseTimeThresholdMs { get; set; }
+    /// <summary>Maintenance window: while in the future, checks record but never alert.</summary>
+    public DateTimeOffset? PausedUntil { get; set; }
+    public MonitorStatus Status { get; set; } = MonitorStatus.Unknown;
+    public int ConsecutiveFailures { get; set; }
+    public DateTimeOffset? LastCheckedAt { get; set; }
+    public DateTimeOffset? LastSuccessAt { get; set; }
+    public DateTimeOffset? LastFailureAt { get; set; }
+    public DateTimeOffset? LastPingAt { get; set; }
+    public int? LastLatencyMs { get; set; }
+    public int? LastStatusCode { get; set; }
+    public string? LastError { get; set; }
+    public string? PingTokenHash { get; set; }
+    /// <summary>The single open down incident for this monitor; cleared on recovery.</summary>
+    public Guid? IncidentId { get; set; }
+    // Expiry tracking (Lite step L5), filled by the daily expiry check.
+    public DateTimeOffset? SslExpiresAt { get; set; }
+    public DateTimeOffset? DomainExpiresAt { get; set; }
+    public DateTimeOffset? ExpiryCheckedAt { get; set; }
+    /// <summary>Comma list of thresholds already alerted, e.g. "30,7". Reset when the expiry date moves.</summary>
+    public string SslAlertsSent { get; set; } = "";
+    public string DomainAlertsSent { get; set; } = "";
+}
+
+/// <summary>One monitor check result; the rows are the history graph.</summary>
+public sealed class MonitorCheck : Entity, IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public Guid MonitorId { get; set; }
+    public DateTimeOffset Ts { get; set; } = DateTimeOffset.UtcNow;
+    public bool Ok { get; set; }
+    public int? LatencyMs { get; set; }
+    public int? StatusCode { get; set; }
+    public string? Error { get; set; }
+}
+
+/// <summary>Public status page settings for one organization (Lite step L4).</summary>
+public sealed class StatusPage : IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    public required string Slug { get; set; }
+    public string Title { get; set; } = "Status";
+    public bool Enabled { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>
+/// An AppSumo lifetime-deal license (Lite step L6). Not org-scoped: a license
+/// exists before any organization is attached (purchase precedes signup), so
+/// the webhook resolves it by license key alone, like a credential lookup.
+/// </summary>
+public sealed class AppSumoLicense
+{
+    public Guid LicenseKey { get; set; }
+    public Guid? OrganizationId { get; set; }
+    public int Tier { get; set; } = 1;
+    /// <summary>inactive | active | deactivated (refunded; 7-day read-only grace).</summary>
+    public string Status { get; set; } = "inactive";
+    public Guid? PrevLicenseKey { get; set; }
+    public Guid? ParentLicenseKey { get; set; }
+    public int UnitQuantity { get; set; } = 1;
+    public DateTimeOffset? ActivatedAt { get; set; }
+    public DateTimeOffset? DeactivatedAt { get; set; }
+    public string? LastEvent { get; set; }
+    public DateTimeOffset? LastEventAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>Every AppSumo webhook received, for support and idempotency (Lite step L6).</summary>
+public sealed class AppSumoEvent
+{
+    public Guid Id { get; set; } = Guid.CreateVersion7();
+    public Guid LicenseKey { get; set; }
+    public required string Event { get; set; }
+    public DateTimeOffset EventTimestamp { get; set; }
+    /// <summary>The payload's created_at; stable across retries, part of the idempotency key.</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+    public required string PayloadJson { get; set; }
+    public DateTimeOffset ReceivedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>An organization webhook alert destination: Slack, Discord or a generic signed webhook (Lite step L8).</summary>
+public sealed class OrgAlertChannel : Entity, IOrgScoped
+{
+    public Guid OrganizationId { get; set; }
+    /// <summary>slack | discord | webhook</summary>
+    public required string Kind { get; set; }
+    public string Name { get; set; } = "";
+    public required string Url { get; set; }
+    /// <summary>Generic webhook only: HMAC signing secret. Never returned by the API.</summary>
+    public string? Secret { get; set; }
+    public bool Enabled { get; set; } = true;
 }

@@ -15,6 +15,11 @@ public static partial class InfrastructureEvents
             EventTypes.DatabaseHealth or EventTypes.DatabaseAuthFailed => ValidDatabase(type, attrs),
             EventTypes.DockerSource => attrs.Count == 2 && attrs.GetValueOrDefault("status") is "available" or "limited" or "unavailable" &&
                 attrs.GetValueOrDefault("events") is "available" or "limited" or "history-limited",
+            EventTypes.ContainerDown or EventTypes.ContainerUp =>
+                attrs.Keys.All(k => k is "container" or "state" or "restarts" or "image") &&
+                ContainerName().IsMatch(attrs.GetValueOrDefault("container", "")) &&
+                attrs.GetValueOrDefault("state") is "running" or "restarting" or "exited" or "paused" or "dead" or "created" or "removing" or "unknown" &&
+                (!attrs.ContainsKey("restarts") || uint.TryParse(attrs["restarts"], out _)),
             EventTypes.DockerLifecycle => DockerIdentity(attrs) && attrs.Count == 3 &&
                 attrs.GetValueOrDefault("activity") is "start" or "die" or "restart" or "stop" or "pause" or "unpause" or "destroy",
             EventTypes.DockerInventory => DockerIdentity(attrs) && attrs.Keys.All(k =>
@@ -99,4 +104,7 @@ public static partial class InfrastructureEvents
 
     [GeneratedRegex(@"\A[A-Za-z0-9@.+/_: =,~-]+\z")]
     private static partial Regex SafeValue();
+
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\z")]
+    private static partial Regex ContainerName();
 }

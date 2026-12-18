@@ -3,10 +3,11 @@
 BEGIN;
 GRANT USAGE ON SCHEMA public TO kella_runtime;
 GRANT EXECUTE ON FUNCTION public.kella_login_org(text), public.kella_telegram_org(text),
-    public.kella_agent_org(text), public.kella_enrollment_org(text) TO kella_runtime;
+    public.kella_agent_org(text), public.kella_enrollment_org(text),
+    public.kella_heartbeat_org(text), public.kella_status_org(text) TO kella_runtime;
 GRANT SELECT ON organizations TO kella_runtime;
 GRANT UPDATE ("Settings") ON organizations TO kella_runtime;
-GRANT SELECT, UPDATE ON users TO kella_runtime;
+GRANT SELECT, INSERT, UPDATE ON users TO kella_runtime;
 GRANT SELECT ON rules TO kella_runtime;
 GRANT SELECT, INSERT, UPDATE ON servers, enrollment_keys, telegram_updates TO kella_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON auth_sessions, assets, workspaces, tenants,
@@ -20,3 +21,6 @@ GRANT SELECT, INSERT, UPDATE ON ip_reputation_checks TO kella_runtime;
 GRANT USAGE ON SCHEMA graph TO kella_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON graph.graph_nodes, graph.graph_edges, graph.graph_state, graph.graph_rollups TO kella_runtime;
 COMMIT;
+GRANT SELECT, INSERT, UPDATE, DELETE ON plan_limits TO kella_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON monitors, monitor_checks, status_pages TO kella_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON appsumo_licenses, appsumo_events, org_alert_channels TO kella_runtime;

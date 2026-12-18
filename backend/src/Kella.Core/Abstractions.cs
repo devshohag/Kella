@@ -40,7 +40,7 @@ public interface IRule
     RuleMatch? Evaluate(KellaEvent evt);
 }
 
-public enum AlertChannelKind { Email, Telegram, WhatsApp, Voice }
+public enum AlertChannelKind { Email, Telegram, WhatsApp, Voice, Slack, Discord, Webhook, Teams, GoogleChat, PagerDuty, Opsgenie }
 
 public sealed record AlertMessage(
     Guid IncidentId,
@@ -73,4 +73,8 @@ public interface IAiProvider
     string Name { get; }
     /// <summary>Context must already be redacted (see <see cref="Ai.Redactor"/>).</summary>
     Task<AiAnalysis> AnalyzeIncidentAsync(string redactedContextJson, string language, CancellationToken ct);
+    /// <summary>Plain-text completion for report summaries and connection tests.
+    /// Input must already be redacted. Never used in the hot path.</summary>
+    Task<string> CompleteTextAsync(string system, string user, CancellationToken ct) =>
+        throw new NotSupportedException("This AI provider does not support text completion.");
 }

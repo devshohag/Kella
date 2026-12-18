@@ -47,6 +47,21 @@ if (args is ["org-admin", .. var command])
 }
 
 var builder = WebApplication.CreateBuilder(args);
+var edition = Kella.Api.Edition.Parse(builder.Configuration);
+builder.Services.AddSingleton(new Kella.Api.EditionState(edition));
+
+// Behind Caddy every request arrives from the proxy container, so rate limits and
+// audit logs must use the forwarded client address (docs/REVIEW-2026-11-19.md §1).
+// Only the configured proxy network is trusted; production refuses to start
+// without it rather than silently sharing one rate-limit bucket for everyone.
+var proxyNetwork = builder.Configuration["Kella:ForwardedHeaders:ProxyNetwork"];
+if (builder.Environment.IsProduction() && string.IsNullOrWhiteSpace(proxyNetwork))
+    throw new InvalidOperationException(
+        "Set Kella__ForwardedHeaders__ProxyNetwork to the reverse-proxy network CIDR (for example 172.30.17.0/24) in Production.");
+if (!string.IsNullOrWhiteSpace(proxyNetwork))
+    builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(
+        Kella.Api.ForwardedHeadersSetup.CreateOptions(proxyNetwork)));
+
 builder.Services.AddSingleton<Kella.Infrastructure.Ai.AiKeyCipher>();
 builder.Services.AddSingleton<Kella.Infrastructure.Ai.AiProviderFactory>();
 builder.Services.AddScoped<Kella.Infrastructure.Reports.OperationalReports>();
@@ -181,6 +196,9 @@ var devBypass = devMode && app.Configuration.GetValue("Kella:DevOrg:Enabled", tr
 await DatabaseSeeder.InitializeAsync(app, devBypass);
 
 app.UseExceptionHandler();
+app.UseLiteEditionGate(edition);
+if (!string.IsNullOrWhiteSpace(proxyNetwork))
+    app.UseForwardedHeaders(); // before the rate limiter partitions by client IP
 app.UseRequestDecompression();
 app.UseCors();
 app.UseRateLimiter();
@@ -213,6 +231,30 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
+// Lite refund grace (L6): a deactivated license makes the dashboard read-only
+// immediately; agent events keep flowing for 7 days (checked at ingest).
+app.Use(async (ctx, next) =>
+{
+    var mutation = ctx.Request.Path.StartsWithSegments("/api") &&
+        !HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method) &&
+        !HttpMethods.IsOptions(ctx.Request.Method) &&
+        !ctx.Request.Path.StartsWithSegments("/api/auth") &&
+        !ctx.Request.Path.StartsWithSegments("/api/appsumo") &&
+        !ctx.Request.Path.StartsWithSegments("/api/agent");
+    if (mutation && ctx.User.Identity?.IsAuthenticated == true &&
+        Guid.TryParse(ctx.User.FindFirst("org")?.Value, out var orgId))
+    {
+        var licenses = ctx.RequestServices.GetRequiredService<Kella.Infrastructure.Licensing.AppSumoLicenseService>();
+        if (await licenses.DeactivatedLicenseAsync(orgId, ctx.RequestAborted) is not null)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await ctx.Response.WriteAsJsonAsync(new { error = "license_inactive", message = "This license was deactivated. The dashboard is read-only during the grace period." });
+            return;
+        }
+    }
+    await next();
+});
+
 if (devBypass)
 {
     app.UseDevOrg();
@@ -221,12 +263,19 @@ if (devBypass)
         DatabaseSeeder.DevEnrollmentKey);
 }
 
+app.MapEditionEndpoints(edition);
+app.MapInstallEndpoints();
+app.MapAppSumoEndpoints();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapAuthEndpoints();
 app.MapAgentEndpoints();
 app.MapDashboardEndpoints(requireAuth: !devBypass);
+app.MapPlanEndpoints(requireAuth: !devBypass);
+app.MapMonitorEndpoints(requireAuth: !devBypass);
+app.MapBlacklistEndpoints(requireAuth: !devBypass);
 app.MapIncidentEndpoints();
 app.MapAiSettingsEndpoints();
+app.MapMcpEndpoints();
 app.MapIncidentAnalysisEndpoints();
 app.MapReportEndpoints();
 app.MapTenantEndpoints(requireAuth: !devBypass);

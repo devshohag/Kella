@@ -41,7 +41,7 @@ func (a *Agent) configurePlatform() {
 			runner.SiteScanRoots[site.Site] = site.ScanRoot
 		}
 	}
-	a.authLog = detect.AuthLogPath(cfg.Logs.Auth, "/var/log/auth.log", "/var/log/secure")
+	a.authLog = detect.AuthLogPath(cfg.Logs.Auth, "/var/log/auth.log", "/var/log/secure", "/var/log/messages")
 	a.mailLog = detect.MailLogPath(cfg.Logs.Mail)
 }
 
@@ -110,6 +110,7 @@ func (a *Agent) startPlatform(start func(func(context.Context))) {
 	if len(a.cfg.MonitoredServices) > 0 {
 		start(a.serviceLoop)
 	}
+	start(a.healthLoop)
 	if collect.HasPackageUpdateSource() {
 		start(a.packageUpdatesLoop)
 	}

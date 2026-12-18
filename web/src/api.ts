@@ -1,6 +1,57 @@
 // Typed client for the dashboard API (SPEC §14). Keep types in sync with backend/src/Kella.Api/Endpoints.
 
 export type Severity = 'Info' | 'Warning' | 'Critical' | 'Down'
+export interface EditionInfo { edition: 'full' | 'lite' }
+export interface PlanUsage {
+  edition: 'full' | 'lite'
+  tier: number | null
+  source: string | null
+  limits: {
+    servers: number; monitors: number; monitorIntervalSec: number
+    retentionDays: number; members: number; webGuard: boolean; whiteLabel: boolean
+  } | null
+  usage: { servers: number; members: number; monitors: number }
+}
+export interface Monitor {
+  id: string; name: string; kind: 'http' | 'tcp' | 'heartbeat'
+  target: string; port: number | null; intervalSec: number; graceSec: number
+  enabled: boolean; showOnStatusPage: boolean
+  status: 'unknown' | 'up' | 'down'; consecutiveFailures: number
+  lastCheckedAt: string | null; lastSuccessAt: string | null; lastFailureAt: string | null
+  lastPingAt: string | null; lastLatencyMs: number | null; lastStatusCode: number | null
+  lastError: string | null; sslExpiresAt: string | null; domainExpiresAt: string | null
+  pingUrl: string | null
+  keyword: string | null; keywordMustContain: boolean
+  responseTimeThresholdMs: number | null; pausedUntil: string | null
+  /** List endpoint only: 30-day uptime and per-day buckets (checks=0 = no data). */
+  uptimePct30d: number | null
+  days: { date: string; checks: number; failures: number; uptimePct: number | null }[] | null
+  /** List endpoint only: last 48 latencies from the past 24h, oldest first. */
+  recentLatencies: { ts: string; latencyMs: number; ok: boolean }[] | null
+}
+export interface MonitorInput {
+  name: string; kind: string; target: string | null; port: number | null
+  intervalSec: number | null; graceSec: number | null; enabled: boolean; showOnStatusPage: boolean
+  keyword?: string | null; keywordMustContain?: boolean; responseTimeThresholdMs?: number | null
+}
+export interface MonitorHistory {
+  uptimePct: number | null
+  checks: { ts: string; ok: boolean; latencyMs: number | null; statusCode: number | null; error: string | null }[]
+}
+export interface StatusPageSettings { slug: string | null; title: string; enabled: boolean }
+export interface PublicStatus {
+  title: string; updatedAt: string
+  monitors: { name: string; status: string; uptimePct: number | null }[]
+}
+export interface BlacklistData {
+  servers: { id: string; name: string; ip: string | null }[]
+  reputations: {
+    ip: string; listed: boolean; returnCode: string | null; listedSince: string | null; lastChecked: string
+    listedCount: number; sourceCount: number
+    sources: { source: string; status: string; returnCode: string | null; lastSeenAt: string }[]
+  }[]
+  history: { ip: string; source: string; status: string; returnCode: string | null; firstSeenAt: string; lastSeenAt: string }[]
+}
 export type SshRuleParameters = { failureThreshold: number; windowMinutes: number; blockTtlSeconds: number }
 export type IncidentStatus = 'Open' | 'Contained' | 'Resolved'
 
@@ -43,7 +94,13 @@ export interface ServerListItem {
   guards: string[]
   lastSeenAt: string | null
   lastHeartbeatAt?: string | null
+  pausedUntil?: string | null
+  failedServices?: string[]
+  servicesCheckedAt?: string | null
+  containersJson?: string | null
+  containersCheckedAt?: string | null
 }
+export interface ContainerRow { name: string; image: string; state: string; restarts: number }
 
 export interface HostMetrics {
   ts: string
@@ -150,6 +207,7 @@ export interface AiProviderSettings {
   provider: string
   model: string
   hasKey: boolean
+  baseUrl: string | null
   models: Record<string, string>
 }
 
@@ -259,10 +317,17 @@ export interface GuardData {
   since: string
 }
 export interface AlertRoute { severity: Severity; channels: string[] }
+export interface OrgAlertChannel { id: string; kind: 'slack' | 'discord' | 'teams' | 'googlechat' | 'pagerduty' | 'opsgenie' | 'webhook'; name: string; url: string; enabled: boolean; hasSecret: boolean }
+export interface SupportLicense {
+  licenseKey: string; tier: number; status: string; organizationId: string | null
+  activatedAt: string | null; deactivatedAt: string | null; lastEvent: string | null
+  organization: { id: string; name: string } | null
+  events: { event: string; eventTimestamp: string; receivedAt: string }[]
+}
 export interface AlertSettings { routes: AlertRoute[]; supportedChannels: string[] }
 export interface AlertContact { id: string; name: string; email: string; phone: string | null; telegramChatId: string | null }
 export interface OnCallPolicy { timeZone: string; quietStart: string | null; quietEnd: string | null;
-  primary: string[]; backup: string[]; escalationMinutes: number }
+  primary: string[]; backup: string[]; escalationMinutes: number; reminderMinutes?: number; reminderMax?: number }
 export interface OnCallSettings { policy: OnCallPolicy; contacts: AlertContact[]; configured: Record<string, boolean> }
 export interface AuditEntry { id: string; ts: string; actorType: string; actorId: string; verb: string; target: string }
 
@@ -319,7 +384,12 @@ export interface RiskRow { nodeId: string; type: string; key: string; name: stri
 export interface CampaignRow { attackerId: string; ip: string; tenants: number; guards: number; servers: number; attempts: number;
   firstSeen: string; lastSeen: string; targets: { nodeId: string; type: string; key: string; guard: string | null; count: number }[] }
 
+export interface SignupInput { name: string; email: string; password: string; organizationName: string; licenseKey: string | null }
+
 export const api = {
+  signup: (input: SignupInput) => request<{ organizationId: string; totpSetupRequired: boolean }>(
+    input.licenseKey ? '/api/appsumo/signup' : '/api/auth/signup',
+    { method: 'POST', body: JSON.stringify(input) }),
   mailSecurity: (customer: string, days: number, offset = 0, decision = '', held = false) => request<MailSecurityData>('/api/mail-security?' +
     mailSecurityQuery(customer, days) + '&offset=' + offset + '&decision=' + encodeURIComponent(decision) + '&held=' + held),
   mailSecurityReportUrl: (customer: string, days: number) => '/api/mail-security/report.csv?' + mailSecurityQuery(customer, days),
@@ -389,11 +459,33 @@ export const api = {
   setActionPause: (paused: boolean) => request<void>('/api/settings/actions', { method: 'PUT', body: JSON.stringify({ paused }) }),
   saveAlertSettings: (routes: AlertRoute[]) => request<void>('/api/settings/alerts', { method: 'PUT', body: JSON.stringify({ routes }) }),
   testAlert: (channel: string) => request<void>(`/api/settings/alerts/test/${channel}`, { method: 'POST' }),
+  alertChannels: () => request<OrgAlertChannel[]>('/api/settings/alerts/channels'),
+  addAlertChannel: (input: { kind: string; name: string; url: string; secret: string | null }) =>
+    request<OrgAlertChannel>('/api/settings/alerts/channels', { method: 'POST', body: JSON.stringify(input) }),
+  deleteAlertChannel: (id: string) => request<void>(`/api/settings/alerts/channels/${id}`, { method: 'DELETE' }),
+  testAlertChannel: (id: string) => request<void>(`/api/settings/alerts/channels/${id}/test`, { method: 'POST' }),
+  supportLicense: (key: string) => request<SupportLicense>(`/api/support/licenses/${encodeURIComponent(key)}`),
   onCall: () => request<OnCallSettings>('/api/settings/alerts/on-call'),
   saveOnCall: (policy: OnCallPolicy) => request<void>('/api/settings/alerts/on-call', { method: 'PUT', body: JSON.stringify(policy) }),
   saveAlertContact: ({ id, phone, telegramChatId }: AlertContact) => request<void>(`/api/settings/alerts/contacts/${id}`,
     { method: 'PUT', body: JSON.stringify({ phone, telegramChatId }) }),
   me: () => request<AuthUser>('/api/auth/me'),
+  edition: () => request<EditionInfo>('/api/edition'),
+  plan: () => request<PlanUsage>('/api/plan'),
+  monitors: () => request<Monitor[]>('/api/monitors'),
+  createMonitor: (input: MonitorInput) => request<Monitor>('/api/monitors', { method: 'POST', body: JSON.stringify(input) }),
+  updateMonitor: (id: string, input: MonitorInput) => request<Monitor>(`/api/monitors/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
+  deleteMonitor: (id: string) => request<void>(`/api/monitors/${id}`, { method: 'DELETE' }),
+  monitorHistory: (id: string) => request<MonitorHistory>(`/api/monitors/${id}/history`),
+  regeneratePingToken: (id: string) => request<Monitor>(`/api/monitors/${id}/ping-token`, { method: 'POST' }),
+  pauseMonitor: (id: string, minutes: number) => request<Monitor>(`/api/monitors/${id}/pause`, { method: 'POST', body: JSON.stringify({ minutes }) }),
+  pauseServer: (id: string, minutes: number) => request<ServerListItem>(`/api/servers/${id}/pause`, { method: 'POST', body: JSON.stringify({ minutes }) }),
+  statusPage: () => request<StatusPageSettings>('/api/status-page'),
+  saveStatusPage: (input: { slug: string; title: string; enabled: boolean }) =>
+    request<StatusPageSettings>('/api/status-page', { method: 'PUT', body: JSON.stringify(input) }),
+  publicStatus: (slug: string) => request<PublicStatus>(`/api/public/status/${encodeURIComponent(slug)}`),
+  blacklist: () => request<BlacklistData>('/api/blacklist'),
+  checkBlacklist: () => request<{ ok: boolean }>('/api/blacklist/check', { method: 'POST' }),
   login: (email: string, password: string, totpCode?: string) =>
     request<LoginResult>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password, totpCode: totpCode || null }) }),
   logout: () => request<void>('/api/auth/logout', { method: 'POST' }),
@@ -449,8 +541,12 @@ export const api = {
     { method: 'PUT', body: JSON.stringify(schedule) }),
   regenerateIncidentAnalysis: (id: string) => request<void>(`/api/incidents/${id}/analysis/regenerate`, { method: 'POST' }),
   aiProviderSettings: () => request<AiProviderSettings>('/api/settings/ai'),
-  saveAiProviderSettings: (input: { enabled: boolean; provider: string; model: string; apiKey: string | null; clearApiKey: boolean }) =>
+  saveAiProviderSettings: (input: { enabled: boolean; provider: string; model: string; apiKey: string | null; clearApiKey: boolean; baseUrl: string | null }) =>
     request<void>('/api/settings/ai', { method: 'PUT', body: JSON.stringify(input) }),
+  testAiProvider: () => request<{ ok: boolean; provider: string; model: string; reply: string }>('/api/settings/ai/test', { method: 'POST' }),
+  mcpTokenState: () => request<{ hasToken: boolean }>('/api/settings/mcp'),
+  createMcpToken: () => request<{ token: string }>('/api/settings/mcp/token', { method: 'POST' }),
+  revokeMcpToken: () => request<void>('/api/settings/mcp/token', { method: 'DELETE' }),
   incidentResponders: () => request<{ id: string; name: string }[]>('/api/incidents/responders'),
   updateIncident: (id: string, operation: string, updatedAt: string, assignedToId?: string | null) =>
     request<void>(`/api/incidents/${id}/lifecycle`, { method: 'POST', body: JSON.stringify({ operation, updatedAt, assignedToId }) }),

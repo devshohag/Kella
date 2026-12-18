@@ -1,10 +1,11 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { api, timeAgo, type EnrollmentKey, type ServerListItem } from '../api'
-import { ServerMetrics } from './ServerMetrics'
+import { api, timeAgo, type ContainerRow, type EnrollmentKey, type ServerListItem } from '../api'
+import { ServerMetrics, ServerUsageBars } from './ServerMetrics'
 import { ServerFileChanges } from './ServerFileChanges'
 import styles from './Servers.module.css'
+import { diagnosticChecksForEdition, type Edition } from '../edition'
 
 type Step = { label: string; status: 'waiting' | 'done' | 'active' }
 
@@ -24,7 +25,7 @@ function WindowsActivity({ serverId }: { serverId: string }) {
   </details>
 }
 
-function ServerDiagnostics({ server }: { server: ServerListItem }) {
+function ServerDiagnostics({ server, edition }: { server: ServerListItem; edition: Edition | undefined }) {
   const [name, setName] = useState('proc')
   const windows = server.capabilities?.['platform.windows'] === 'available'
   const run = useMutation({ mutationFn: () => api.runDiagnostic(server.id, name) })
@@ -37,15 +38,8 @@ function ServerDiagnostics({ server }: { server: ServerListItem }) {
   return <details>
     <summary>Diagnostics</summary>
     <label>Check <select value={name} onChange={e => setName(e.target.value)}>
-      <option value="proc">Host uptime source</option>
-      {windows ? <>
-        <option value="windows-security-log">Windows Security log</option>
-        <option value="windows-system-log">Windows System log</option>
-        <option value="windows-defender-log">Microsoft Defender log</option>
-      </> : <>
-        <option value="auth-log">Authentication log</option>
-        <option value="mail-log">Mail log</option>
-      </>}
+      {diagnosticChecksForEdition(edition, windows).map(check =>
+        <option key={check.value} value={check.value}>{check.label}</option>)}
     </select></label>
     <button className="btn" disabled={server.status !== 'Online' || run.isPending || (!!run.data && (!result.data || result.data.status === 'Queued') && !result.isError)}
       onClick={() => run.mutate()}>Run check</button>
@@ -53,6 +47,46 @@ function ServerDiagnostics({ server }: { server: ServerListItem }) {
     {result.error && <p role="alert">{result.error.message}</p>}
     {run.data && <p role="status">{result.data?.status ?? 'Queued'}{result.data?.output && ` · ${result.data.output}`}</p>}
   </details>
+}
+
+function ServerHealth({ server }: { server: ServerListItem }) {
+  const queryClient = useQueryClient()
+  const pause = useMutation({
+    mutationFn: (minutes: number) => api.pauseServer(server.id, minutes),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['servers'] }),
+  })
+  let containers: ContainerRow[] = []
+  try { containers = JSON.parse(server.containersJson ?? '[]') as ContainerRow[] } catch { containers = [] }
+  const [now] = useState(() => Date.now())
+  const paused = server.pausedUntil && new Date(server.pausedUntil).getTime() > now
+  return (
+    <div style={{ marginTop: 8 }}>
+      {server.servicesCheckedAt && (
+        <div className="cap">
+          Services: {server.failedServices?.length
+            ? <span className="pill crit">failed: {server.failedServices.join(', ')}</span>
+            : <span className="pill ok">no failed services</span>}
+        </div>
+      )}
+      {server.containersCheckedAt && containers.length > 0 && (
+        <div className="cap" style={{ marginTop: 4 }}>
+          Containers: {containers.map(c => (
+            <span key={c.name} className={`pill ${c.state === 'running' ? 'ok' : 'crit'}`}
+              title={`${c.image} · restarts ${c.restarts}`} style={{ marginRight: 4 }}>
+              {c.name} · {c.state}
+            </span>
+          ))}
+        </div>
+      )}
+      <div style={{ marginTop: 6 }}>
+        {paused
+          ? <><span className="pill warn">maintenance until {new Date(server.pausedUntil!).toLocaleString()}</span>{' '}
+            <button className="btn" disabled={pause.isPending} onClick={() => pause.mutate(0)}>End maintenance</button></>
+          : <button className="btn" disabled={pause.isPending} onClick={() => pause.mutate(60)}>Maintenance 1h</button>}
+        {pause.error && <p role="alert">{pause.error.message}</p>}
+      </div>
+    </div>
+  )
 }
 
 function buildSteps(server: ServerListItem | null): Step[] {
@@ -133,6 +167,8 @@ export function Servers() {
   const servers = useQuery({ queryKey: ['servers'], queryFn: api.servers, refetchInterval: 5_000 })
   const visibleServers = servers.data?.filter(server => !selected || server.id === selected)
   const session = useQuery({ queryKey: ['me'], queryFn: api.me })
+  const edition = useQuery({ queryKey: ['edition'], queryFn: api.edition, retry: false, staleTime: 300_000 })
+  const isLite = edition.data?.edition === 'lite'
   const canRespond = ['Owner', 'Admin', 'Responder'].includes(session.data?.role ?? '')
   const [key, setKey] = useState<EnrollmentKey | null>(null)
   const [platform, setPlatform] = useState('linux')
@@ -149,16 +185,16 @@ export function Servers() {
     <div className="page">
       <div>
         <h1>Servers</h1>
-        <div className="sub">Install the Linux or Windows agent to report services and server health.</div>
+        <div className="sub">{isLite ? 'Install the Linux agent to report services and server health.' : 'Install the Linux or Windows agent to report services and server health.'}</div>
       </div>
 
       <section className="panel">
         <div className="panel-head">
           <h2>Add a server</h2>
-          <label>Platform <select value={platform} onChange={event => { setPlatform(event.target.value); setCopied(false) }}>
+          {!isLite && <label>Platform <select value={platform} onChange={event => { setPlatform(event.target.value); setCopied(false) }}>
             <option value="linux">Linux</option>
             <option value="windows">Windows</option>
-          </select></label>
+          </select></label>}
           <button className="btn primary" onClick={() => create.mutate()} disabled={!canRespond || create.isPending}>
             {create.isPending ? 'Creating…' : platform === 'windows' ? 'Create enrollment key' : 'Create install command'}
           </button>
@@ -167,7 +203,7 @@ export function Servers() {
         {enrollment.error && <div className="error">Could not check enrollment: {enrollment.error.message}</div>}
         {key ? (
           <div className={styles.installBlock}>
-            <p className="cap">Use the verified release bundle and your organization’s trusted release public key.</p>
+            <p className="cap">Run this one command on your server (Debian 11/12/13, Ubuntu 20.04/22.04/24.04, AlmaLinux/Rocky/RHEL/Oracle/CloudLinux 8/9/10, CentOS Stream 9/10, Fedora 40/41/42, Amazon Linux 2023, openSUSE Leap 15.6/16 and Raspberry Pi OS (arm64)). It downloads the signed agent, verifies it, enrolls the server and starts the service.</p>
             <div className={styles.installCmd}>
               <code className="mono">{installValue}</code>
               <button className="btn" onClick={() => { if (installValue) void navigator.clipboard.writeText(installValue).then(() => setCopied(true)) }}>
@@ -193,14 +229,16 @@ export function Servers() {
         {servers.error && <div className="error">Could not load servers: {servers.error.message}</div>}
         {visibleServers?.length === 0 && <div className="empty">{selected ? 'This server is unavailable.' : 'No servers yet.'}</div>}
         {!!visibleServers?.length && (
-          <table>
+          <div className="table-wrap"><table>
             <thead><tr><th>Server</th><th>Detected</th><th>Guard candidates</th><th>Status</th><th>Last seen</th></tr></thead>
             <tbody>
               {visibleServers.map((s) => (
                 <tr key={s.id}>
                   <td><b style={{ fontWeight: 500 }}>{s.name}</b><div className="cap mono">{s.publicIp ?? '—'}</div>
-                    <ServerMetrics serverId={s.id} /><ServerFileChanges serverId={s.id} />
-                    {s.capabilities?.['platform.windows'] === 'available' && <WindowsActivity serverId={s.id} />}
+                    <ServerUsageBars serverId={s.id} /><ServerMetrics serverId={s.id} /><ServerFileChanges serverId={s.id} />
+                    {!isLite && s.capabilities?.['platform.windows'] === 'available' && <WindowsActivity serverId={s.id} />}
+                    <ServerHealth server={s} />
+                    {s.capabilities?.['executor.nft'] === 'unavailable-monitor-only' && <div><span className="pill warn">Monitor-only: auto-block unavailable (no nftables)</span></div>}
                     <Link to={`/incidents?serverId=${encodeURIComponent(s.id)}`}>View incidents</Link></td>
                   <td>{s.detected.map((d) => <span key={d} className="chip">{d}</span>)}
                     {s.capabilities && Object.keys(s.capabilities).length > 0 && <details>
@@ -208,7 +246,7 @@ export function Servers() {
                       <ul>{Object.entries(s.capabilities).sort(([a], [b]) => a.localeCompare(b)).map(([name, status]) =>
                         <li key={name}>{name} · {name.startsWith('version.') ? status : status.replaceAll('-', ' ')}</li>)}</ul>
                     </details>}
-                    {(session.data?.role === 'Owner' || session.data?.role === 'Admin') && <ServerDiagnostics server={s} />}
+                    {(session.data?.role === 'Owner' || session.data?.role === 'Admin') && <ServerDiagnostics server={s} edition={edition.data?.edition} />}
                   </td>
                   <td>{s.guards.map((g) => <span key={g} className="chip guard">{g}</span>)}</td>
                   <td><span className={`pill ${s.status === 'Online' ? 'ok' : s.status === 'Offline' ? 'crit' : s.status === 'Degraded' ? 'warn' : ''}`}>{s.status}</span></td>
@@ -216,7 +254,7 @@ export function Servers() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </section>
     </div>

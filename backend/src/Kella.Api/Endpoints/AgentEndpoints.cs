@@ -52,7 +52,7 @@ public static class AgentEndpoints
         authed.MapPost("/commands/{id:guid}/ack", AckCommandAsync);
     }
 
-    private static async Task<IResult> EnrollAsync(EnrollRequest req, KellaDbContext db, OrgContext org, CommandSigner signer, CancellationToken ct)
+    private static async Task<IResult> EnrollAsync(EnrollRequest req, KellaDbContext db, OrgContext org, CommandSigner signer, PlanLimitService plans, EditionState edition, CancellationToken ct)
     {
         var keyHash = Tokens.Hash(req.EnrollmentKey);
         var organizationId = await CredentialOrganization.EnrollmentAsync(db, keyHash, ct);
@@ -63,6 +63,15 @@ public static class AgentEndpoints
             .FirstOrDefaultAsync(k => k.KeyHash == keyHash && k.ExpiresAt > DateTimeOffset.UtcNow && k.UsesLeft > 0, ct);
         if (key is null)
             return Results.Problem("Enrollment key is invalid or expired.", statusCode: 401);
+
+        // Lite is the Linux server guard: Windows agents belong to Full Kella.
+        if (edition.IsLite && (req.Os.Contains("windows", StringComparison.OrdinalIgnoreCase) ||
+                req.Os.Contains("kubernetes", StringComparison.OrdinalIgnoreCase)))
+            return Results.Problem("This edition supports Linux agents only. Windows and Kubernetes need Full Kella.", statusCode: 403);
+
+        // Plan limit blocks the new server without consuming the enrollment key.
+        var check = await plans.CheckServerAsync(id, ct);
+        if (!check.Allowed) return PlanEndpoints.PlanLimitError(check);
 
         key.UsesLeft--;
 
@@ -120,9 +129,13 @@ public static class AgentEndpoints
         address.AddressFamily == (key.EndsWith("v4", StringComparison.Ordinal)
             ? System.Net.Sockets.AddressFamily.InterNetwork : System.Net.Sockets.AddressFamily.InterNetworkV6);
 
-    private static async Task<IResult> PostEventsAsync(EventBatch batch, HttpContext http, KellaDbContext db, CancellationToken ct)
+    private static async Task<IResult> PostEventsAsync(EventBatch batch, HttpContext http, KellaDbContext db,
+        Kella.Infrastructure.Licensing.AppSumoLicenseService licenses, CancellationToken ct)
     {
         var server = AgentAuthFilter.CurrentServer(http);
+        // Lite refund grace (L6): after 7 days deactivated, new events stop.
+        if (!await licenses.AcceptsAgentEventsAsync(server.OrganizationId, DateTimeOffset.UtcNow, ct))
+            return Results.Problem("This license was deactivated and the grace period has ended.", statusCode: 403);
         if (batch.ServerId != server.Id) return Results.Problem("serverId does not match token.", statusCode: 403);
         var now = DateTimeOffset.UtcNow;
         if (batch.Events is null || batch.SchemaVersion != 1 || batch.Platform?.Length > 32 ||
@@ -191,6 +204,31 @@ public static class AgentEndpoints
         if (heartbeatAt is { } sample && (tracked.LastHeartbeatAt is null || sample > tracked.LastHeartbeatAt))
             tracked.LastHeartbeatAt = sample;
         tracked.AgentVersion = batch.AgentVersion;
+        // Phase E snapshots keep per-server service/container status current.
+        foreach (var e in batch.Events)
+        {
+            if (e.Type == EventTypes.ServicesSnapshot && e.Attrs is not null)
+            {
+                tracked.FailedServices = (e.Attrs.GetValueOrDefault("failed") ?? "")
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(u => u.Length <= 128).Take(50).ToList();
+                tracked.ServicesCheckedAt = now;
+            }
+            else if (e.Type == EventTypes.ContainersSnapshot && e.Attrs is not null &&
+                     e.Attrs.TryGetValue("containers", out var containers) && containers.Length <= 4000)
+            {
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(containers);
+                    if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
+                    {
+                        tracked.ContainersJson = containers;
+                        tracked.ContainersCheckedAt = now;
+                    }
+                }
+                catch (System.Text.Json.JsonException) { /* ignore malformed snapshot */ }
+            }
+        }
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException)
         {

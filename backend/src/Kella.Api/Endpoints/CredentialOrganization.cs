@@ -25,6 +25,17 @@ internal static class CredentialOrganization
             ? db.Database.SqlQuery<Guid?>($"""SELECT public.kella_enrollment_org({hash}) AS "Value" """).SingleAsync(ct)
             : db.EnrollmentKeys.IgnoreQueryFilters().Where(k => k.KeyHash == hash).Select(k => (Guid?)k.OrganizationId).FirstOrDefaultAsync(ct);
 
+    public static Task<Guid?> HeartbeatAsync(KellaDbContext db, string hash, CancellationToken ct) =>
+        db.Database.IsNpgsql()
+            ? db.Database.SqlQuery<Guid?>($"""SELECT public.kella_heartbeat_org({hash}) AS "Value" """).SingleAsync(ct)
+            : UniqueAsync(db.Monitors.IgnoreQueryFilters().Where(m => m.PingTokenHash == hash).Select(m => m.OrganizationId), ct);
+
+    public static Task<Guid?> StatusPageAsync(KellaDbContext db, string slug, CancellationToken ct) =>
+        db.Database.IsNpgsql()
+            ? db.Database.SqlQuery<Guid?>($"""SELECT public.kella_status_org({slug}) AS "Value" """).SingleAsync(ct)
+            : db.StatusPages.IgnoreQueryFilters().Where(p => p.Slug == slug && p.Enabled)
+                .Select(p => (Guid?)p.OrganizationId).FirstOrDefaultAsync(ct);
+
     private static async Task<Guid?> UniqueAsync(IQueryable<Guid> query, CancellationToken ct)
     {
         var matches = await query.Take(2).ToListAsync(ct);

@@ -9,7 +9,7 @@ export function HourlyChart({ data, colors, mode, label, empty }: {
   label: string
   empty: string
 }) {
-  const W = 860, H = 300, pl = 44, pb = 26, top = 10
+  const W = 960, H = 252, pl = 46, pr = 18, pb = 28, top = 34
   const hours = data.series[0]?.counts.length ?? 24
   const totals = Array.from({ length: hours }, (_, i) => data.series.reduce((sum, s) => sum + s.counts[i], 0))
   const peak = mode === 'stacked' ? Math.max(0, ...totals) : Math.max(0, ...data.series.flatMap(s => s.counts))
@@ -18,13 +18,14 @@ export function HourlyChart({ data, colors, mode, label, empty }: {
   const max = niceMax(peak)
   const ticks = [0, max / 4, max / 2, (max * 3) / 4, max]
   const y = (v: number) => H - pb - (v / max) * (H - pb - top)
-  const bw = (W - pl) / hours
+  const bw = (W - pl - pr) / hours
   const start = Date.parse(data.start)
   const hourLabel = (i: number) => new Date(start + i * 3_600_000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
   const peakHour = mode === 'stacked' ? totals.indexOf(peak)
     : Math.max(...data.series.map(s => s.counts.indexOf(peak)))
   const peakX = pl + peakHour * bw + bw / 2
-  const peakAnchor = peakX > W - 60 ? 'end' : peakX < pl + 60 ? 'start' : 'middle'
+  const peakLabelX = Math.min(Math.max(peakX, pl + 36), W - pr - 36)
+  const peakLabelY = Math.max(20, y(peak) - 10)
 
   return <figure className={styles.figure}>
     <div className={styles.legend}>
@@ -32,7 +33,7 @@ export function HourlyChart({ data, colors, mode, label, empty }: {
     </div>
     <svg viewBox={`0 0 ${W} ${H}`} className={styles.svg} role="img" aria-label={label}>
       {ticks.map(v => <g key={v}>
-        <line x1={pl} x2={W} y1={y(v)} y2={y(v)} className={styles.grid} />
+        <line x1={pl} x2={W - pr} y1={y(v)} y2={y(v)} className={styles.grid} />
         <text x={pl - 8} y={y(v) + 4} textAnchor="end" className={styles.axis}>{format(v)}</text>
       </g>)}
       {Array.from({ length: hours }, (_, i) => {
@@ -41,10 +42,11 @@ export function HourlyChart({ data, colors, mode, label, empty }: {
         let bars
         if (mode === 'stacked') {
           let base = H - pb
+          const w = Math.min(bw - 8, 30)
           bars = data.series.map((s, k) => {
             const h = H - pb - y(s.counts[i])
             base -= h
-            return <rect key={s.key} x={x + 2} y={base} width={bw - 4} height={h} fill={colors[k]} />
+            return <rect key={s.key} x={x + (bw - w) / 2} y={base} width={w} height={h} rx={2} fill={colors[k]} />
           })
         } else {
           const w = (bw - 6) / data.series.length
@@ -57,8 +59,10 @@ export function HourlyChart({ data, colors, mode, label, empty }: {
           {i % 4 === 0 && <text x={x + bw / 2} y={H - 6} textAnchor="middle" className={styles.axis}>{hourLabel(i)}</text>}
         </g>
       })}
-      <text x={peakAnchor === 'end' ? W : peakAnchor === 'start' ? pl : peakX} y={Math.max(top + 12, y(peak) - 6)}
-        textAnchor={peakAnchor} className={styles.peak}>Peak {format(peak)}</text>
+      <g>
+        <rect x={peakLabelX - 34} y={peakLabelY - 17} width={68} height={22} rx={11} className={styles.peakBg} />
+        <text x={peakLabelX} y={peakLabelY - 2} textAnchor="middle" className={styles.peak}>Peak {format(peak)}</text>
+      </g>
     </svg>
   </figure>
 }

@@ -1,6 +1,7 @@
 using System.Net.Mail;
 using System.Text;
 using Kella.Core.Domain;
+using Kella.Infrastructure.Ai;
 using Kella.Infrastructure.Alerting;
 using Kella.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
@@ -11,7 +12,8 @@ using Microsoft.Extensions.Logging;
 namespace Kella.Infrastructure.Reports;
 
 public sealed class ReportSummaryWorker(IServiceScopeFactory scopes, SmtpNotification smtp,
-    ILogger<ReportSummaryWorker> log) : BackgroundService
+    Microsoft.Extensions.Configuration.IConfiguration config,
+    ILogger<ReportSummaryWorker> log, IAiProviderFactory? aiProviders = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -33,15 +35,21 @@ public sealed class ReportSummaryWorker(IServiceScopeFactory scopes, SmtpNotific
         foreach (var organization in organizations)
         {
             var schedule = SummarySchedule.Read(organization);
-            if ((!schedule.Weekly && !schedule.Daily) || schedule.Recipients.Length == 0) continue;
+            // Lite (L8): the weekly "attacks stopped" report is on by default
+            // for owners/admins unless the organization configured its own schedule.
+            var liteDefault = string.Equals(config["Kella:Edition"], "Lite", StringComparison.OrdinalIgnoreCase) &&
+                              schedule.Recipients.Length == 0;
+            if (liteDefault) schedule = schedule with { Weekly = true };
+            if ((!schedule.Weekly && !schedule.Daily) || (schedule.Recipients.Length == 0 && !liteDefault)) continue;
             var timeZoneId = NotificationPolicy.Read(organization.Settings).TimeZone;
             if (!TimeZoneInfo.TryFindSystemTimeZoneById(timeZoneId, out var zone)) continue;
             using var scope = scopes.CreateScope();
             scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organization.Id);
             var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
             var reports = scope.ServiceProvider.GetRequiredService<OperationalReports>();
-            var recipients = await db.Users.AsNoTracking().Where(u => schedule.Recipients.Contains(u.Id) &&
-                u.Role != UserRole.Viewer && u.WorkspaceAccessId == null && u.TenantAccessId == null).ToListAsync(ct);
+            var recipients = await db.Users.AsNoTracking().Where(u =>
+                (liteDefault ? u.Role == UserRole.Owner || u.Role == UserRole.Admin : schedule.Recipients.Contains(u.Id)) &&
+                u.WorkspaceAccessId == null && u.TenantAccessId == null).ToListAsync(ct);
             foreach (var period in schedule.Due(now, zone))
             {
                 var known = await db.ReportSummaryDeliveries.AsNoTracking().Where(d => d.PeriodKey == period.Key)
@@ -51,12 +59,15 @@ public sealed class ReportSummaryWorker(IServiceScopeFactory scopes, SmtpNotific
                 var report = await reports.BuildAsync(new(organization.Id, null, null),
                     new(period.From, period.To, "organization", null), ct);
                 if (report is null) continue;
-                var body = Format(report, schedule.IncludeAi);
+                var body = Format(report, schedule.IncludeAi) + await AiParagraphAsync(organization, report, ct);
                 foreach (var target in targets)
                     db.ReportSummaryDeliveries.Add(new ReportSummaryDelivery
                     {
                         OrganizationId = organization.Id, RecipientId = target.Id, RecipientEmail = target.Email,
-                        PeriodKey = period.Key, Subject = $"Kella operational summary {period.Key}",
+                        PeriodKey = period.Key,
+                        Subject = period.Key.StartsWith("weekly:", StringComparison.Ordinal)
+                            ? $"Kella weekly report: attacks stopped {period.Key[7..]}"
+                            : $"Kella operational summary {period.Key}",
                         Body = body, NextAttemptAt = now,
                     });
                 try { await db.SaveChangesAsync(ct); }
@@ -102,6 +113,34 @@ public sealed class ReportSummaryWorker(IServiceScopeFactory scopes, SmtpNotific
         }
     }
 
+    // Optional BYOK paragraph: only when the owner enabled AI with their own
+    // key. Any provider failure falls back to the deterministic report above;
+    // the report itself never depends on AI.
+    private async Task<string> AiParagraphAsync(Organization organization, OperationalReport report, CancellationToken ct)
+    {
+        if (aiProviders is null) return "";
+        var settings = AiProviderSettings.Read(organization);
+        var provider = aiProviders.Create(organization, settings);
+        if (provider is null) return "";
+        var stopped = report.Actions.Count(a => a.Outcome == "Succeeded" && a.Kind is "block_ip" or "hold_sender");
+        var facts = $"Period {report.Range.From:u} to {report.Range.To:u}. Incidents: {report.Incidents.Count}. " +
+            $"Attacks stopped: {stopped}. Top incident types: " +
+            string.Join(", ", report.Incidents.GroupBy(i => i.Type).OrderByDescending(g => g.Count()).Take(5)
+                .Select(g => $"{g.Key} x{g.Count()}")) + ".";
+        try
+        {
+            var text = await provider.CompleteTextAsync(
+                "Write a short plain-English summary (max 120 words) of these server-guard facts for the server owner. " +
+                "Use only the supplied facts, do not invent numbers, no commands.", facts, ct);
+            return "\nAI-generated summary (your provider key):\n" + text + "\n";
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("Weekly AI summary skipped ({ExceptionType}).", ex.GetType().Name);
+            return "";
+        }
+    }
+
     private static async Task<bool> SaveAsync(KellaDbContext db, ReportSummaryDelivery delivery, CancellationToken ct)
     {
         try { await db.SaveChangesAsync(ct); return true; }
@@ -113,6 +152,9 @@ public sealed class ReportSummaryWorker(IServiceScopeFactory scopes, SmtpNotific
         var text = new StringBuilder();
         text.AppendLine($"UTC period {report.Range.From:u} to {report.Range.To:u}");
         text.AppendLine($"Incidents {report.Incidents.Count} · findings {report.Findings.Count} · actions {report.Actions.Count} · health observations {report.Health.Count}");
+        var stopped = report.Actions.Count(a => a.Outcome == "Succeeded" &&
+            a.Kind is "block_ip" or "hold_sender");
+        text.AppendLine($"Attacks stopped this period: {stopped}");
         foreach (var row in report.Incidents.Take(20))
             text.AppendLine($"INC-{row.Number} {row.Severity} {row.Status} {row.Type}");
         if (report.Truncated) text.AppendLine("Result limit reached. Run a shorter report in the dashboard.");

@@ -7,7 +7,7 @@
 @font-face { font-family: PlexMono; font-weight: 400; src: url(../assets/fonts/mono-400.woff2) format('woff2'); font-display: swap; }
 
 :root {
-  --canvas: #E9EDF1;
+  --canvas: #EDF0F4;
   --surface: #FFFFFF;
   --ink: #0E1A2B;
   --muted: #5B6778;
@@ -32,9 +32,16 @@
   --font-num: PlexCond, Plex, sans-serif;
   --font-mono: PlexMono, ui-monospace, monospace;
 
-  --radius-panel: 10px;
-  --radius-btn: 8px;
-  --radius-pill: 20px;
+  --radius-panel: 14px;
+  --radius-btn: 9px;
+  --radius-pill: 999px;
+
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px; --space-8: 32px;
+  --surface-soft: #F7F9FB;
+  --shadow-card: 0 1px 2px rgb(14 26 43 / 0.04), 0 8px 24px -12px rgb(14 26 43 / 0.12);
+  --shadow-raised: 0 2px 4px rgb(14 26 43 / 0.06), 0 16px 32px -16px rgb(14 26 43 / 0.18);
+  --focus-ring: 0 0 0 3px rgb(47 91 234 / 0.18);
 }
 
 /* Approved public landing page palette. */

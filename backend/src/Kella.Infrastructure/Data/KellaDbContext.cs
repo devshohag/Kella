@@ -44,6 +44,13 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
     public DbSet<GraphState> GraphStates => Set<GraphState>();
     public DbSet<GraphRollup> GraphRollups => Set<GraphRollup>();
     public DbSet<MailboxCountry> MailboxCountries => Set<MailboxCountry>();
+    public DbSet<PlanLimits> PlanLimits => Set<PlanLimits>();
+    public DbSet<UptimeMonitor> Monitors => Set<UptimeMonitor>();
+    public DbSet<MonitorCheck> MonitorChecks => Set<MonitorCheck>();
+    public DbSet<StatusPage> StatusPages => Set<StatusPage>();
+    public DbSet<AppSumoLicense> AppSumoLicenses => Set<AppSumoLicense>();
+    public DbSet<AppSumoEvent> AppSumoEvents => Set<AppSumoEvent>();
+    public DbSet<OrgAlertChannel> OrgAlertChannels => Set<OrgAlertChannel>();
 
     public Task<bool> IsOrganizationActiveAsync(Guid id, CancellationToken ct) =>
         Organizations.AnyAsync(o => o.Id == id && o.DisabledAt == null, ct);
@@ -76,6 +83,8 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
         b.Entity<Server>().PrimitiveCollection(x => x.Detected).HasColumnType("jsonb");
         b.Entity<Server>().PrimitiveCollection(x => x.Guards).HasColumnType("text[]");
         b.Entity<Server>().Property(x => x.Capabilities).HasJsonConversion().HasColumnType("jsonb");
+        b.Entity<Server>().PrimitiveCollection(x => x.FailedServices).HasColumnType("jsonb");
+        b.Entity<Server>().Property(x => x.ContainersJson).HasColumnType("jsonb");
 
         b.Entity<EnrollmentKey>().ToTable("enrollment_keys").HasIndex(x => x.KeyHash).IsUnique();
 
@@ -180,6 +189,19 @@ public sealed class KellaDbContext(DbContextOptions<KellaDbContext> options, IOr
         b.Entity<MailboxCountry>().ToTable("mailbox_countries")
             .HasKey(x => new { x.OrganizationId, x.ServerId, x.Scope, x.Mailbox, x.Country });
         b.Entity<MailboxCountry>().HasIndex(x => new { x.OrganizationId, x.LastSeenAt });
+        b.Entity<PlanLimits>().ToTable("plan_limits").HasKey(x => x.OrganizationId);
+        b.Entity<UptimeMonitor>().ToTable("monitors").HasIndex(x => new { x.OrganizationId, x.Enabled });
+        b.Entity<UptimeMonitor>().HasIndex(x => x.PingTokenHash).IsUnique();
+        b.Entity<MonitorCheck>().ToTable("monitor_checks").HasIndex(x => new { x.OrganizationId, x.MonitorId, x.Ts });
+        b.Entity<StatusPage>().ToTable("status_pages").HasKey(x => x.OrganizationId);
+        b.Entity<StatusPage>().HasIndex(x => x.Slug).IsUnique();
+        b.Entity<AppSumoLicense>().ToTable("appsumo_licenses").HasKey(x => x.LicenseKey);
+        b.Entity<AppSumoLicense>().HasIndex(x => x.OrganizationId);
+        var appsumoEvents = b.Entity<AppSumoEvent>().ToTable("appsumo_events");
+        appsumoEvents.HasIndex(x => new { x.LicenseKey, x.Event, x.CreatedAt }).IsUnique();
+        appsumoEvents.Property(x => x.PayloadJson).HasColumnType("jsonb");
+        b.Entity<OrgAlertChannel>().ToTable("org_alert_channels")
+            .HasIndex(x => new { x.OrganizationId, x.Kind, x.Enabled });
 
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(IOrgScoped).IsAssignableFrom(t.ClrType)))
         {

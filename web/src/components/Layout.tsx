@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { api, canAdminister } from '../api'
+import { planUsageLabel, visibleInEdition } from '../edition'
 import styles from './Layout.module.css'
 
 const nav = [
   { to: '/panel', label: 'Overview', end: true },
   { to: '/incidents', label: 'Incidents' },
   { to: '/servers', label: 'Servers' },
+  { to: '/monitors', label: 'Monitors' },
   { to: '/tenants', label: 'Tenants' },
   { to: '/risk-map', label: 'Risk Map' },
   { to: '/reports', label: 'Reports' },
@@ -35,6 +37,9 @@ export function Layout() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const session = useQuery({ queryKey: ['me'], queryFn: api.me, retry: false, staleTime: 30_000 })
+  const edition = useQuery({ queryKey: ['edition'], queryFn: api.edition, retry: false, staleTime: 300_000 })
+  const isLite = edition.data?.edition === 'lite'
+  const plan = useQuery({ queryKey: ['plan'], queryFn: api.plan, retry: false, staleTime: 30_000, enabled: isLite })
   const logout = useMutation({
     mutationFn: api.logout,
     onSuccess: () => {
@@ -54,19 +59,30 @@ export function Layout() {
           Kella
         </div>
         <nav aria-label="Main">
-          {nav.filter((n) => !session.data?.restricted || ['/incidents', '/risk-map', '/reports', '/mail/security'].includes(n.to)).map((n) => <Item key={n.to} {...n} />)}
+          {nav.filter((n) => visibleInEdition(n.to, edition.data?.edition)).filter((n) => !session.data?.restricted || ['/incidents', '/risk-map', '/reports', '/mail/security'].includes(n.to)).map((n) => <Item key={n.to} {...n} />)}
           {!session.data?.restricted && <>
             <div className={styles.group}>Guards</div>
-            {guards.map((n) => <Item key={n.to} {...n} />)}
+            {guards.filter((n) => visibleInEdition(n.to, edition.data?.edition)).map((n) => <Item key={n.to} {...n} />)}
             <hr className={styles.rule} />
             {settings.map((n) => <Item key={n.to} {...n} />)}
           </>}
           {canAdminister(session.data) && <>
-            <Item to="/admin" label="Admin panel" end />
-            <Item to="/settings/ai" label="AI settings" />
+            {visibleInEdition('/admin', edition.data?.edition) && <Item to="/admin" label="Admin panel" end />}
+            {visibleInEdition('/settings/ai', edition.data?.edition) && <Item to="/settings/ai" label="AI settings" />}
             <Item to="/settings/audit" label="Audit log" />
           </>}
         </nav>
+        {isLite && plan.data?.limits && (
+          <div className={styles.plan}>
+            <div className={styles.planTitle}>Lite plan{plan.data.tier ? ` · Tier ${plan.data.tier}` : ''}</div>
+            <div>{planUsageLabel(plan.data.usage.servers, plan.data.limits.servers, 'servers')}</div>
+            <div>{planUsageLabel(plan.data.usage.members, plan.data.limits.members, 'members')}</div>
+            <div>{planUsageLabel(plan.data.usage.monitors, plan.data.limits.monitors, 'monitors')}</div>
+            <a className={styles.upgrade} href="https://appsumo.com/account/" target="_blank" rel="noreferrer">
+              Upgrade on AppSumo
+            </a>
+          </div>
+        )}
         <div className={styles.account}>
           <div className={styles.who}>{session.data?.name ?? 'Signed in'}</div>
           <div className={styles.email}>{session.data?.email}</div>

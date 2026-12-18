@@ -2,10 +2,30 @@ package detect
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
+// nftBinaryPresent reports whether the nft tool exists at all. On legacy
+// EOL distros (CentOS 7, CloudLinux 7, Amazon Linux 2) it may be absent:
+// the agent then runs monitor-only and says so via this capability instead
+// of hiding behind the generic dry-run "needs-configuration".
+func nftBinaryPresent(dirs []string) bool {
+	for _, dir := range dirs {
+		if info, err := os.Stat(filepath.Join(dir, "nft")); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
+}
+
+var nftSearchDirs = []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/sbin", "/usr/local/bin"}
+
 func nftCapability(ctx context.Context, dryRun, signingKeyReady bool, probe func(context.Context, string, ...string) (string, string)) string {
+	if !nftBinaryPresent(nftSearchDirs) {
+		return "unavailable-monitor-only"
+	}
 	if dryRun || !signingKeyReady {
 		return "needs-configuration"
 	}

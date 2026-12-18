@@ -7,7 +7,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace Kella.Infrastructure.Ai;
 
-public sealed partial record AiProviderSettings(bool Enabled, string Provider, string Model, string? EncryptedKey = null)
+public sealed partial record AiProviderSettings(bool Enabled, string Provider, string Model, string? EncryptedKey = null, string? BaseUrl = null)
 {
     public const string SettingsKey = "aiProvider";
 
@@ -16,6 +16,8 @@ public sealed partial record AiProviderSettings(bool Enabled, string Provider, s
         ["openai"] = "gpt-5-mini",
         ["anthropic"] = "claude-haiku-5-5",
         ["gemini"] = "gemini-3.1-flash-lite",
+        ["openrouter"] = "openai/gpt-5-mini",
+        ["custom"] = "gpt-5-mini",
         ["ollama"] = "gemma3:4b",
     };
 
@@ -26,12 +28,21 @@ public sealed partial record AiProviderSettings(bool Enabled, string Provider, s
 
     public static AiProviderSettings Disabled => new(false, "ollama", Models["ollama"]);
 
-    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$", RegexOptions.CultureInvariant)]
+    // OpenRouter/custom model ids may contain one vendor slash, e.g. openai/gpt-5-mini.
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}(/[A-Za-z0-9][A-Za-z0-9_.:-]{0,95})?$", RegexOptions.CultureInvariant)]
     private static partial Regex ModelName();
 
-    public static bool IsValid(string provider, string? model) =>
+    public static bool IsValid(string provider, string? model, string? baseUrl = null) =>
         Models.ContainsKey(provider) && model is not null && ModelName().IsMatch(model) &&
-        (provider == "ollama" || !model.Contains(':'));
+        (provider == "ollama" || !model.Contains(':')) &&
+        (provider != "custom" || IsValidBaseUrl(baseUrl));
+
+    /// <summary>Custom OpenAI-compatible endpoints must be plain HTTPS origins
+    /// (SSRF guard: no credentials, query or fragment; path prefix allowed).</summary>
+    public static bool IsValidBaseUrl(string? baseUrl) =>
+        Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) &&
+        uri.Scheme == "https" && uri.UserInfo.Length == 0 &&
+        uri.Query.Length == 0 && uri.Fragment.Length == 0 && uri.Host.Length > 0;
 }
 
 public sealed class AiKeyCipher(IConfiguration config)

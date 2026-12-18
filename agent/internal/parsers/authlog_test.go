@@ -62,3 +62,43 @@ func TestAuthLogSample(t *testing.T) {
 		t.Errorf("counts = %v", counts)
 	}
 }
+
+// TestSecureLogSample covers the RHEL-family /var/log/secure format
+// (AlmaLinux/Rocky/RHEL), including the sshd-session process name.
+func TestSecureLogSample(t *testing.T) {
+	f, err := os.Open("testdata/secure.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	counts := map[string]int{}
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		if ev := ParseAuthLine(sc.Text(), time.Now()); ev != nil {
+			counts[ev.Type]++
+		}
+	}
+	if counts[model.TypeSSHAuthFailed] != 3 || counts[model.TypeSSHAuthSuccess] != 1 {
+		t.Errorf("counts = %v", counts)
+	}
+}
+
+// TestOpenSUSEMessagesSample covers openSUSE Leap /var/log/messages
+// (rsyslog ISO timestamps); without rsyslog the agent uses journald.
+func TestOpenSUSEMessagesSample(t *testing.T) {
+	f, err := os.Open("testdata/opensuse-messages.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	counts := map[string]int{}
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		if ev := ParseAuthLine(sc.Text(), time.Now()); ev != nil {
+			counts[ev.Type]++
+		}
+	}
+	if counts[model.TypeSSHAuthFailed] != 2 || counts[model.TypeSSHAuthSuccess] != 1 {
+		t.Errorf("counts = %v", counts)
+	}
+}

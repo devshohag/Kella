@@ -54,9 +54,24 @@ func Capabilities(ctx context.Context, detected []string, procRoot, authLog, mai
 	return facts
 }
 
-// AuthLogPath selects the Linux auth log at startup when configured for auto discovery.
-func AuthLogPath(configured, standard, secure string) string {
-	return resolveLogPath(configured, standard, secure)
+// AuthLogPath selects the Linux auth log at startup when configured for auto
+// discovery: /var/log/auth.log (Debian family), /var/log/secure (RHEL
+// family incl. CloudLinux/Oracle/Amazon), /var/log/messages (openSUSE with
+// rsyslog). If none is readable the caller falls back to journald, which
+// covers openSUSE/Amazon Linux 2023 default installs.
+func AuthLogPath(configured string, candidates ...string) string {
+	if configured != "auto" {
+		return configured
+	}
+	for _, candidate := range candidates {
+		if readable(candidate) == "enabled" {
+			return candidate
+		}
+	}
+	if len(candidates) > 0 {
+		return candidates[0]
+	}
+	return configured
 }
 
 // MailLogPath selects a readable conventional mail log when configured for auto discovery.

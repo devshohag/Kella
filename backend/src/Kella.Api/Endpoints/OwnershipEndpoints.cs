@@ -1,6 +1,7 @@
 using Kella.Core.Domain;
 using Kella.Infrastructure;
 using Kella.Infrastructure.Data;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -8,6 +9,7 @@ namespace Kella.Api.Endpoints;
 
 public sealed record WorkspaceInput(string Name);
 public sealed record ViewerScopeInput(Guid? WorkspaceId, Guid? TenantId);
+public sealed record MemberInput(string Email, string Name, string Role, string Password);
 
 public static class OwnershipEndpoints
 {
@@ -63,6 +65,34 @@ public static class OwnershipEndpoints
                 return Results.Problem("Workspace name already exists.", statusCode: 409);
             }
             return Results.Created("/api/workspaces", workspace);
+        });
+        // Team member creation (Lite tiers cap members; Full is unlimited).
+        writes.MapPost("/users", async (MemberInput input, KellaDbContext db, OrgContext org,
+            HttpContext http, PlanLimitService plans, IPasswordHasher<User> hasher, CancellationToken ct) =>
+        {
+            var email = input.Email?.Trim().ToLowerInvariant();
+            var name = input.Name?.Trim();
+            if (string.IsNullOrEmpty(email) || !email.Contains('@') || email.Length > 320 ||
+                string.IsNullOrEmpty(name) || name.Length > 200 ||
+                !Enum.TryParse<UserRole>(input.Role, true, out var role) || !Enum.IsDefined(role) ||
+                role == UserRole.Owner || (input.Password?.Length ?? 0) < 12)
+                return Results.Problem(
+                    "A valid email, name, role (Admin, Responder or Viewer) and a password of at least 12 characters are required.",
+                    statusCode: 400);
+            var check = await plans.CheckMemberAsync(org.OrganizationId!.Value, ct);
+            if (!check.Allowed) return PlanEndpoints.PlanLimitError(check);
+            if (await db.Users.AnyAsync(u => u.Email == email, ct))
+                return Results.Problem("A user with this email already exists.", statusCode: 409);
+            var user = new User
+            {
+                OrganizationId = org.OrganizationId!.Value, Email = email, Name = name, Role = role,
+            };
+            user.PasswordHash = hasher.HashPassword(user, input.Password!);
+            db.Users.Add(user);
+            TenantEndpoints.Audit(db, user.OrganizationId, http, "user.created", $"user:{user.Id}");
+            await db.SaveChangesAsync(ct);
+            return Results.Created($"/api/users/{user.Id}",
+                new { user.Id, user.Email, user.Name, Role = user.Role.ToString() });
         });
         writes.MapPost("/assets", (AssetInput input, KellaDbContext db, OrgContext org, HttpContext http, CancellationToken ct) =>
             SaveAssetAsync(db, org, http, input, null, ct));

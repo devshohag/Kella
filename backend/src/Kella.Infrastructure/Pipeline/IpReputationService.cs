@@ -31,6 +31,12 @@ public sealed record DnsblSourceResult(string Source, string Status, string? Ret
 /// Spamhaus is queried only through a Data Query Service key (<c>Kella:Mail:SpamhausDqsKey</c>):
 /// its public mirrors refuse queries from shared and cloud resolvers and are free only for
 /// non-commercial use. Without a key Spamhaus is reported as not configured, never as clean.
+/// The other zones in <see cref="PublicZones"/> publish free DNS query access for
+/// low-volume monitoring use (checked against operator pages / public RBL
+/// listings, 2026-12-18); a few (Barracuda, SORBS, Mailspike) may refuse or
+/// rate-limit unregistered resolvers, which is reported per source as
+/// refused/error, never as clean. Zone terms can change: re-verify before
+/// raising query volume, and keep the 15-minute cadence per IP.
 /// </summary>
 public sealed class IpReputationService(
     IServiceScopeFactory scopes,
@@ -40,6 +46,52 @@ public sealed class IpReputationService(
 {
     public const string SpamhausSource = "zen.spamhaus.org";
     public const string SpamCopSource = "bl.spamcop.net";
+
+    /// <summary>
+    /// Public IPv4 DNSBL zones queried for every checked IP, in addition to
+    /// Spamhaus (key-gated, above). UCEPROTECT levels 2/3 escalate to whole
+    /// subnets/ASNs and can flag innocent neighbours; they are reported as
+    /// their own sources so the score shows exactly which level listed.
+    /// </summary>
+    public static readonly string[] PublicZones =
+    [
+        SpamCopSource,
+        "b.barracudacentral.org",
+        "dnsbl-1.uceprotect.net",
+        "dnsbl-2.uceprotect.net",
+        "dnsbl-3.uceprotect.net",
+        "psbl.surriel.com",
+        "db.wpbl.info",
+        "dnsbl.sorbs.net",
+        "spam.dnsbl.sorbs.net",
+        "all.spamrats.com",
+        "bl.mailspike.net",
+        "dnsbl.dronebl.org",
+        "bl.blocklist.de",
+        "dnsbl.justspam.org",
+        "ix.dnsbl.manitu.net",
+        "truncate.gbudb.net",
+        "all.s5h.net",
+        "dnsbl.spfbl.net",
+        "dnsbl.tornevall.org",
+        "dnsbl.zapbl.net",
+        "black.junkemailfilter.com",
+        "bl.suomispam.net",
+        "spamrbl.imp.ch",
+        "dnsrbl.swinog.ch",
+        "rbl.interserver.net",
+        "ips.backscatterer.org",
+        "0spam.fusionzero.com",
+        "bl.drmx.org",
+        "bl.nosolicitado.org",
+        "bl.scientificspam.net",
+        "dnsbl.kempt.net",
+        "bl.spameatingmonkey.net",
+        "spam.dnsbl.anonmails.de",
+        "spam.pedantic.org",
+        "rbl.abuse.ro",
+        "dnsbl.net.ua",
+    ];
     private readonly string? _dqsKey = ValidDqsKey(configuration?["Kella:Mail:SpamhausDqsKey"]);
 
     private static string? ValidDqsKey(string? key) =>
@@ -76,7 +128,7 @@ public sealed class IpReputationService(
             await CheckOrganizationAsync(organizationId, ct);
     }
 
-    private async Task CheckOrganizationAsync(Guid organizationId, CancellationToken ct)
+    public async Task CheckOrganizationAsync(Guid organizationId, CancellationToken ct = default)
     {
         using var scope = scopes.CreateScope();
         scope.ServiceProvider.GetRequiredService<OrgContext>().Set(organizationId);
@@ -86,9 +138,14 @@ public sealed class IpReputationService(
             .Select(o => o.Settings).SingleOrDefaultAsync(ct);
         if (settings is null) return;
         var servers = await db.Servers.Where(s => s.Status != ServerStatus.Disabled)
-            .OrderBy(s => s.Id).Select(s => s.Id).ToListAsync(ct);
-        var targets = servers.Select(id => (OrganizationId: organizationId, ServerId: id,
-                PublicIp: settings.GetValueOrDefault(MailSendingAddress.Key(id))))
+            .OrderBy(s => s.Id).Select(s => new { s.Id, s.PublicIp }).ToListAsync(ct);
+        // Full checks confirmed SMTP sending IPs. Lite has no Mail Guard, so it
+        // checks each server's public IP instead (step L5 blacklist check).
+        var lite = string.Equals(configuration?["Kella:Edition"], "Lite", StringComparison.OrdinalIgnoreCase);
+        var targets = servers.Select(server => (OrganizationId: organizationId, ServerId: server.Id,
+                PublicIp: lite ? server.PublicIp
+                    : settings.GetValueOrDefault(MailSendingAddress.Key(server.Id)),
+                Lite: lite))
             .Where(target => !string.IsNullOrEmpty(target.PublicIp)).DistinctBy(target => target.PublicIp);
         var now = DateTimeOffset.UtcNow;
 
@@ -130,7 +187,7 @@ public sealed class IpReputationService(
                     };
                     db.IpReputations.Add(rep);
 
-                    rep.IncidentId = (await OpenIncidentAsync(scope, db, target.OrganizationId, target.ServerId, target.PublicIp!, returnCode, source, now, ct)).Id;
+                    rep.IncidentId = (await OpenIncidentAsync(scope, db, target.OrganizationId, target.ServerId, target.PublicIp!, returnCode, source, now, ct, target.Lite)).Id;
                 }
                 else
                 {
@@ -142,7 +199,7 @@ public sealed class IpReputationService(
                         rep.ReturnCode = returnCode;
                         rep.ListedSince = now;
 
-                        rep.IncidentId = (await OpenIncidentAsync(scope, db, target.OrganizationId, target.ServerId, target.PublicIp!, returnCode, source, now, ct)).Id;
+                        rep.IncidentId = (await OpenIncidentAsync(scope, db, target.OrganizationId, target.ServerId, target.PublicIp!, returnCode, source, now, ct, target.Lite)).Id;
                     }
                     else
                     {
@@ -208,7 +265,8 @@ public sealed class IpReputationService(
         string? returnCode,
         string? source,
         DateTimeOffset now,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool lite = false)
     {
         var alertRouter = scope.ServiceProvider.GetRequiredService<IAlertRouter>();
 
@@ -216,10 +274,10 @@ public sealed class IpReputationService(
         {
             OrganizationId = organizationId,
             ServerId = serverId,
-            Type = "mail",
-            Subtype = "mail.ip_reputation",
+            Type = lite ? "server" : "mail",
+            Subtype = lite ? "server.ip_blacklisted" : "mail.ip_reputation",
             Severity = Severity.Warning,
-            Title = $"Sending IP {publicIp} listed on DNSBL",
+            Title = lite ? $"Server IP {publicIp} listed on a blacklist" : $"Sending IP {publicIp} listed on DNSBL",
             Summary = $"IP {publicIp} returned {returnCode} on {source}. Outbound delivery may be affected.",
             OpenedAt = now
         };
@@ -231,7 +289,7 @@ public sealed class IpReputationService(
         {
             OrganizationId = organizationId,
             ServerId = serverId,
-            RuleCode = "mail.ip_reputation",
+            RuleCode = lite ? "server.ip_blacklisted" : "mail.ip_reputation",
             Severity = Severity.Warning,
             Title = $"DNSBL Blacklisted: {publicIp}",
             Summary = $"Listed on DNSBL with return code {returnCode}. First detected at {now:u}.",
@@ -268,14 +326,21 @@ public sealed class IpReputationService(
         return (result.Status, result.ReturnCode);
     }
 
-    /// <summary>A listing on any source wins; otherwise a failed configured source leaves the verdict unknown.</summary>
+    /// <summary>
+    /// A listing on any source wins. Otherwise the IP counts as not listed
+    /// only when enough sources actually answered clean: at least half of the
+    /// configured sources and at least ten of them. A handful of refused or
+    /// timed-out zones (common at 30+ sources) must not mask a clean result,
+    /// and a mostly-failed sweep must never be reported as clean.
+    /// </summary>
     public static (DnsblStatus Status, string? ReturnCode, string? Source) Verdict(IReadOnlyList<DnsblSourceResult> sources)
     {
         if (sources.FirstOrDefault(s => s.Status == DnsblSourceResult.Listed) is { } listed)
             return (DnsblStatus.Listed, listed.ReturnCode, listed.Source);
         var configured = sources.Where(s => s.Status != DnsblSourceResult.NotConfigured).ToList();
-        return configured.Count == 0 || configured.Any(s => s.Status != DnsblSourceResult.NotListed)
-            ? (DnsblStatus.Unknown, null, null) : (DnsblStatus.NotListed, null, null);
+        var clean = configured.Count(s => s.Status == DnsblSourceResult.NotListed);
+        return clean >= 10 && clean * 2 >= configured.Count
+            ? (DnsblStatus.NotListed, null, null) : (DnsblStatus.Unknown, null, null);
     }
 
     public async Task<IReadOnlyList<DnsblSourceResult>> QuerySourcesAsync(IPAddress ip, CancellationToken ct)
@@ -284,13 +349,18 @@ public sealed class IpReputationService(
             return [];
         var bytes = ip.GetAddressBytes();
         var reversed = $"{bytes[3]}.{bytes[2]}.{bytes[1]}.{bytes[0]}";
-        var results = new List<DnsblSourceResult>
-        {
-            _dqsKey is null
-                ? new DnsblSourceResult(SpamhausSource, DnsblSourceResult.NotConfigured, null)
-                : await QueryAsync(SpamhausSource, $"{reversed}.{_dqsKey}.zen.dq.spamhaus.net", ct),
-            await QueryAsync(SpamCopSource, $"{reversed}.{SpamCopSource}", ct),
-        };
+        // All zones in parallel; each query has its own 5s timeout, so one
+        // slow list cannot stall the sweep.
+        var queries = PublicZones
+            .Select(zone => Task.Run(() => QueryAsync(zone, $"{reversed}.{zone}", ct), ct))
+            .ToList();
+        if (_dqsKey is not null)
+            queries.Insert(0, Task.Run(
+                () => QueryAsync(SpamhausSource, $"{reversed}.{_dqsKey}.zen.dq.spamhaus.net", ct), ct));
+        var results = new List<DnsblSourceResult>();
+        if (_dqsKey is null)
+            results.Add(new DnsblSourceResult(SpamhausSource, DnsblSourceResult.NotConfigured, null));
+        results.AddRange(await Task.WhenAll(queries));
         return results;
     }
 
@@ -322,8 +392,10 @@ public sealed class IpReputationService(
                 refusal = address.ToString();
                 continue;
             }
-            // SPEC: treat only 127.0.0.2 - 127.0.0.11 as listed
-            if (b[0] == 127 && b[1] == 0 && b[2] == 0 && b[3] >= 2 && b[3] <= 11)
+            // Listed codes are 127.0.0.x with x >= 2 (127.0.0.1 is a test /
+            // whitelist answer on several lists). Zones use codes well past
+            // .11 (SORBS, DroneBL, SpamRATS, Mailspike), so do not cap x.
+            if (b[0] == 127 && b[1] == 0 && b[2] == 0 && b[3] >= 2)
                 return new DnsblSourceResult(source, DnsblSourceResult.Listed, address.ToString());
         }
         return refusal is not null

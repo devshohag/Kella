@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 namespace Kella.Infrastructure.Alerting;
 
 public sealed class AlertDispatcher(KellaDbContext db, IEnumerable<IAlertChannel> channels,
-    ILogger<AlertDispatcher> logger)
+    WebhookAlertChannel webhooks, ILogger<AlertDispatcher> logger)
 {
     public static bool Configured(IAlertChannel channel) => channel switch
     {
@@ -39,10 +39,16 @@ public sealed class AlertDispatcher(KellaDbContext db, IEnumerable<IAlertChannel
         var message = JsonSerializer.Deserialize<AlertMessage>(delivery.PayloadJson)!;
         var incident = await db.Incidents.AsNoTracking().SingleOrDefaultAsync(i => i.Id == delivery.IncidentId, ct);
         var kind = Enum.Parse<AlertChannelKind>(delivery.Channel, true);
+        var orgWebhook = WebhookAlertChannel.IsOrgWebhookKind(kind);
         var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == delivery.UserId &&
             u.Role != UserRole.Viewer && u.WorkspaceAccessId == null && u.TenantAccessId == null, ct);
         var channel = channels.LastOrDefault(c => c.Kind == kind);
-        if (user is null || channel is null || !Configured(channel) || Destination(kind, user) != delivery.Destination ||
+        var orgChannel = orgWebhook
+            ? await db.OrgAlertChannels.AsNoTracking().FirstOrDefaultAsync(c =>
+                c.Kind == delivery.Channel && c.Url == delivery.Destination && c.Enabled, ct)
+            : null;
+        if ((orgWebhook ? orgChannel is null : user is null || channel is null || !Configured(channel) ||
+                Destination(kind, user!) != delivery.Destination) ||
             incident is null || incident.ReopenedAt > delivery.CreatedAt ||
             (incident.Status == IncidentStatus.Resolved && (message.Severity != Severity.Info || incident.Subtype != "server.down")) ||
             (delivery.IsEscalation && incident.AcknowledgedAt.HasValue))
@@ -64,17 +70,19 @@ public sealed class AlertDispatcher(KellaDbContext db, IEnumerable<IAlertChannel
             {
                 var thread = await db.AlertDeliveries.AsNoTracking()
                     .Where(d => d.IncidentId == delivery.IncidentId && d.Status == "sent" && d.Channel == "telegram" &&
-                        d.MessageId != null && (d.ChatId == delivery.ChatId || (d.ChatId == null && d.Recipient == user.Email)))
+                        d.MessageId != null && (d.ChatId == delivery.ChatId || (d.ChatId == null && user != null && d.Recipient == user.Email)))
                     .OrderByDescending(d => d.CreatedAt).ThenByDescending(d => d.MessageId).Select(d => d.MessageId)
                     .FirstOrDefaultAsync(ct);
                 message = message with { ReplyToMessageId = thread };
             }
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromSeconds(30));
-            if (channel is INotificationTransport transport)
-                delivery.ProviderId = await transport.DeliverAsync(user, message, deadline.Token);
+            if (orgWebhook)
+                await webhooks.SendAsync(orgChannel!, message, deadline.Token);
+            else if (channel is INotificationTransport transport)
+                delivery.ProviderId = await transport.DeliverAsync(user!, message, deadline.Token);
             else
-                delivery.MessageId = await channel.SendAsync(user, message, deadline.Token);
+                delivery.MessageId = await channel!.SendAsync(user!, message, deadline.Token);
             delivery.Status = "sent";
             delivery.SentAt = DateTimeOffset.UtcNow;
             delivery.NextAttemptAt = null;
@@ -151,6 +159,28 @@ public sealed class AlertDeliveryWorker(IServiceScopeFactory scopes, ILogger<Ale
             foreach (var incident in missing) await router.RouteAsync(incident, ct);
 
             var policy = NotificationPolicy.Read(organization.Settings);
+            // Phase E reminders: unacknowledged critical/down incidents re-alert
+            // every ReminderMinutes, capped at ReminderMax, via the same channels.
+            if (policy.ReminderMax > 0)
+            {
+                var reminderDue = now.AddMinutes(-policy.ReminderMinutes);
+                var remind = await db.Incidents.Where(i => i.Status != IncidentStatus.Resolved &&
+                        i.AcknowledgedAt == null && i.Severity >= Severity.Critical &&
+                        i.ReminderCount < policy.ReminderMax &&
+                        (i.LastReminderAt ?? i.ReopenedAt ?? i.OpenedAt) <= reminderDue)
+                    .OrderBy(i => i.OpenedAt).Take(50).ToListAsync(ct);
+                foreach (var incident in remind)
+                {
+                    incident.ReminderCount++;
+                    incident.LastReminderAt = now;
+                    incident.UpdatedAt = now;
+                }
+                if (remind.Count > 0)
+                {
+                    await db.SaveChangesAsync(ct);
+                    foreach (var incident in remind) await router.RouteReminderAsync(incident, ct);
+                }
+            }
             if (policy.Backup.Length == 0) continue;
             var due = now.AddMinutes(-policy.EscalationMinutes);
             var incidents = await db.Incidents.AsNoTracking()

@@ -18,6 +18,15 @@ public static class DependencyInjection
         services.AddScoped<OrgContext>();
         services.AddScoped<IOrgContext>(sp => sp.GetRequiredService<OrgContext>());
         services.AddScoped<Ai.IncidentContextBuilder>();
+        services.AddScoped<PlanLimitService>();
+        services.AddSingleton(new Licensing.AppSumoOptions(config));
+        services.AddScoped<Licensing.AppSumoLicenseService>();
+        services.AddSingleton<Licensing.IAppSumoOAuthClient>(sp => new Licensing.AppSumoOAuthClient(
+            sp.GetRequiredService<Licensing.AppSumoOptions>(),
+            new HttpClientHandler { AllowAutoRedirect = false }));
+        services.AddSingleton<Monitoring.MonitorService>();
+        services.AddSingleton<Monitoring.ExpiryService>();
+        services.AddSingleton<IpReputationService>();
 
         var cs = config.GetConnectionString("Postgres");
         // Unique name per host: EF's in-memory store is process-wide, so a fixed name would leak rows
@@ -65,6 +74,7 @@ public static class DependencyInjection
                 _ => throw new InvalidOperationException("Unsupported Kella voice provider. Use meghly or twilio."),
             });
         services.AddScoped<Alerting.AlertDispatcher>();
+        services.AddSingleton<Alerting.WebhookAlertChannel>();
 
         // Built-in rules (SPEC §9). Add new rules here.
         var holdTtlSeconds = config.GetValue("Kella:Mail:HoldTtlSeconds", MailDefaults.HoldTtlSeconds);
@@ -75,6 +85,8 @@ public static class DependencyInjection
         services.AddSingleton<IRule, DatabaseRule>();
         services.AddSingleton<IRule, InfrastructureRule>();
         services.AddSingleton<IRule, ServiceAvailabilityRule>();
+        services.AddSingleton<IRule, ServiceFailedRule>();
+        services.AddSingleton<IRule, ContainerDownRule>();
         services.AddSingleton<IRule, MailBruteForceIpRule>();
         services.AddSingleton<IRule, MailBruteForceAccountRule>();
         services.AddSingleton<IRule, MailFilterHealthRule>();
@@ -153,8 +165,8 @@ public static class DependencyInjection
         services.AddHostedService(sp => sp.GetRequiredService<GraphMaintenanceService>());
         services.AddSingleton<RuleEngineService>();
         services.AddHostedService(sp => sp.GetRequiredService<RuleEngineService>());
-        services.AddSingleton<IpReputationService>();
         services.AddHostedService(sp => sp.GetRequiredService<IpReputationService>());
+        services.AddHostedService(sp => sp.GetRequiredService<Monitoring.ExpiryService>());
         services.AddSingleton<BaselineWriterService>();
         services.AddHostedService(sp => sp.GetRequiredService<BaselineWriterService>());
         services.AddSingleton<ServerHealthMonitor>();
@@ -162,6 +174,9 @@ public static class DependencyInjection
         services.AddSingleton<HoldExpiryService>();
         services.AddHostedService(sp => sp.GetRequiredService<HoldExpiryService>());
         services.AddHostedService<PendingActionExpiryService>();
+        services.AddHostedService(sp => sp.GetRequiredService<Monitoring.MonitorService>());
+        services.AddSingleton<PlanRetentionService>();
+        services.AddHostedService(sp => sp.GetRequiredService<PlanRetentionService>());
         services.AddHostedService<Alerting.AlertDeliveryWorker>();
         services.AddHostedService<WebWafActions>();
         if (services.Any(service => service.ServiceType == typeof(VictoriaHostMetrics)))

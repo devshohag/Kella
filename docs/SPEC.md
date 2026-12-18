@@ -204,9 +204,29 @@ ROADMAP 1.4 adds a compatible schema/platform/received-time envelope and persist
 
 ### 8.1 Install
 ```
-curl -sSL https://get.<domain>/install.sh | sudo sh -s -- --key <enrollment-key>
+curl -fsSL https://<lite-domain>/install.sh | sudo sh -s -- --key <enrollment-key>
 ```
-`install.sh` downloads the binary for the arch, writes `/etc/kella/agent.yaml`, creates `kella` system user, installs `kella-agent.service`, starts it.
+Supported: Debian 11/12/13, Ubuntu 20.04/22.04/24.04, AlmaLinux/Rocky/RHEL/Oracle/CloudLinux 8/9/10, CentOS Stream 9/10, Fedora 40/41/42, Amazon Linux 2023, openSUSE Leap 15.6/16 and Raspberry Pi OS (arm64) (amd64/arm64, systemd required).
+The central API serves `/install.sh` with the cloud URL, signed-release URL and
+pinned release public key baked in (the enrollment key is never baked in).
+`install.sh` preflight-checks OS/arch/systemd, installs prerequisites with
+apt/dnf/yum/zypper, downloads the signed release bundle for the arch, verifies its
+signature and checksums before installing, writes `/etc/kella/agent.yaml`,
+installs `kella-agent.service` and starts it. Re-running upgrades/repairs with
+rollback on a failed start; `--diagnostics` and `--uninstall` work the same
+way. SELinux stays enforcing (files are relabeled with `restorecon`); the
+agent's own `inet kella` nftables table coexists with firewalld and never
+flushes other rules. Prerequisites install via apt/dnf/yum/zypper by distro
+family; auth log auto-detection covers `/var/log/auth.log`,
+`/var/log/secure` and `/var/log/messages` with journald fallback
+(openSUSE/Amazon Linux 2023 defaults); security-update counts come from
+apt-check, dnf/yum `--cacheonly` or zypper `--no-refresh` local metadata.
+CloudLinux: agent runs as root outside CageFS/LVE. Legacy EOL CentOS 7 /
+CloudLinux 7 / Amazon Linux 2 install best-effort with a loud warning; if
+nftables is unavailable the agent is monitor-only and reports capability
+`executor.nft=unavailable-monitor-only` (dashboard pill) instead of
+failing. Not supported: Alpine (no systemd), Arch, FreeBSD, Windows in
+Lite.
 
 ### 8.2 Enrollment
 1. Agent calls `POST /api/agent/enroll` with enrollment key + host facts.
@@ -330,7 +350,7 @@ Rules are C# classes implementing `IRule` in `Kella.Core/Rules`. Params are over
 | `mail.account_takeover` | `mail.bruteforce_account` or `new_country_login` followed by `outbound_spike` on same mailbox within 2 h | — | critical | approval: `hold_sender`, then optional password reset or held message purge |
 | `mail.queue_growth` | deferred queue size | > 5,000, or +300%/h once the queue holds ≥ 100 (configurable: `Kella:Mail:QueueDeferredThreshold`, `QueueGrowthFactor`, `QueueGrowthFloor`) | warning | alert |
 | `mail.local_outbound_spike` | messages submitted through Postfix pickup (sendmail, PHP `mail()`) by one Unix uid / 10 min | > 100 (`Kella:Mail:LocalSubmissionThreshold`) | critical | alert only: local submissions have no SASL login and cannot be held by sender |
-| `mail.ip_reputation` | confirmed SMTP sending IP checked every 15 min against SpamCop and, when `Kella__Mail__SpamhausDqsKey` holds a Spamhaus Data Query Service key, Spamhaus ZEN via `zen.dq.spamhaus.net` | listed (127.0.0.2–11) on any source | warning | alert; resolves on delisting |
+| `mail.ip_reputation` | confirmed SMTP sending IP checked every 15 min against 36 public DNSBL zones (SpamCop, Barracuda, UCEPROTECT 1–3, PSBL, WPBL, SORBS, SpamRATS, Mailspike, DroneBL, blocklist.de and others; full list in `IpReputationService.PublicZones`) and, when `Kella__Mail__SpamhausDqsKey` holds a Spamhaus Data Query Service key, Spamhaus ZEN via `zen.dq.spamhaus.net` | listed (127.0.0.x, x ≥ 2) on any source; not-listed only when at least half (and ≥10) of configured sources answer clean | warning | alert; resolves on delisting |
 | `server.cpu_high` / `mem_high` / `disk_high` | 5-min avg | 90% / 90% / 85% | warning | alert |
 | `server.down` | no heartbeat | 3 min | down | alert all channels |
 | `server.service_down` | service stopped | 1 min | critical | alert |
@@ -630,3 +650,19 @@ Analysis (`/api/graph/nodes/{id}/blast-radius`, `/exposure`, `/shared`, `/campai
 The 2026-12-05 repair adds one-minute coalesced source-readiness reporting, explicit Mail/Database setup warnings, and the [mail-filter validation, conflict and history rules](MAIL-FILTER-INTEGRATION.md#validation-conflicting-revisions-and-history). Conflicting same-time observations do not authorize controls or establish a current verdict. Historical actions retain their original evidence authorization across revisions. Process discovery and an empty dashboard remain distinct from an operating collector.
 
 Risk Map rendering groups omitted loaded nodes by type with searchable member pages and aggregate relationship counts; actual nodes and stored graph data remain authoritative. Dense labels are shown on interaction. Meghly Voice is an opt-in alternative voice transport using HTTPS `POST /v1/calls`, tenant-scoped provider credentials, explicit Kella organization binding and stable delivery idempotency. Only Critical/Down incident calls and explicit channel tests are accepted; an accepted call is not an answered call. AI summaries reuse asynchronous Gemini with org-scoped encrypted credentials and an explicit central credential-storage readiness indicator. Configuration, limitations and separate live checks are documented in [LIVE-GUARD-INTEGRATIONS.md](LIVE-GUARD-INTEGRATIONS.md).
+
+### 19.7 Kella Lite edition
+
+`Kella:Edition` selects the product edition: `Full` (default, this specification) or `Lite`, the
+AppSumo Linux server guard specified in `lite/KELLA-LITE-APPSUMO.md`. Pricing, licensing,
+self-signup and plan limits are allowed **only** in the Lite edition; §18 exclusions still apply to
+Full. Lite returns 404 for Mail/Voice/Database/Docker/Kubernetes guard, Risk Map and
+tenant/workspace endpoint groups, and runs as a separate deployment with its own database.
+AI is available in Lite strictly as BYOK (buyer's own Claude/GPT/Gemini/OpenRouter/custom
+key, encrypted at rest, never returned to the UI): incident explanations, an optional weekly
+report summary, and a read-only MCP endpoint (`POST /mcp`, per-org hashed bearer token,
+list_servers/list_monitors/list_incidents only). AI is never in the ingest/rules/playbook
+hot path, output is labeled AI-generated, and every Lite feature works with AI off. Lite
+monitors are checked from the central worker: HTTP(S)/TCP uptime (private/reserved targets are
+refused), cron heartbeat ping URLs, a public per-organization status page showing only monitor
+name/status/uptime, and SSL/domain expiry plus IP blacklist checks (steps L4/L5).
