@@ -2,15 +2,15 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { alertChannelsForEdition, diagnosticChecksForEdition, incidentGuardsForEdition, planUsageLabel, playbookActionsForEdition, reportScopesForEdition, ruleVisibleInEdition, visibleInEdition } from '../src/edition.ts'
 
-test('Lite hides Mail, Voice, AI, Risk Map and Tenants navigation', () => {
+test('Lite hides Mail, Voice, Risk Map and Tenants navigation (AI is BYOK, visible)', () => {
   for (const path of ['/tenants', '/risk-map', '/mail', '/mail/security', '/voice',
-    '/database', '/container', '/kubernetes', '/settings/ai', '/admin']) {
+    '/database', '/container', '/kubernetes', '/admin']) {
     assert.equal(visibleInEdition(path, 'lite'), false, path)
   }
 })
 
 test('Lite keeps server guard navigation', () => {
-  for (const path of ['/panel', '/incidents', '/servers', '/web', '/reports', '/settings/alerts']) {
+  for (const path of ['/panel', '/incidents', '/servers', '/web', '/reports', '/settings/alerts', '/settings/ai']) {
     assert.equal(visibleInEdition(path, 'lite'), true, path)
   }
 })

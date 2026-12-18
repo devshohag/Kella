@@ -427,6 +427,15 @@ table.cmp tr:last-child td{border-bottom:none}
   </div>
   <p class="int-note">Reminders repeat until someone acknowledges, and maintenance windows keep planned work quiet.</p>
 </div></section>
+<section class="section" id="ai"><div class="wrap">
+  <div class="section-head"><p class="eyebrow">AI, on your terms</p><h2>AI explains incidents — with your own API key</h2><p>Bring your own key from Claude, GPT, Gemini, OpenRouter or any OpenAI-compatible provider. AI turns an incident into plain English: what happened, likely cause, next steps. No AI markup, no surprise bill — and core protection works exactly the same with AI off.</p></div>
+  <div class="int-grid">
+    <article class="int-card"><h3>Explain with AI</h3><p>One click on any incident: a labeled AI explanation built from incident facts, with confidence shown. Rules still decide blocking — AI never touches the hot path.</p></article>
+    <article class="int-card"><h3>Weekly AI summary</h3><p>Your Monday “attacks stopped” report can include a short AI-written summary, generated with your key. Without a key, the same report arrives in plain numbers.</p></article>
+    <article class="int-card"><h3>MCP for your assistant</h3><p>Connect Claude, Cursor or another MCP client with a read-only token and ask “which servers had incidents this week?” It can look, never change.</p></article>
+  </div>
+  <p class="int-note">Your key is stored encrypted, never shown again, and only redacted incident facts are sent to your provider.</p>
+</div></section>
 <section class="section compare" id="compare"><div class="wrap">
   <div class="section-head"><p class="eyebrow">Honest comparison</p><h2>Why not just an uptime tool — or fail2ban?</h2><p>Both are good at their one job. Kella exists for the gap between them: watching <em>and</em> guarding, in one place.</p></div>
   <div class="cmp-wrap"><table class="cmp">
@@ -438,6 +447,7 @@ table.cmp tr:last-child td{border-bottom:none}
       <tr><td>Public status page</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="no">No</td></tr>
       <tr><td>SSL, domain &amp; IP blacklist checks</td><td class="yes">Yes, included</td><td class="part">Often a second subscription</td><td class="no">No</td></tr>
       <tr><td>Failed service &amp; Docker container alerts</td><td class="yes">Yes</td><td class="part">Sometimes, via agent</td><td class="no">No</td></tr>
+      <tr><td>AI incident explanations (your own key) + MCP</td><td class="yes">Yes, bring your own key</td><td class="part">Sometimes, their AI add-on</td><td class="no">No</td></tr>
       <tr><td>Setup</td><td class="yes">One command</td><td class="yes">Paste a URL</td><td class="part">Install + jail/regex config</td></tr>
       <tr><td>Price</td><td class="yes">$49 once, lifetime</td><td class="part">Monthly, forever</td><td class="yes">Free</td></tr>
     </tbody>

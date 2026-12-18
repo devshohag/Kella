@@ -30,8 +30,6 @@ public class EditionTests(WebApplicationFactory<Program> factory)
     [InlineData("/api/guards/infrastructure/container/00000000-0000-0000-0000-000000000001")] // Docker guard
     [InlineData("/api/guards/infrastructure/kubernetes/00000000-0000-0000-0000-000000000001")] // Kubernetes guard
     [InlineData("/api/mail-security")]
-    [InlineData("/api/settings/ai")]            // AI
-    [InlineData("/api/incidents/00000000-0000-0000-0000-000000000001/analysis")] // AI analysis
     [InlineData("/api/graph/status")]           // Risk Map
     [InlineData("/api/settings/graph")]         // Risk Map settings
     [InlineData("/api/tenants")]                // tenants
@@ -60,6 +58,15 @@ public class EditionTests(WebApplicationFactory<Program> factory)
         using var client = Client("Full");
         // Dev-org bypass is on in Development, so the tenant list answers.
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/tenants")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Lite_keeps_byok_ai_reachable()
+    {
+        // AI is bring-your-own-key in Lite: settings and incident analysis are
+        // available, core protection never depends on them.
+        using var client = Client("Lite");
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/settings/ai")).StatusCode);
     }
 
     [Fact]

@@ -207,6 +207,7 @@ export interface AiProviderSettings {
   provider: string
   model: string
   hasKey: boolean
+  baseUrl: string | null
   models: Record<string, string>
 }
 
@@ -540,8 +541,12 @@ export const api = {
     { method: 'PUT', body: JSON.stringify(schedule) }),
   regenerateIncidentAnalysis: (id: string) => request<void>(`/api/incidents/${id}/analysis/regenerate`, { method: 'POST' }),
   aiProviderSettings: () => request<AiProviderSettings>('/api/settings/ai'),
-  saveAiProviderSettings: (input: { enabled: boolean; provider: string; model: string; apiKey: string | null; clearApiKey: boolean }) =>
+  saveAiProviderSettings: (input: { enabled: boolean; provider: string; model: string; apiKey: string | null; clearApiKey: boolean; baseUrl: string | null }) =>
     request<void>('/api/settings/ai', { method: 'PUT', body: JSON.stringify(input) }),
+  testAiProvider: () => request<{ ok: boolean; provider: string; model: string; reply: string }>('/api/settings/ai/test', { method: 'POST' }),
+  mcpTokenState: () => request<{ hasToken: boolean }>('/api/settings/mcp'),
+  createMcpToken: () => request<{ token: string }>('/api/settings/mcp/token', { method: 'POST' }),
+  revokeMcpToken: () => request<void>('/api/settings/mcp/token', { method: 'DELETE' }),
   incidentResponders: () => request<{ id: string; name: string }[]>('/api/incidents/responders'),
   updateIncident: (id: string, operation: string, updatedAt: string, assignedToId?: string | null) =>
     request<void>(`/api/incidents/${id}/lifecycle`, { method: 'POST', body: JSON.stringify({ operation, updatedAt, assignedToId }) }),

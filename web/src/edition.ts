@@ -11,7 +11,6 @@ const liteHiddenPaths = new Set([
   '/database',
   '/container',
   '/kubernetes',
-  '/settings/ai',
   '/admin',
 ])
 

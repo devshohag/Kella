@@ -32,7 +32,6 @@ public static class Edition
         "/api/guards/voice",         // Voice Guard
         "/api/guards/infrastructure",// Database / Docker / Kubernetes guards
         "/api/mail-security",        // mail filter workflow
-        "/api/settings/ai",          // AI analyst settings
         "/api/graph",                // Risk Map
         "/api/settings/graph",       // Risk Map settings
         "/api/tenants",              // tenant/workspace management
@@ -47,10 +46,8 @@ public static class Edition
                 value.Equals(prefix, StringComparison.OrdinalIgnoreCase) ||
                 value.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase)))
             return true;
-        // AI incident analysis: /api/incidents/{id}/analysis[/regenerate]
-        var segments = value.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length >= 4 && segments[0] == "api" && segments[1] == "incidents" && segments[3] == "analysis")
-            return true;
+        // AI is BYOK in Lite (buyer's own provider key, never in the hot path),
+        // so /api/settings/ai and incident analysis stay available.
         // Mail sending-IP confirmation lives under servers.
         if (value.EndsWith("/mail-sending-ip", StringComparison.OrdinalIgnoreCase))
             return true;

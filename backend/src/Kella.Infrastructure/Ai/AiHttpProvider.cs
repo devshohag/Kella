@@ -28,7 +28,7 @@ public sealed class AiProviderFactory(IConfiguration config, AiKeyCipher cipher)
 
     public IAiProvider? Create(Organization organization, AiProviderSettings settings)
     {
-        if (!settings.Enabled || !AiProviderSettings.IsValid(settings.Provider, settings.Model)) return null;
+        if (!settings.Enabled || !AiProviderSettings.IsValid(settings.Provider, settings.Model, settings.BaseUrl)) return null;
         if (settings.Provider == "ollama")
         {
             if (!Uri.TryCreate(config["Kella:Ai:OllamaUrl"], UriKind.Absolute, out var endpoint) ||
@@ -37,13 +37,14 @@ public sealed class AiProviderFactory(IConfiguration config, AiKeyCipher cipher)
             return new AiHttpProvider(settings.Provider, settings.Model, client, null, endpoint);
         }
         var secret = settings.EncryptedKey is { } envelope ? cipher.Decrypt(organization.Id, settings.Provider, envelope) : null;
-        return secret is null ? null : new AiHttpProvider(settings.Provider, settings.Model, client, secret);
+        return secret is null ? null : new AiHttpProvider(settings.Provider, settings.Model, client, secret,
+            baseUrl: settings.Provider == "custom" ? settings.BaseUrl : null);
     }
 
     public void Dispose() => client.Dispose();
 }
 
-public sealed class AiHttpProvider(string provider, string model, HttpClient client, string? key, Uri? ollama = null) : IAiProvider
+public sealed class AiHttpProvider(string provider, string model, HttpClient client, string? key, Uri? ollama = null, string? baseUrl = null) : IAiProvider
 {
     public string Name => provider;
 
@@ -55,20 +56,32 @@ public sealed class AiHttpProvider(string provider, string model, HttpClient cli
             "Return a JSON object with what_happened, impact, recommended_actions (an array of strings), customer_note, " +
             "confidence (low, medium, or high), and evidence_refs (an array of supplied reference strings). " +
             (language == "bn" ? "Write the prose in Bangla." : "Write the prose in English.");
+        return Parse(await SendAsync(system, redactedContextJson, jsonMode: true, ct));
+    }
+
+    public async Task<string> CompleteTextAsync(string system, string user, CancellationToken ct)
+    {
+        if (user.Length > 90_000) throw new AiProviderException(false);
+        var text = await SendAsync(system, user, jsonMode: false, ct);
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 8000) throw new AiProviderException(false);
+        return Redactor.Redact(text.Trim());
+    }
+
+    private async Task<string?> SendAsync(string system, string user, bool jsonMode, CancellationToken ct)
+    {
         for (var attempt = 0; ; attempt++)
         {
             try
             {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 deadline.CancelAfter(TimeSpan.FromSeconds(18));
-                using var request = BuildRequest(system, redactedContextJson);
+                using var request = BuildRequest(system, user, jsonMode);
                 using var response = await client.SendAsync(request, deadline.Token);
                 if (!response.IsSuccessStatusCode)
                     throw new AiProviderException(response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests ||
                         (int)response.StatusCode >= 500);
                 using var payload = await response.Content.ReadFromJsonAsync<JsonDocument>(deadline.Token);
-                var value = Extract(payload?.RootElement ?? default);
-                return Parse(value);
+                return Extract(payload?.RootElement ?? default);
             }
             catch (AiProviderException ex) when (ex.Transient && attempt == 0)
             { await Task.Delay(TimeSpan.FromSeconds(1), ct); }
@@ -82,12 +95,14 @@ public sealed class AiHttpProvider(string provider, string model, HttpClient cli
         }
     }
 
-    private HttpRequestMessage BuildRequest(string system, string context)
+    private HttpRequestMessage BuildRequest(string system, string context, bool jsonMode)
     {
         var messages = new[] { new { role = "system", content = system }, new { role = "user", content = context } };
         var request = new HttpRequestMessage(HttpMethod.Post, provider switch
         {
             "openai" => "https://api.openai.com/v1/chat/completions",
+            "openrouter" => "https://openrouter.ai/api/v1/chat/completions",
+            "custom" when baseUrl is not null => baseUrl.TrimEnd('/') + "/chat/completions",
             "anthropic" => "https://api.anthropic.com/v1/messages",
             "gemini" => $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent",
             "ollama" when ollama is not null => ollama.AbsoluteUri.TrimEnd('/') + "/api/chat",
@@ -96,9 +111,16 @@ public sealed class AiHttpProvider(string provider, string model, HttpClient cli
         switch (provider)
         {
             case "openai":
+            case "openrouter":
+            case "custom":
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-                request.Content = JsonContent.Create(new { model, messages, max_completion_tokens = 3000,
-                    response_format = new { type = "json_object" } });
+                // OpenAI's newer models require max_completion_tokens; OpenRouter
+                // and custom OpenAI-compatible endpoints use max_tokens.
+                request.Content = provider == "openai"
+                    ? JsonContent.Create(new { model, messages, max_completion_tokens = jsonMode ? 3000 : 1200,
+                        response_format = jsonMode ? new { type = "json_object" } : null })
+                    : JsonContent.Create(new { model, messages, max_tokens = jsonMode ? 3000 : 1200,
+                        response_format = jsonMode ? new { type = "json_object" } : null });
                 break;
             case "anthropic":
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
@@ -124,7 +146,7 @@ public sealed class AiHttpProvider(string provider, string model, HttpClient cli
 
     private string Extract(JsonElement response) => provider switch
     {
-        "openai" => response.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString()!,
+        "openai" or "openrouter" or "custom" => response.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString()!,
         "anthropic" => string.Concat(response.GetProperty("content").EnumerateArray()
             .Where(block => block.GetProperty("type").GetString() == "text").Select(block => block.GetProperty("text").GetString())),
         "gemini" => string.Concat(response.GetProperty("candidates")[0].GetProperty("content").GetProperty("parts").EnumerateArray()

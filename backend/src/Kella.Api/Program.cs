@@ -275,6 +275,7 @@ app.MapMonitorEndpoints(requireAuth: !devBypass);
 app.MapBlacklistEndpoints(requireAuth: !devBypass);
 app.MapIncidentEndpoints();
 app.MapAiSettingsEndpoints();
+app.MapMcpEndpoints();
 app.MapIncidentAnalysisEndpoints();
 app.MapReportEndpoints();
 app.MapTenantEndpoints(requireAuth: !devBypass);

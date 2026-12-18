@@ -15,7 +15,11 @@ one-tap unblock. The same dashboard watches your websites (uptime + public
 status page), cron jobs (heartbeat pings), SSL certificates and domains
 (expiry warnings 30/7/1 days ahead) and your server IPs against 36 DNS blacklists (SpamCop, Barracuda, UCEPROTECT, PSBL and more).
 Every Monday a short report tells you how many attacks were stopped and
-what needs attention. No raw logs or file contents ever leave your server —
+what needs attention. Optional AI, bring your own key (Claude/GPT/Gemini/
+OpenRouter/custom): one-click plain-English incident explanations, an AI
+summary in the weekly report, and a read-only MCP endpoint for your own AI
+assistant. AI runs on your provider account — no markup — and protection
+works the same with AI off; blocking decisions stay deterministic. No raw logs or file contents ever leave your server —
 only event summaries and IPs.
 
 ## Tiers (owner-decided 2026-12-18; regular = direct-sale price after launch)
@@ -31,6 +35,7 @@ only event summaries and IPs.
 | Failed systemd service + Docker container alerts | ✓ | ✓ | ✓ |
 | Keyword + response-time checks | ✓ | ✓ | ✓ |
 | Maintenance windows + alert reminders | ✓ | ✓ | ✓ |
+| AI explanations + weekly AI summary + MCP (your own API key) | ✓ | ✓ | ✓ |
 
 ## FAQ answers
 - **OS?** Debian 11/12/13, Ubuntu 20.04/22.04/24.04, AlmaLinux/Rocky/RHEL/Oracle/CloudLinux 8/9/10, CentOS Stream 9/10, Fedora 40/41/42, Amazon Linux 2023, openSUSE Leap 15.6/16 and Raspberry Pi OS (arm64). Windows/mail/voice/Kubernetes are
@@ -38,6 +43,8 @@ only event summaries and IPs.
 - **Card needed to activate?** No.
 - **Wrong block?** One-tap unblock; allowlisted IPs are never blocked.
 - **Data collected?** Event summaries + IPs, never raw logs/file contents.
+- **Does AI cost extra?** Only what your own provider charges for your key.
+  Kella adds no AI fee, and everything works without AI.
 - **Upgrade later?** Yes, in your AppSumo account; limits rise instantly.
 - **Support?** Email + deal-page Q&A, 24h response target at launch.
 

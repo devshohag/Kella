@@ -656,8 +656,13 @@ Risk Map rendering groups omitted loaded nodes by type with searchable member pa
 `Kella:Edition` selects the product edition: `Full` (default, this specification) or `Lite`, the
 AppSumo Linux server guard specified in `lite/KELLA-LITE-APPSUMO.md`. Pricing, licensing,
 self-signup and plan limits are allowed **only** in the Lite edition; §18 exclusions still apply to
-Full. Lite returns 404 for Mail/Voice/Database/Docker/Kubernetes guard, AI, Risk Map and
-tenant/workspace endpoint groups, and runs as a separate deployment with its own database. Lite
+Full. Lite returns 404 for Mail/Voice/Database/Docker/Kubernetes guard, Risk Map and
+tenant/workspace endpoint groups, and runs as a separate deployment with its own database.
+AI is available in Lite strictly as BYOK (buyer's own Claude/GPT/Gemini/OpenRouter/custom
+key, encrypted at rest, never returned to the UI): incident explanations, an optional weekly
+report summary, and a read-only MCP endpoint (`POST /mcp`, per-org hashed bearer token,
+list_servers/list_monitors/list_incidents only). AI is never in the ingest/rules/playbook
+hot path, output is labeled AI-generated, and every Lite feature works with AI off. Lite
 monitors are checked from the central worker: HTTP(S)/TCP uptime (private/reserved targets are
 refused), cron heartbeat ping URLs, a public per-organization status page showing only monitor
 name/status/uptime, and SSL/domain expiry plus IP blacklist checks (steps L4/L5).

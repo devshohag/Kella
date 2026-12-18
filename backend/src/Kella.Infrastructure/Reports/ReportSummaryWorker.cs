@@ -1,6 +1,7 @@
 using System.Net.Mail;
 using System.Text;
 using Kella.Core.Domain;
+using Kella.Infrastructure.Ai;
 using Kella.Infrastructure.Alerting;
 using Kella.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
@@ -12,7 +13,7 @@ namespace Kella.Infrastructure.Reports;
 
 public sealed class ReportSummaryWorker(IServiceScopeFactory scopes, SmtpNotification smtp,
     Microsoft.Extensions.Configuration.IConfiguration config,
-    ILogger<ReportSummaryWorker> log) : BackgroundService
+    ILogger<ReportSummaryWorker> log, IAiProviderFactory? aiProviders = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -58,7 +59,7 @@ public sealed class ReportSummaryWorker(IServiceScopeFactory scopes, SmtpNotific
                 var report = await reports.BuildAsync(new(organization.Id, null, null),
                     new(period.From, period.To, "organization", null), ct);
                 if (report is null) continue;
-                var body = Format(report, schedule.IncludeAi);
+                var body = Format(report, schedule.IncludeAi) + await AiParagraphAsync(organization, report, ct);
                 foreach (var target in targets)
                     db.ReportSummaryDeliveries.Add(new ReportSummaryDelivery
                     {
@@ -109,6 +110,34 @@ public sealed class ReportSummaryWorker(IServiceScopeFactory scopes, SmtpNotific
                 delivery.UpdatedAt = DateTimeOffset.UtcNow;
                 await SaveAsync(db, delivery, ct);
             }
+        }
+    }
+
+    // Optional BYOK paragraph: only when the owner enabled AI with their own
+    // key. Any provider failure falls back to the deterministic report above;
+    // the report itself never depends on AI.
+    private async Task<string> AiParagraphAsync(Organization organization, OperationalReport report, CancellationToken ct)
+    {
+        if (aiProviders is null) return "";
+        var settings = AiProviderSettings.Read(organization);
+        var provider = aiProviders.Create(organization, settings);
+        if (provider is null) return "";
+        var stopped = report.Actions.Count(a => a.Outcome == "Succeeded" && a.Kind is "block_ip" or "hold_sender");
+        var facts = $"Period {report.Range.From:u} to {report.Range.To:u}. Incidents: {report.Incidents.Count}. " +
+            $"Attacks stopped: {stopped}. Top incident types: " +
+            string.Join(", ", report.Incidents.GroupBy(i => i.Type).OrderByDescending(g => g.Count()).Take(5)
+                .Select(g => $"{g.Key} x{g.Count()}")) + ".";
+        try
+        {
+            var text = await provider.CompleteTextAsync(
+                "Write a short plain-English summary (max 120 words) of these server-guard facts for the server owner. " +
+                "Use only the supplied facts, do not invent numbers, no commands.", facts, ct);
+            return "\nAI-generated summary (your provider key):\n" + text + "\n";
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("Weekly AI summary skipped ({ExceptionType}).", ex.GetType().Name);
+            return "";
         }
     }
 
