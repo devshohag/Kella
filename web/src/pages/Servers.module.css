@@ -245,3 +245,29 @@
 }
 .columnHeadActions { text-align: right; min-width: 240px; }
 @media (max-width: 1180px) { .columnHead { display: none; } }
+
+/* Own-IP safety */
+.enrollmentSafety {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 340px);
+  gap: var(--space-4); align-items: start; margin: 14px 0;
+  padding: 14px 16px; border: 1px solid var(--ok); border-radius: 10px; background: var(--ok-bg);
+}
+.safetyCheck { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.safetyCheck input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--ok); }
+.safetyIp { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 13px; }
+.safetyIp input, .allowlistForm input {
+  min-height: 38px; border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 10px; background: var(--surface); color: var(--ink); font: inherit;
+}
+.allowlistChips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.allowlistChip {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px 6px 11px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface-soft); font-size: 13px;
+}
+.allowlistChip button {
+  width: 24px; height: 24px; border: 0; border-radius: 50%; cursor: pointer;
+  background: var(--surface); color: var(--crit-ink); font-size: 17px; line-height: 1;
+}
+.allowlistForm { display: flex; gap: var(--space-3); align-items: end; flex-wrap: wrap; }
+.allowlistForm label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 13px; min-width: min(100%, 320px); }
+@media (max-width: 760px) { .enrollmentSafety { grid-template-columns: minmax(0, 1fr); } }

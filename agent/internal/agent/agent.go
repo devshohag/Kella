@@ -57,6 +57,7 @@ func New(cfg *config.Config) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	runner.TrustedSSHPath = filepath.Join(cfg.StatePath, "trusted-ssh-ips.json")
 	a := &Agent{cfg: cfg, api: client.New(cfg.CloudURL, ""), runner: runner, queue: q}
 	a.configurePlatform()
 	if cfg.MailFilter.Endpoint != "" {
@@ -219,6 +220,11 @@ func (a *Agent) heartbeatLoop(ctx context.Context) {
 }
 
 func (a *Agent) push(ev model.Event) bool {
+	if ev.Type == model.TypeSSHAuthSuccess && ev.SourceIP != "" && a.runner.TrustedSSHPath != "" {
+		if err := actuators.RecordTrustedSSHIP(a.runner.TrustedSSHPath, ev.SourceIP, ev.Ts); err != nil {
+			slog.Warn("record trusted SSH IP", "err", err)
+		}
+	}
 	if ev.ID == "" {
 		ev.ID = newID()
 	}

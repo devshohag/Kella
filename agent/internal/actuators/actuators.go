@@ -41,6 +41,8 @@ type Runner struct {
 	ServerID             string
 	CheckSource          func(string) (string, error)
 	AllowlistPath        string
+	TrustedSSHPath       string
+	interfaceAddresses   []net.Addr
 	FirewallStatePath    string
 	FirewallPolicy       func(context.Context) ([]string, bool, error)
 	MaxBlockedIPs        int

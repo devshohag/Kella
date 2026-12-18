@@ -89,7 +89,14 @@ func (r *Runner) blockIP(ctx context.Context, raw, ttl string) (string, error) {
 	if ip == nil {
 		return "", fmt.Errorf("invalid ip %q", raw)
 	}
-	if ip.IsUnspecified() || r.allowlisted(ip) {
+	if ProtectedBlockTarget(ip) || r.allowlisted(ip) {
+		return "", ErrAllowlisted
+	}
+	own, err := r.protectedOwnAddress(ip)
+	if err != nil {
+		return "", err
+	}
+	if own {
 		return "", ErrAllowlisted
 	}
 	listed, err := localAllowlistContains(r.AllowlistPath, ip)
@@ -97,6 +104,13 @@ func (r *Runner) blockIP(ctx context.Context, raw, ttl string) (string, error) {
 		return "", err
 	}
 	if listed {
+		return "", ErrAllowlisted
+	}
+	trusted, err := trustedSSHContains(r.TrustedSSHPath, ip, r.Now())
+	if err != nil {
+		return "", err
+	}
+	if trusted {
 		return "", ErrAllowlisted
 	}
 	if ttl == "" {

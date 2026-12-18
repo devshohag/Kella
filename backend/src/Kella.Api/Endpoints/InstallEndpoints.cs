@@ -49,7 +49,15 @@ public static class InstallEndpoints
     }
 
     public static string InstallCommand(string cloud, string enrollmentKey) =>
-        $"curl -fsSL {cloud}/install.sh | sudo sh -s -- --key {enrollmentKey}";
+        InstallCommand(cloud, enrollmentKey, []);
+
+    public static string InstallCommand(string cloud, string enrollmentKey, IReadOnlyList<string> allowlist)
+    {
+        var command = $"curl -fsSL {cloud}/install.sh | sudo sh -s -- --key {enrollmentKey}";
+        foreach (var entry in allowlist)
+            command += $" --allow-ip {entry}";
+        return command;
+    }
 
     public static string? PublicCloudUrl(IConfiguration cfg)
     {

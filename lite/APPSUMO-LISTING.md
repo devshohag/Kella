@@ -53,7 +53,7 @@ only event summaries and IPs.
 - **Import from UptimeRobot?** Yes — API key (never stored), JSON or CSV,
   with preview and duplicate skipping. Ping monitors cannot be imported.
 - **Card needed to activate?** No.
-- **Wrong block?** One-tap unblock; allowlisted IPs are never blocked.
+- **Wrong block?** One-tap unblock, automatic expiry, and allowlisted or recently successful SSH-login IPs are never auto-blocked.
 - **Data collected?** Event summaries + IPs, never raw logs/file contents.
 - **Does AI cost extra?** Only what your own provider charges for your key.
   Kella adds no AI fee, and everything works without AI.

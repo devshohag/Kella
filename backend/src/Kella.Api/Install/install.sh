@@ -24,10 +24,11 @@ release_dir=${KELLA_RELEASE_DIR:-}
 release_url=${KELLA_RELEASE_URL:-$baked_release_url}
 release_key=${KELLA_RELEASE_PUBLIC_KEY:-}
 operation=install
+allowlist=''
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --key|--cloud|--release-dir|--release-url|--release-public-key)
+        --key|--cloud|--release-dir|--release-url|--release-public-key|--allow-ip)
             [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 2; }
             case "$1" in
                 --key) enrollment=$2 ;;
@@ -35,6 +36,7 @@ while [ $# -gt 0 ]; do
                 --release-dir) release_dir=$2 ;;
                 --release-url) release_url=$2 ;;
                 --release-public-key) release_key=$2 ;;
+                --allow-ip) allowlist="$allowlist $2" ;;
             esac
             shift 2 ;;
         --verify-only|--diagnostics|--uninstall) operation=${1#--}; shift ;;
@@ -316,17 +318,24 @@ done
 write_config() {
     case "$enrollment" in ''|*[!A-Za-z0-9_-]*) fail "Provide a valid enrollment key: --key <key from your dashboard>." ;; esac
     case "$cloud" in https://*) ;; *) fail "Provide the HTTPS dashboard URL with --cloud." ;; esac
-    python3 - "$cloud" "$enrollment" "$release_tmp/agent.yaml" <<'PY' || fail "Invalid HTTPS dashboard URL."
-import json, pathlib, sys
+    python3 - "$cloud" "$enrollment" "$release_tmp/agent.yaml" "$allowlist" <<'PY' || fail "Invalid HTTPS dashboard URL."
+import ipaddress, json, pathlib, sys
 from urllib.parse import urlsplit
 url = urlsplit(sys.argv[1])
 if not url.hostname or url.username or url.password or url.query or url.fragment or any(c.isspace() for c in sys.argv[1]):
     raise SystemExit(1)
+allowlist = []
+for entry in sys.argv[4].split():
+    try:
+        network = ipaddress.ip_network(entry, strict=False)
+    except ValueError:
+        raise SystemExit(1)
+    allowlist.append(str(network))
 pathlib.Path(sys.argv[3]).write_text(json.dumps({
     "cloudUrl": sys.argv[1], "enrollmentKey": sys.argv[2],
     "tokenPath": "/etc/kella/token", "statePath": "/var/lib/kella",
     "logs": {"auth": "auto", "mail": "auto"},
-    "actions": {"dryRun": False, "requireSigned": True}
+    "actions": {"dryRun": False, "requireSigned": True, "allowlist": allowlist}
 }, indent=2) + "\n")
 PY
     "$release_tmp/$artifact" --config "$release_tmp/agent.yaml" --validate-config ||

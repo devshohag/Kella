@@ -201,10 +201,30 @@ public static partial class ActionPreconditions
     private static bool IsBlockable(IPAddress target, string? serverIp)
     {
         if (target.IsIPv4MappedToIPv6) target = target.MapToIPv4();
-        if ((target.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && target.ScopeId != 0) || IPAddress.IsLoopback(target) ||
-            target.Equals(IPAddress.Any) || target.Equals(IPAddress.IPv6Any)) return false;
+        if ((target.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && target.ScopeId != 0) ||
+            IPAddress.IsLoopback(target) || target.Equals(IPAddress.Any) || target.Equals(IPAddress.IPv6Any) ||
+            IsPrivateOrReserved(target)) return false;
         if (!IPAddress.TryParse(serverIp, out var ownIp)) return true;
         return !target.Equals(ownIp.IsIPv4MappedToIPv6 ? ownIp.MapToIPv4() : ownIp);
+    }
+
+    private static bool IsPrivateOrReserved(IPAddress target)
+    {
+        var bytes = target.GetAddressBytes();
+        if (target.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            return bytes[0] == 0 || bytes[0] == 10 ||
+                (bytes[0] == 100 && (bytes[1] & 0xc0) == 64) ||
+                (bytes[0] == 169 && bytes[1] == 254) ||
+                (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+                (bytes[0] == 192 && bytes[1] == 0 && bytes[2] == 0) ||
+                (bytes[0] == 192 && bytes[1] == 168) ||
+                (bytes[0] == 198 && (bytes[1] & 0xfe) == 18) ||
+                bytes[0] >= 224;
+        }
+        return (bytes[0] & 0xfe) == 0xfc || // unique-local fc00::/7
+            (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80) || // link-local fe80::/10
+            bytes[0] == 0xff; // multicast
     }
 
     private static bool ValidTtl(IReadOnlyDictionary<string, string> parameters) =>

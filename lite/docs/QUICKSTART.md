@@ -35,7 +35,7 @@ Uninstall: `curl -fsSL https://<lite-domain>/install.sh | sudo sh -s -- --uninst
 - **Monitors:** add your websites (HTTP/TCP), enable the public status page
   if you want one, and add a heartbeat monitor for cron jobs — ping its URL
   from the job, we alert if the ping stops.
-- **Allowlist:** add your office/home IP so it can never be blocked.
+- **Allowlist:** the install flow pre-fills your current IP and, with your confirmation, adds it to the never-block allowlist and the new agent config. Add other office/home IPs on the Servers page. An IP that successfully logged in over SSH in the last 30 days is also alert-only, never auto-blocked.
 
 That's it. SSH brute-force attacks are blocked automatically; you get an
 alert with a one-tap unblock, and a weekly "attacks stopped" report.

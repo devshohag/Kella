@@ -20,6 +20,8 @@ public sealed record ServerListItem(Guid Id, string Name, string? PublicIp, stri
     string? SoftwareJson = null, DateTimeOffset? SoftwareCheckedAt = null,
     string? CveExposuresJson = null, DateTimeOffset? CveCheckedAt = null);
 public sealed record EnrollmentKeyResponse(string Key, DateTimeOffset ExpiresAt, string InstallCommand, Guid Id);
+public sealed record EnrollmentContextResponse(string? CurrentIp, IReadOnlyList<string> Allowlist);
+public sealed record EnrollmentKeyInput(string[]? AllowlistEntries);
 public sealed record PackageUpdateSummary(DateTimeOffset Ts, uint Total, uint Security);
 public sealed record FileChangeItem(Guid Id, DateTimeOffset Ts, string Path, string Change, string? PreviousMode, string? Mode);
 public sealed record MailActionRequest(string Kind, string? QueueId);
@@ -208,7 +210,15 @@ public static class DashboardEndpoints
             var server = await db.Servers.AsNoTracking().FirstOrDefaultAsync(s => s.Id == serverId, ct);
             return server is null ? Results.NoContent() : Results.Ok(new ServerListItem(server.Id, server.Name, server.PublicIp, server.Status.ToString(), server.Detected, server.Guards, server.LastSeenAt, server.Capabilities, server.LastHeartbeatAt));
         });
-        writes.MapPost("/servers/enrollment-keys", async (HttpContext http, KellaDbContext db, Infrastructure.OrgContext org, IConfiguration cfg, PlanLimitService plans, CancellationToken ct) =>
+        writes.MapGet("/servers/enrollment-context", async (HttpContext http, KellaDbContext db, Infrastructure.OrgContext org, CancellationToken ct) =>
+        {
+            var organization = await db.Organizations.AsNoTracking().SingleAsync(o => o.Id == org.OrganizationId, ct);
+            var current = http.Connection.RemoteIpAddress;
+            if (current?.IsIPv4MappedToIPv6 == true) current = current.MapToIPv4();
+            return Results.Ok(new EnrollmentContextResponse(current?.ToString(),
+                OrganizationIpAllowlist.Read(organization.Settings)));
+        });
+        writes.MapPost("/servers/enrollment-keys", async (EnrollmentKeyInput? input, HttpContext http, KellaDbContext db, Infrastructure.OrgContext org, IConfiguration cfg, PlanLimitService plans, CancellationToken ct) =>
         {
             // Direct-signup accounts must verify email before enrolling agents.
             if (Guid.TryParse(http.User.FindFirst("sub")?.Value, out var userId))
@@ -220,6 +230,30 @@ public static class DashboardEndpoints
             }
             var check = await plans.CheckServerAsync(org.OrganizationId!.Value, ct);
             if (!check.Allowed) return PlanEndpoints.PlanLimitError(check);
+            var requestedAllowlist = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var entry in input?.AllowlistEntries ?? [])
+            {
+                if (!OrganizationIpAllowlist.TryParse(entry?.Trim(), out var network))
+                    return Results.Problem("Invalid allowlist IP address or CIDR network.", statusCode: 400);
+                requestedAllowlist.Add(network.ToString());
+            }
+            if (requestedAllowlist.Count > OrganizationIpAllowlist.MaxEntries)
+                return Results.Problem("Provide up to 256 allowlist IP addresses or CIDR networks.", statusCode: 400);
+            var organization = await db.Organizations.SingleAsync(o => o.Id == org.OrganizationId, ct);
+            var existingAllowlist = OrganizationIpAllowlist.Read(organization.Settings);
+            var mergedAllowlist = existingAllowlist.Concat(requestedAllowlist)
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            if (mergedAllowlist.Length > OrganizationIpAllowlist.MaxEntries)
+                return Results.Problem("The organization allowlist would exceed 256 entries.", statusCode: 400);
+            if (requestedAllowlist.Count > 0 && !existingAllowlist.SequenceEqual(mergedAllowlist))
+            {
+                if (http.User.FindFirst("role")?.Value is not ("Owner" or "Admin"))
+                    return Results.Problem("Only an Owner or Admin can add enrollment IPs to the organization allowlist.", statusCode: 403);
+                organization.Settings[OrganizationIpAllowlist.Setting] = string.Join(',', mergedAllowlist);
+                TenantEndpoints.Audit(db, organization.Id, http, "actions.ip_allowlist_updated",
+                    $"organization:{organization.Id}",
+                    System.Text.Json.JsonSerializer.Serialize(new { entries = mergedAllowlist, source = "enrollment" }));
+            }
             var key = Tokens.Create("kella_");
             var entity = new EnrollmentKey
             {
@@ -232,7 +266,7 @@ public static class DashboardEndpoints
             await db.SaveChangesAsync(ct);
             var cloud = InstallEndpoints.PublicCloudUrl(cfg) ?? "https://your-kella-host";
             return Results.Ok(new EnrollmentKeyResponse(key, entity.ExpiresAt,
-                InstallEndpoints.InstallCommand(cloud, key), entity.Id));
+                InstallEndpoints.InstallCommand(cloud, key, mergedAllowlist), entity.Id));
         });
 
         g.MapGet("/incidents", async (KellaDbContext db, HttpContext http, string? status, string? type, Guid? serverId,

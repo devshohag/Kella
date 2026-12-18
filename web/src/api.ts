@@ -541,7 +541,10 @@ export const api = {
   serverFileChanges: (id: string) => request<FileChangeItem[]>(`/api/servers/${id}/file-changes`),
   serverPackageUpdates: async (id: string) => (await request<{ ts: string; total: number; security: number } | undefined>(
     `/api/servers/${id}/package-updates`)) ?? null,
-  createEnrollmentKey: () => request<EnrollmentKey>('/api/servers/enrollment-keys', { method: 'POST' }),
+  enrollmentContext: () => request<{ currentIp: string | null; allowlist: string[] }>('/api/servers/enrollment-context'),
+  createEnrollmentKey: (allowlistEntries: string[] = []) => request<EnrollmentKey>('/api/servers/enrollment-keys', {
+    method: 'POST', body: JSON.stringify({ allowlistEntries }),
+  }),
   enrollmentServer: async (id: string) => (await request<ServerListItem | undefined>(`/api/servers/enrollment-keys/${id}/server`)) ?? null,
   incidents: (status?: IncidentStatus, type?: string, serverId?: string,
     options?: { severity?: Severity; search?: string; offset: number; limit: number }) => {

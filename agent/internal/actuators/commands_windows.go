@@ -148,7 +148,15 @@ func (r *Runner) windowsFirewallAction(ctx context.Context, c model.Command) (st
 		return "", errors.New("Windows block requires a unicast IP and a lifetime of at most 15 minutes")
 	}
 	ip := net.IP(addr.AsSlice())
-	if r.allowlisted(ip) {
+	own, err := r.protectedOwnAddress(ip)
+	if err != nil {
+		return "", err
+	}
+	trusted, err := trustedSSHContains(r.TrustedSSHPath, ip, r.Now())
+	if err != nil {
+		return "", err
+	}
+	if ProtectedBlockTarget(ip) || own || trusted || r.allowlisted(ip) {
 		return "", ErrAllowlisted
 	}
 	if err := r.checkCloudAddress(ctx, ip); err != nil {

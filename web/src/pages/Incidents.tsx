@@ -351,6 +351,10 @@ export function IncidentDetail() {
                       {a.params && Object.keys(a.params).length > 0 && (
                         <div className="cap mono">{JSON.stringify(a.params)}</div>
                       )}
+                      {a.kind === 'block_ip' && a.expiresAt && (
+                        <div className="cap">{Date.parse(a.expiresAt) <= dataUpdatedAt ? 'Block expired ' : 'Block expires automatically '}
+                          {new Date(a.expiresAt).toLocaleString()}</div>
+                      )}
                     </td>
                     <td><span className={`pill ${a.status === 'Succeeded' ? 'ok' : a.status === 'Failed' ? 'crit' : ''}`}>{a.status}</span></td>
                     <td style={{ textAlign: 'right' }}>

@@ -28,7 +28,11 @@ monitor results and expiry dates. See PRIVACY.md.
 
 **A block was wrong. Now what?** Unblock in one tap from the alert or the
 incident page. Add your own IPs to the allowlist; allowlisted IPs are never
-blocked, and neither is our cloud address.
+blocked, and neither is our cloud address. The same protection applies
+automatically to an IP that successfully logged in over SSH on that server in
+the last 30 days: you still get an alert, but Kella will not auto-block a
+possible owner/admin address. Every block also expires automatically
+(24 hours by default; repeat offenders escalate).
 
 **How do tiers work?** Tier 1/2/3 = 3/10/25 servers, 10/30/100 monitors,
 14/30/90 days of history, 1/3/10 team members. Upgrade any time in your

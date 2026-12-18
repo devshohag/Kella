@@ -312,6 +312,8 @@ public sealed class RuleEngineService(
         if (deliveryFindingId is Guid lockedFindingId && ipTransaction is not null &&
             await db.Findings.AnyAsync(f => f.Id == lockedFindingId, ct)) return;
 
+        match = await ApplyOwnIpSafetyAsync(db, evt, match, ct);
+
         var twoHoursAgo = evt.Ts.AddHours(-2);
         var family = match.RuleCode.Contains('.') ? match.RuleCode.Split('.')[0] : match.RuleCode;
         var incidentKey = match.IncidentKey ?? (HostUsageRule.IsHostUsage(match.RuleCode) ? match.RuleCode : null);
@@ -447,7 +449,9 @@ public sealed class RuleEngineService(
             {
                 var duplicateAuto = activeServerActions.Any(ea =>
                     ea.Kind == s.Kind &&
-                    ParamsEqual(ea.Params, s.Params));
+                    (ParamsEqual(ea.Params, s.Params) ||
+                     (s.Kind == ActionKinds.BlockIp &&
+                      ea.Params.GetValueOrDefault("ip") == s.Params.GetValueOrDefault("ip"))));
                 if (duplicateAuto) continue;
             }
             else
@@ -531,6 +535,78 @@ public sealed class RuleEngineService(
             try { await router.RouteAsync(incident, ct); }
             catch (Exception ex) { log.LogError(ex, "Routing alerts for INC-{Number} failed", incident.Number); }
         }
+    }
+
+
+    private static async Task<RuleMatch> ApplyOwnIpSafetyAsync(
+        KellaDbContext db, KellaEvent evt, RuleMatch match, CancellationToken ct)
+    {
+        var blocks = match.Actions.Where(a => a.Kind == ActionKinds.BlockIp &&
+            a.Params.TryGetValue("ip", out var ip) && System.Net.IPAddress.TryParse(ip, out _)).ToArray();
+        if (blocks.Length == 0 || evt.ServerId == Guid.Empty) return match;
+
+        var actions = new List<SuggestedAction>();
+        var evidence = new Dictionary<string, string>(match.Evidence);
+        var notes = new List<string>();
+        foreach (var action in match.Actions)
+        {
+            if (action.Kind != ActionKinds.BlockIp ||
+                !action.Params.TryGetValue("ip", out var rawIp) ||
+                !System.Net.IPAddress.TryParse(rawIp, out var target))
+            {
+                actions.Add(action);
+                continue;
+            }
+            var normalized = target.IsIPv4MappedToIPv6 ? target.MapToIPv4() : target;
+            var variants = new[] { rawIp, normalized.ToString(), normalized.MapToIPv6().ToString() }
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var cutoff = evt.Ts.AddDays(-30);
+            var lastSuccess = await db.Events.AsNoTracking()
+                .Where(e => e.ServerId == evt.ServerId && e.Type == EventTypes.SshAuthSucceeded &&
+                    e.SourceIp != null && variants.Contains(e.SourceIp) && e.Ts >= cutoff && e.Ts <= evt.Ts.AddMinutes(5))
+                .OrderByDescending(e => e.Ts).Select(e => (DateTimeOffset?)e.Ts).FirstOrDefaultAsync(ct);
+            if (lastSuccess is DateTimeOffset trustedAt)
+            {
+                evidence["autoBlockSuppressed"] = "trusted-ssh-login";
+                evidence["lastSuccessfulSshLogin"] = trustedAt.ToString("O");
+                notes.Add($"Not auto-blocked: {normalized} had a successful SSH login on this server " +
+                    $"within the last 30 days ({trustedAt:u}), so Kella treats it as a possible owner/admin address. " +
+                    "This is alert-only; review the account and add the address to the allowlist if it is yours.");
+                continue;
+            }
+
+            var baseTtl = action.Params.TryGetValue("ttlSec", out var rawTtl) &&
+                int.TryParse(rawTtl, out var parsedTtl) && parsedTtl > 0 ? parsedTtl : 86_400;
+            var repeatCutoff = DateTimeOffset.UtcNow.AddDays(-7);
+            var prior = await db.Actions.AsNoTracking()
+                .Where(a => a.ServerId == evt.ServerId && a.Kind == ActionKinds.BlockIp &&
+                    a.CreatedAt >= repeatCutoff &&
+                    (a.Status == ActionStatus.Succeeded || a.Status == ActionStatus.Sent || a.Status == ActionStatus.Queued))
+                .Select(a => a.Params).ToListAsync(ct);
+            var priorCount = prior.Count(p => p.GetValueOrDefault("ip") == rawIp ||
+                p.GetValueOrDefault("ip") == normalized.ToString());
+            if (priorCount == 0 || action.Params.ContainsKey("scope"))
+            {
+                actions.Add(action);
+                continue;
+            }
+            var multiplier = priorCount == 1 ? 3 : 7;
+            var ttl = Math.Min(7 * 86_400, checked(baseTtl * multiplier));
+            var parameters = new Dictionary<string, string>(action.Params) { ["ttlSec"] = ttl.ToString() };
+            evidence["repeatOffenderBlocks7d"] = priorCount.ToString();
+            evidence["blockTtlSeconds"] = ttl.ToString();
+            actions.Add(action with
+            {
+                Params = parameters,
+                Label = $"Block {normalized} for {TimeSpan.FromSeconds(ttl).TotalHours:0.##} hours (repeat offender)",
+            });
+        }
+        return match with
+        {
+            Actions = actions,
+            Evidence = evidence,
+            Summary = notes.Count == 0 ? match.Summary : $"{match.Summary}\n{string.Join("\n", notes)}",
+        };
     }
 
     private static async Task ResolveIncidentAsync(KellaDbContext db, KellaEvent evt, RuleMatch match, string incidentKey, CancellationToken ct)

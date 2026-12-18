@@ -303,6 +303,59 @@ function ServerCard({ server: s, isLite, canAdmin, edition }: {
   )
 }
 
+
+function AllowlistManager({ canAdmin }: { canAdmin: boolean }) {
+  const qc = useQueryClient()
+  const query = useQuery({ queryKey: ['ipAllowlist'], queryFn: api.ipAllowlist, enabled: canAdmin })
+  const [entry, setEntry] = useState('')
+  const save = useMutation({
+    mutationFn: api.saveIpAllowlist,
+    onSuccess: async () => {
+      setEntry('')
+      await qc.invalidateQueries({ queryKey: ['ipAllowlist'] })
+      await qc.invalidateQueries({ queryKey: ['enrollmentContext'] })
+    },
+  })
+  if (!canAdmin) return null
+  const entries = query.data?.entries ?? []
+  return (
+    <section className="panel" aria-labelledby="allowlist-title">
+      <div className="panel-head">
+        <div>
+          <h2 id="allowlist-title">Never-block allowlist</h2>
+          <div className="cap">Your office, home and admin IP addresses or CIDR ranges. Kella will alert on failed logins from these addresses, but will never auto-block them.</div>
+        </div>
+      </div>
+      {query.isPending && <p role="status">Loading allowlist…</p>}
+      {query.error && <p role="alert">{query.error.message}</p>}
+      {query.data && <>
+        <div className={styles.allowlistChips}>
+          {entries.length === 0 && <span className={styles.detailMeta}>No protected addresses yet. Add your current IP before enabling auto-block.</span>}
+          {entries.map(item => (
+            <span className={styles.allowlistChip} key={item}>
+              <span className="mono">{item}</span>
+              <button type="button" aria-label={`Remove ${item} from allowlist`} disabled={save.isPending}
+                onClick={() => save.mutate(entries.filter(existing => existing !== item))}>×</button>
+            </span>
+          ))}
+        </div>
+        <form className={styles.allowlistForm} onSubmit={event => {
+          event.preventDefault()
+          const value = entry.trim()
+          if (value) save.mutate([...entries, value])
+        }}>
+          <label>Add IP or CIDR
+            <input value={entry} onChange={event => setEntry(event.target.value)} placeholder="203.0.113.10 or 203.0.113.0/24" />
+          </label>
+          <button className="btn primary" disabled={!entry.trim() || save.isPending}>Add to allowlist</button>
+        </form>
+        {save.error && <p role="alert">{save.error.message}</p>}
+        {save.isSuccess && <p role="status">Allowlist saved and audited.</p>}
+      </>}
+    </section>
+  )
+}
+
 export function Servers() {
   const [params] = useSearchParams()
   const selected = params.get('serverId')
@@ -315,11 +368,16 @@ export function Servers() {
   const [key, setKey] = useState<EnrollmentKey | null>(null)
   const [platform, setPlatform] = useState('linux')
   const [copied, setCopied] = useState(false)
+  const [protectCurrentIp, setProtectCurrentIp] = useState(true)
+  const [allowlistDraft, setAllowlistDraft] = useState<string | null>(null)
+  const enrollmentContext = useQuery({ queryKey: ['enrollmentContext'], queryFn: api.enrollmentContext, enabled: canRespond })
+  const currentIp = enrollmentContext.data?.currentIp ?? ''
+  const enrollmentAllowlist = allowlistDraft ?? currentIp
   const enrollment = useQuery({ queryKey: ['enrollmentServer', key?.id], queryFn: () => api.enrollmentServer(key!.id), enabled: !!key, refetchInterval: 2_000 })
   const watchId = enrollment.data?.id
   const installValue = platform === 'windows' ? key?.key : key?.installCommand
   const create = useMutation({
-    mutationFn: api.createEnrollmentKey,
+    mutationFn: () => api.createEnrollmentKey(protectCurrentIp && enrollmentAllowlist.trim() ? [enrollmentAllowlist.trim()] : []),
     onSuccess: (k) => { setKey(k); setCopied(false) },
   })
 
@@ -340,6 +398,20 @@ export function Servers() {
           <button className="btn primary" onClick={() => create.mutate()} disabled={!canRespond || create.isPending}>
             {create.isPending ? 'Creating…' : platform === 'windows' ? 'Create enrollment key' : 'Create install command'}
           </button>
+        </div>
+        <div className={styles.enrollmentSafety}>
+          <label className={styles.safetyCheck}>
+            <input type="checkbox" checked={protectCurrentIp} onChange={event => setProtectCurrentIp(event.target.checked)} />
+            <span><b>Add my current IP to the never-block allowlist</b><br />
+            <span className="cap">Recommended. This prevents auto-block from locking you out if you mistype your SSH password. Failed logins still alert.</span></span>
+          </label>
+          <label className={styles.safetyIp}>Your current IP or CIDR
+            <input value={enrollmentAllowlist} disabled={!protectCurrentIp}
+              onChange={event => setAllowlistDraft(event.target.value)}
+              placeholder={enrollmentContext.isPending ? 'Detecting your IP…' : '203.0.113.10'} />
+          </label>
+          {enrollmentContext.data?.allowlist.length ? <div className="cap">Already protected: {enrollmentContext.data.allowlist.join(', ')}</div> : null}
+          {session.data?.role === 'Responder' && protectCurrentIp && <div className="cap">An Owner or Admin must approve adding a new allowlist address.</div>}
         </div>
         {create.error && <div className="error">Could not create a key: {create.error.message}</div>}
         {enrollment.error && <div className="error">Could not check enrollment: {enrollment.error.message}</div>}
@@ -364,6 +436,8 @@ export function Servers() {
           <div className="cap">The enrollment key works once and expires in 24 hours.</div>
         )}
       </section>
+
+      <AllowlistManager canAdmin={session.data?.role === 'Owner' || session.data?.role === 'Admin'} />
 
       <section className="panel">
         <div className="panel-head"><h2>{selected ? 'Affected server' : 'All servers'}</h2>

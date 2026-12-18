@@ -25,6 +25,7 @@ func (a *Agent) configurePlatform() {
 		return
 	}
 	runner.AllowlistPath = "/etc/kella/allowlist"
+	runner.TrustedSSHPath = filepath.Join(cfg.StatePath, "trusted-ssh-ips.json")
 	runner.MaxBlockedIPs = cfg.Actions.MaxBlockedIPs
 	runner.SiteCPUUnits = make(map[string]string)
 	runner.VoiceTrunks = make(map[string]bool)

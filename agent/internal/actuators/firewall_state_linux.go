@@ -120,7 +120,15 @@ func (r *Runner) firewallRestore(ctx context.Context) (string, error) {
 	count := 0
 	for _, key := range keys {
 		ip := net.ParseIP(key)
-		if ip.IsUnspecified() || r.allowlisted(ip) || addressListed(ip, networks, addresses) {
+		own, err := r.protectedOwnAddress(ip)
+		if err != nil {
+			return "", err
+		}
+		trusted, err := trustedSSHContains(r.TrustedSSHPath, ip, r.Now())
+		if err != nil {
+			return "", err
+		}
+		if ProtectedBlockTarget(ip) || own || trusted || r.allowlisted(ip) || addressListed(ip, networks, addresses) {
 			continue
 		}
 		listed, err := localAllowlistContains(r.AllowlistPath, ip)
