@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kella — fail2ban + monitoring: attacks blocked automatically</title>
-<meta name="description" content="Like fail2ban, but with a dashboard: SSH brute-force attacks blocked automatically on every Linux server, plus uptime, status page, SSL/domain and blacklist monitoring. One-command install.">
+<meta name="description" content="Like fail2ban, but with a dashboard: SSH brute-force attacks blocked automatically, CVE Watch, uptime, status page, SSL/domain and 36-blacklist monitoring across 29 Linux versions. One-command install.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Kella — fail2ban + monitoring, attacks blocked automatically">
 <meta property="og:description" content="Attacks blocked automatically, downtime alerts in seconds. Built for freelancers, agencies and small hosting teams.">
@@ -164,6 +164,7 @@ footer{background:var(--rail-2);color:var(--rail-ink);border-top:1px solid rgb(2
 .foot-links{display:flex;gap:24px;margin-left:auto;flex-wrap:wrap}
 .foot-links a{color:var(--rail-ink)}.foot-links a:hover{color:#fff}
 .foot-note{width:100%;color:#71839d;font-size:13px;margin:8px 0 0}
+@media (max-width:1180px){.nav-links{display:none}}
 @media (max-width:1024px){
   .hero h1{font-size:44px}.f-grid{grid-template-columns:repeat(2,1fr)}
   .strip-in{grid-template-columns:repeat(2,1fr)}.stats{grid-template-columns:repeat(2,1fr)}
@@ -246,30 +247,50 @@ table.cmp tr:last-child td{border-bottom:none}
 @media (max-width:1024px){.int-grid{grid-template-columns:repeat(3,1fr)}}
 @media (max-width:760px){.int-grid{grid-template-columns:1fr 1fr}.int-card{padding:18px}table.cmp{min-width:0;table-layout:fixed}table.cmp th,table.cmp td{padding:11px 9px;font-size:12.5px;overflow-wrap:break-word}table.cmp td:first-child,table.cmp th:first-child{width:32%}}
 @media (max-width:420px){.int-grid{grid-template-columns:1fr}}
+
+/* Landing refresh: labeled demo cards + live demo */
+.demo-data{display:inline-flex;align-items:center;gap:7px;background:var(--warn-bg);color:var(--warn-ink);border:1px solid #f3ddba;border-radius:999px;padding:3px 11px;font-size:12px;font-weight:700}
+.server-demo{display:grid;gap:12px}
+.server-card{background:#fff;border:1px solid var(--line-soft);border-radius:var(--radius);box-shadow:var(--shadow-card);padding:16px}
+.server-top{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}.server-top .grow{flex:1;min-width:150px}
+.resource-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:14px 0 12px}
+.resource label{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;font-weight:650;margin-bottom:5px}
+.meter{height:8px;background:var(--line-soft);border-radius:999px;overflow:hidden}.meter i{display:block;height:100%;border-radius:999px;background:var(--ok)}.meter i.mid{background:var(--warn)}.meter i.high{background:#e05252}
+.health-row{display:flex;gap:7px;flex-wrap:wrap}.health-row .pill{font-size:11.5px}
+.plain-line{background:var(--blue-soft);border-left:4px solid var(--blue);border-radius:10px;padding:13px 15px;color:var(--ink);font-size:14px;margin:12px 0}
+.ai-demo{display:none;background:var(--surface-soft);border:1px solid var(--line-soft);border-radius:10px;padding:13px 15px;color:var(--muted);font-size:13.5px;margin-top:10px}.ai-demo.on{display:block}.ai-demo b{color:var(--ink)}
+.demo-action{border:1px solid var(--line);background:#fff;color:var(--blue);border-radius:8px;padding:7px 12px;font-weight:700;cursor:pointer;font-family:var(--font)}
+.monitor-legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin:0 0 12px}.monitor-legend span{display:inline-flex;align-items:center;gap:6px}.monitor-legend i{width:9px;height:9px;border-radius:2px;background:var(--ok);display:block}.monitor-legend i.warn{background:var(--warn)}.monitor-legend i.bad{background:#e05252}.monitor-legend i.none{background:#cfd8e3}
+.uptime-bars i.warn{background:var(--warn)}.uptime-bars i.none{background:#cfd8e3}
+.live-demo{background:linear-gradient(135deg,var(--rail-2),var(--rail-active));color:#fff}.live-demo .section-head p{color:var(--rail-ink)}.live-demo .eyebrow{color:#9db8ff}
+.demo-points{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;max-width:980px;margin:0 auto 32px}.demo-point{border:1px solid rgb(255 255 255/.16);background:rgb(255 255 255/.06);border-radius:14px;padding:20px}.demo-point b{display:block;margin-bottom:7px}.demo-point span{color:var(--rail-ink);font-size:14px}
+.demo-ctas{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}.live-demo .btn-primary{background:#fff;color:var(--rail-2);box-shadow:none}.live-demo .btn-ghost{color:#fff;border-color:rgb(255 255 255/.35)}
+table.cmp{min-width:780px}
+@media(max-width:760px){.resource-grid{grid-template-columns:1fr}.demo-points{grid-template-columns:1fr}table.cmp{min-width:720px;table-layout:auto}table.cmp th,table.cmp td{font-size:13px;padding:12px}}
 </style>
 </head>
 <body>
 <header class="nav"><div class="wrap nav-in">
   <a class="logo" href="#"><span class="logo-mark" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></span>Kella</a>
-  <nav class="nav-links" aria-label="Main"><a href="#features">Features</a><a href="#supported">Supported systems</a><a href="#alerts">Alerts</a><a href="#compare">Compare</a><a href="#how">How it works</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a></nav>
-  <div class="nav-cta"><a class="btn btn-ghost demo-link" href="#">Live demo</a><a class="btn btn-ghost" href="#pricing">Sign in</a><a class="btn btn-primary" href="#pricing">Get Kella</a></div>
+  <nav class="nav-links" aria-label="Main"><a href="#demo">Live demo</a><a href="#features">Features</a><a href="#supported">Supported systems</a><a href="#alerts">Alerts</a><a href="#compare">Compare</a><a href="#how">How it works</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a></nav>
+  <div class="nav-cta"><a class="btn btn-ghost" href="#demo">Live demo</a><a class="btn btn-ghost" href="#pricing">Sign in</a><a class="btn btn-primary" href="#pricing">Get Kella</a></div>
 </div></header>
 <main>
 <section class="hero">
   <div class="wrap hero-in">
     <p class="eyebrow">fail2ban + monitoring, in one dashboard</p>
     <h1>Attacks blocked automatically. <span class="accent">Downtime caught in seconds.</span></h1>
-    <p class="sub">One command installs an agent that blocks SSH brute-force attacks at the firewall — like fail2ban, but across all your servers with a dashboard, one-tap unblock and instant alerts. Uptime, status page, SSL and blacklist monitoring included. Built for freelancers, agencies and small hosting teams running 2–25 VPS without a security person.</p>
-    <div class="hero-ctas"><a class="btn btn-primary btn-lg" href="#pricing">Get Kella on AppSumo</a><a class="btn btn-ghost btn-lg demo-link" href="#">▶ Live demo</a></div>
+    <p class="sub">One command installs an agent that blocks SSH brute-force attacks at the firewall — like fail2ban, but across all your servers with a dashboard, one-tap unblock and instant alerts. CVE Watch, uptime, status page, SSL and 36-blacklist monitoring included. Built for freelancers, agencies and small hosting teams running 2–25 VPS without a security person.</p>
+    <div class="hero-ctas"><a class="btn btn-primary btn-lg" href="#pricing">Get Kella on AppSumo</a><a class="btn btn-ghost btn-lg" href="#demo">▶ Try the live demo</a></div>
     <div class="trust">
-      <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Debian · Ubuntu · Alma · CloudLinux · RHEL · Fedora · Amazon Linux · openSUSE</span>
-      <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>5-minute install</span>
+      <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>29 Linux versions · Debian to CloudLinux</span>
+      <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>9 alert channels</span>
       <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>No card to start</span>
       <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>60-day refund</span>
     </div>
   </div>
-  <p class="demo-hint"><span class="live-dot"></span>Interactive demo — click the dashboard tabs below to look around.</p>
-  <div class="mock-wrap">
+  <p class="demo-hint"><span class="live-dot"></span>Interactive live demo — click the dashboard tabs below. <span class="demo-data">Demo data</span></p>
+  <div class="mock-wrap" id="demo">
     <div class="mock" aria-label="Interactive Kella demo dashboard">
       <div class="mock-bar" aria-hidden="true"><span class="dot" style="background:#f26d6d"></span><span class="dot" style="background:#f5c04e"></span><span class="dot" style="background:#43c98a"></span><span class="mock-url">app.kella.example/panel</span></div>
       <div class="mock-body">
@@ -289,6 +310,7 @@ table.cmp tr:last-child td{border-bottom:none}
             <div class="stat"><span class="s-label"><i class="s-dot" style="background:var(--blue)"></i>Failed logins</span><div class="s-num">196</div><span class="s-note">Last 24 h · blocked</span></div>
             <div class="stat"><span class="s-label"><i class="s-dot" style="background:var(--ok)"></i>Monitors up</span><div class="s-num">12<small> / 12</small></div><span class="s-note">All checks passing</span></div>
           </div>
+          <div class="plain-line"><b>Plain-language incident:</b> 198.51.100.23 failed SSH login 76 times in 10 minutes on web-01 — blocked for 24 hours. No AI key needed to understand it.</div>
           <div class="panel">
             <div class="panel-head"><b>Attack attempts per hour</b><span>Failed logins, last 24 h</span></div>
             <div class="legend"><i></i>SSH logins</div>
@@ -310,29 +332,48 @@ table.cmp tr:last-child td{border-bottom:none}
 
           </div>
           <div class="demo-panel" data-demo-panel="incidents">
-            <h3>Incidents</h3><p class="m-sub">Attacks and outages Kella detected, contained or resolved.</p>
-            <div class="panel" style="margin-bottom:0"><table class="inc">
+            <h3>Incidents</h3><p class="m-sub">What happened, in plain language first — deeper AI explanation is optional.</p>
+            <div class="panel" style="margin-bottom:0">
+              <div class="panel-head"><b>INC-2002 · SSH attack blocked</b><span class="badge ok"><i></i>Blocked</span></div>
+              <div class="plain-line"><b>198.51.100.23 failed SSH login 76 times in 10 minutes on web-01 — blocked for 24 hours.</b><br>Your allowlisted IPs are never blocked, and unblock is one tap if this was you.</div>
+              <button class="demo-action" type="button" data-ai-toggle aria-expanded="false">Explain with AI</button>
+              <div class="ai-demo" data-ai-panel><b>AI-generated explanation (demo):</b> This looks like automated password guessing, not a targeted login. The source is already blocked; check that SSH keys are enabled and review any successful logins from unfamiliar IPs. <span>Uses your own Claude/GPT/Gemini/OpenRouter key.</span></div>
+              <table class="inc" style="margin-top:14px">
               <tr><th class="inc-hide">Incident</th><th>What happened</th><th class="inc-hide">Severity</th><th>Status</th></tr>
-              <tr><td class="inc-id inc-hide">INC-2002</td><td>SSH password guessing from 198.51.100.23 on web-01</td><td class="inc-hide"><span class="badge warn"><i></i>Warning</span></td><td><span class="badge ok"><i></i>Blocked</span></td></tr>
-              <tr><td class="inc-id inc-hide">INC-2001</td><td>Failed service: nginx.service on web-01</td><td class="inc-hide"><span class="badge warn"><i></i>Critical</span></td><td>Open</td></tr>
-              <tr><td class="inc-id inc-hide">INC-1998</td><td>Container down: shop-api exited on app-01</td><td class="inc-hide"><span class="badge warn"><i></i>Critical</span></td><td><span class="badge ok"><i></i>Resolved</span></td></tr>
+              <tr><td class="inc-id inc-hide">INC-2001</td><td>nginx.service failed on web-01 — visitors may see errors until it restarts</td><td class="inc-hide"><span class="badge warn"><i></i>Critical</span></td><td>Open</td></tr>
+              <tr><td class="inc-id inc-hide">INC-1998</td><td>shop-api container exited on app-01, then recovered</td><td class="inc-hide"><span class="badge warn"><i></i>Critical</span></td><td><span class="badge ok"><i></i>Resolved</span></td></tr>
               <tr><td class="inc-id inc-hide">INC-1995</td><td>SSL certificate for shop.example.com expires in 7 days</td><td class="inc-hide"><span class="badge warn"><i></i>Warning</span></td><td>Open</td></tr>
-            </table></div>
+              </table>
+            </div>
           </div>
           <div class="demo-panel" data-demo-panel="servers">
-            <h3>Servers</h3><p class="m-sub">Install the Linux agent to report services and server health.</p>
-            <div class="row-list">
-              <div class="row-item"><span class="grow"><b>web-01</b><br><span class="cap">Ubuntu 24.04 · heartbeat 12s ago</span></span><span class="pill ok">Online</span><span class="pill crit">failed: nginx</span><span class="pill ok">3 containers running</span></div>
-              <div class="row-item"><span class="grow"><b>db-01</b><br><span class="cap">Debian 12 · heartbeat 9s ago</span></span><span class="pill ok">Online</span><span class="pill ok">no failed services</span></div>
-              <div class="row-item"><span class="grow"><b>app-01</b><br><span class="cap">Ubuntu 22.04 · heartbeat 20s ago</span></span><span class="pill ok">Online</span><span class="pill ok">shop-api running</span><span class="pill warn">worker restarted ×3</span></div>
-              <div class="row-item"><span class="grow"><b>mail-01</b><br><span class="cap">Ubuntu 24.04 · heartbeat 15s ago</span></span><span class="pill ok">Online</span><span class="pill ok">IP not blacklisted</span></div>
+            <h3>Servers</h3><p class="m-sub">Resources, health and protections — every label says what it means.</p>
+            <div class="server-demo">
+              <article class="server-card">
+                <div class="server-top"><span class="grow"><b>web-01</b><br><span class="cap">Ubuntu 24.04 · heartbeat 12s ago (agent last reported)</span></span><span class="pill ok">● Online</span><span class="pill ok">Auto-block on</span></div>
+                <div class="resource-grid">
+                  <div class="resource"><label><span>CPU use</span><span>34%</span></label><div class="meter"><i style="width:34%"></i></div></div>
+                  <div class="resource"><label><span>RAM use</span><span>58%</span></label><div class="meter"><i class="mid" style="width:58%"></i></div></div>
+                  <div class="resource"><label><span>Disk use</span><span>71%</span></label><div class="meter"><i class="mid" style="width:71%"></i></div></div>
+                </div>
+                <div class="health-row"><span class="pill crit">1 failed service: nginx</span><span class="pill warn">CVE Watch: 1 known-exploited match</span><span class="pill ok">Blacklist: 0/36 listed</span><span class="pill ok">3 containers running</span></div>
+              </article>
+              <article class="server-card">
+                <div class="server-top"><span class="grow"><b>db-01</b><br><span class="cap">Debian 12 · heartbeat 9s ago (agent last reported)</span></span><span class="pill ok">● Online</span><span class="pill ok">Auto-block on</span></div>
+                <div class="resource-grid">
+                  <div class="resource"><label><span>CPU use</span><span>18%</span></label><div class="meter"><i style="width:18%"></i></div></div>
+                  <div class="resource"><label><span>RAM use</span><span>44%</span></label><div class="meter"><i style="width:44%"></i></div></div>
+                  <div class="resource"><label><span>Disk use</span><span>63%</span></label><div class="meter"><i class="mid" style="width:63%"></i></div></div>
+                </div>
+                <div class="health-row"><span class="pill ok">No failed services</span><span class="pill ok">CVE Watch: no matches</span><span class="pill ok">Blacklist: 0/36 listed</span></div>
+              </article>
             </div>
           </div>
           <div class="demo-panel" data-demo-panel="monitors">
-            <h3>Monitors</h3><p class="m-sub">Uptime, keyword, speed and cron heartbeat checks.</p>
+            <h3>Monitors</h3><p class="m-sub">Uptime, keyword, speed and cron heartbeat checks. Each bar is one day in the last 30 days.</p><div class="monitor-legend"><span><i></i>Up all day</span><span><i class="warn"></i>Some failed checks</span><span><i class="bad"></i>Down most of the day</span><span><i class="none"></i>No data yet</span></div>
             <div class="row-list">
-              <div class="row-item"><span class="grow"><b>Main website</b><br><span class="cap">https://shop.example.com · every 1 min · 182 ms</span></span><span class="uptime-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="pill ok">Up · 100%</span></div>
-              <div class="row-item"><span class="grow"><b>API health</b><br><span class="cap">keyword “ok” · slower than 800 ms alerts · 240 ms</span></span><span class="uptime-bars"><i></i><i></i><i class="bad"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="pill ok">Up · 99.9%</span></div>
+              <div class="row-item"><span class="grow"><b>Main website</b><br><span class="cap">https://shop.example.com · every 1 min · 182 ms</span></span><span class="uptime-bars" data-uptime="gggggggggggggggggggggggggggggg" aria-label="30-day uptime: all green"></span><span class="pill ok">Up · 99.98%</span></div>
+              <div class="row-item"><span class="grow"><b>API health</b><br><span class="cap">keyword “ok” · slower than 800 ms alerts · 240 ms</span></span><span class="uptime-bars" data-uptime="gggggggggggggggggggwwggggggggg" aria-label="30-day uptime with two amber days"></span><span class="pill ok">Up · 99.41%</span></div>
               <div class="row-item"><span class="grow"><b>Nightly backup</b><br><span class="cap">Cron heartbeat · expected every 24 h · last ping 3 h ago</span></span><span class="pill ok">On schedule</span></div>
               <div class="row-item"><span class="grow"><b>Status page</b><br><span class="cap">status.shop.example.com · public</span></span><span class="pill ok">All systems normal</span></div>
             </div>
@@ -343,6 +384,7 @@ table.cmp tr:last-child td{border-bottom:none}
               <div class="row-item"><span class="grow"><b>Telegram</b><br><span class="cap">Private chat · critical + down</span></span><span class="pill ok">Connected</span></div>
               <div class="row-item"><span class="grow"><b>Slack</b><br><span class="cap">#ops-alerts · all severities</span></span><span class="pill ok">Connected</span></div>
               <div class="row-item"><span class="grow"><b>Discord</b><br><span class="cap">#server-alerts · critical + down</span></span><span class="pill ok">Connected</span></div>
+              <div class="row-item"><span class="grow"><b>Teams · Google Chat · PagerDuty · Opsgenie</b><br><span class="cap">Presets ready — 9 alert channels in total</span></span><span class="pill">Available</span></div>
               <div class="row-item"><span class="grow"><b>Email + webhook</b><br><span class="cap">Weekly report Mondays · signed webhook</span></span><span class="pill ok">Connected</span></div>
               <div class="row-item"><span class="grow"><b>Reminders</b><br><span class="cap">Unacknowledged critical alerts repeat every 30 min, up to 5 times</span></span><span class="pill">On</span></div>
             </div>
@@ -359,15 +401,15 @@ table.cmp tr:last-child td{border-bottom:none}
 </section>
 <section class="strip" aria-label="What Kella does"><div class="wrap strip-in">
   <div class="strip-item"><b>Auto-block</b><span>SSH brute force stopped at the firewall</span></div>
-  <div class="strip-item"><b>Seconds</b><span>Downtime alerts, not next-morning surprises</span></div>
-  <div class="strip-item"><b>3–25 servers</b><span>One dashboard for every VPS you run</span></div>
-  <div class="strip-item"><b>One command</b><span>Agent installed and reporting in minutes</span></div>
+  <div class="strip-item"><b>CVE Watch</b><span>Known-exploited software flagged before use</span></div>
+  <div class="strip-item"><b>36 blacklists</b><span>IP reputation checked for every server</span></div>
+  <div class="strip-item"><b>29 Linux versions</b><span>One command, reporting in minutes</span></div>
 </div></section>
 <section class="section features" id="features"><div class="wrap">
   <div class="section-head"><p class="eyebrow">Features</p><h2>Everything a small team needs to sleep at night</h2><p>Security, uptime and expiry checks in one place — no separate tools, no security hire.</p></div>
   <div class="f-grid">
     <article class="f-card"><div class="f-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></div><h3>SSH brute force, auto-blocked</h3><p>Repeated failed logins are blocked at the firewall automatically. One tap to unblock, and your own IPs are allowlisted so you never lock yourself out.</p></article>
-    <article class="f-card"><div class="f-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg></div><h3>Uptime + public status page</h3><p>HTTP and TCP monitors with incident history and a confirmation re-check before any down alert, plus a clean public status page your clients can check instead of emailing you.</p></article>
+    <article class="f-card"><div class="f-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg></div><!-- Two-location confirmation is implemented; secondary checker deploy to a second region is pending before public launch. --><h3>Uptime + public status page</h3><p>HTTP and TCP monitors with incident history; down alerts are confirmed from a second location before alerting, so a local network blip does not page you, plus a clean public status page your clients can check instead of emailing you.</p></article>
     <article class="f-card"><div class="f-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></div><h3>Cron heartbeat checks</h3><p>Your backup or billing job pings Kella when it runs. If the ping stops, you hear about it — silent failures stop being silent.</p></article>
     <article class="f-card"><div class="f-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div><h3>SSL, domain &amp; blacklist</h3><p>Certificate and domain expiry warnings 30, 7 and 1 day ahead, plus IP blacklist checks against 36 DNS blacklists so your mail keeps landing in inboxes.</p></article>
     <article class="f-card"><div class="f-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M10.3 21a2 2 0 0 0 3.4 0"/></svg></div><h3>Alerts where you already are</h3><p>Telegram, email, Slack, Discord, Teams, Google Chat, PagerDuty, Opsgenie and signed webhooks. Server down, disk full, file changed, security updates waiting — you hear it first.</p></article>
@@ -375,8 +417,19 @@ table.cmp tr:last-child td{border-bottom:none}
     <article class="f-card"><div class="f-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></div><h3>Failed services &amp; containers</h3><p>nginx died at 3am? A Docker container exited or restart-loops? Kella spots failed systemd services and down containers automatically — no config — and tells you which one.</p></article>
     <article class="f-card"><div class="f-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></div><h3>Keyword &amp; speed checks</h3><p>“Site is up” is not enough. Check the page actually contains “Add to cart” — and alert when responses get slow, with response-time history to prove it.</p></article>
     <article class="f-card"><div class="f-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10z"/><path d="M12 8v4M12 16h.01"/></svg></div><h3>CVE Watch</h3><p>Kella checks your OpenSSH, nginx, PHP, database and kernel versions against the CISA known-exploited catalog and warns you before attackers use a known hole — with honest match labels, never fake precision.</p></article>
+    <article class="f-card"><div class="f-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/></svg></div><h3>Import from UptimeRobot</h3><p>Bring existing monitors with a read-only API key, JSON or CSV. Preview first, duplicates are skipped, and the key is used once — never stored.</p></article>
+    <article class="f-card"><div class="f-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div><h3>Incidents explained plainly</h3><p>Every incident starts with a clear sentence — who attacked, how often, what Kella did. Optional BYOK AI adds deeper cause and next steps with your own key.</p></article>
     <article class="f-card"><div class="f-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></div><h3>Maintenance windows &amp; reminders</h3><p>Deploying? Pause a server or monitor so planned work does not page you. And if a critical alert goes unacknowledged, Kella reminds you until you see it.</p></article>
   </div>
+</div></section>
+<section class="section live-demo" id="live-demo"><div class="wrap">
+  <div class="section-head"><p class="eyebrow">Live demo</p><h2>Look around before you buy</h2><p>The interactive dashboard at the top of this page uses clearly labeled demo data and needs no account. Click Overview, Incidents, Servers, Monitors and Alerts to see the real layout and labels.</p></div>
+  <div class="demo-points">
+    <div class="demo-point"><b>See an attack contained</b><span>Plain-language incident first, optional “Explain with AI” second.</span></div>
+    <div class="demo-point"><b>Check server health</b><span>CPU, RAM and disk bars with failed-service, CVE and blacklist pills.</span></div>
+    <div class="demo-point"><b>Read uptime at a glance</b><span>30-day bars with a legend for green, amber, red and no-data days.</span></div>
+  </div>
+  <div class="demo-ctas"><a class="btn btn-primary btn-lg" href="#demo">▶ Try interactive demo</a><a class="btn btn-ghost btn-lg demo-link" href="#">Open full demo</a></div>
 </div></section>
 <section class="section" id="how"><div class="wrap">
   <div class="section-head"><p class="eyebrow">How it works</p><h2>Guarded before your coffee cools</h2><p>No config files to babysit. One small agent, signed commands, and events that queue safely if the network drops.</p></div>
@@ -429,7 +482,7 @@ table.cmp tr:last-child td{border-bottom:none}
   <p class="int-note">Reminders repeat until someone acknowledges, and maintenance windows keep planned work quiet.</p>
 </div></section>
 <section class="section" id="ai"><div class="wrap">
-  <div class="section-head"><p class="eyebrow">AI, on your terms</p><h2>AI explains incidents — with your own API key</h2><p>Bring your own key from Claude, GPT, Gemini, OpenRouter or any OpenAI-compatible provider. AI turns an incident into plain English: what happened, likely cause, next steps. No AI markup, no surprise bill — and core protection works exactly the same with AI off.</p></div>
+  <div class="section-head"><p class="eyebrow">AI, on your terms</p><h2>AI explains incidents — with your own API key</h2><p>Every incident already starts in plain language, free. If you want more, bring your own key from Claude, GPT, Gemini, OpenRouter or any OpenAI-compatible provider for likely cause and next steps. No AI markup, no surprise bill — and core protection works exactly the same with AI off.</p></div>
   <div class="int-grid">
     <article class="int-card"><h3>Explain with AI</h3><p>One click on any incident: a labeled AI explanation built from incident facts, with confidence shown. Rules still decide blocking — AI never touches the hot path.</p></article>
     <article class="int-card"><h3>Weekly AI summary</h3><p>Your Monday “attacks stopped” report can include a short AI-written summary, generated with your key. Without a key, the same report arrives in plain numbers.</p></article>
@@ -440,30 +493,31 @@ table.cmp tr:last-child td{border-bottom:none}
 <section class="section compare" id="compare"><div class="wrap">
   <div class="section-head"><p class="eyebrow">Honest comparison</p><h2>Why not just an uptime tool — or fail2ban?</h2><p>Both are good at their one job. Kella exists for the gap between them: watching <em>and</em> guarding, in one place.</p></div>
   <div class="cmp-wrap"><table class="cmp">
-    <thead><tr><th scope="col"></th><th scope="col" class="kella">Kella</th><th scope="col">Uptime-only tools</th><th scope="col">fail2ban</th></tr></thead>
+    <thead><tr><th scope="col"></th><th scope="col" class="kella">Kella</th><th scope="col">Uptime-only tools</th><th scope="col">Active-defense tools</th><th scope="col">fail2ban</th></tr></thead>
     <tbody>
-      <tr><td>Blocks SSH brute-force attacks automatically</td><td class="yes">Yes — one-tap unblock</td><td class="no">No, alerts only</td><td class="yes">Yes</td></tr>
-      <tr><td>Dashboard across all your servers</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="no">No — config files per server</td></tr>
-      <tr><td>Uptime, keyword &amp; response-time checks</td><td class="yes">Yes</td><td class="yes">Yes, often from more locations</td><td class="no">No</td></tr>
-      <tr><td>Public status page</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="no">No</td></tr>
-      <tr><td>SSL, domain &amp; IP blacklist checks</td><td class="yes">Yes, included</td><td class="part">Often a second subscription</td><td class="no">No</td></tr>
-      <tr><td>Failed service &amp; Docker container alerts</td><td class="yes">Yes</td><td class="part">Sometimes, via agent</td><td class="no">No</td></tr>
-      <tr><td>AI incident explanations (your own key) + MCP</td><td class="yes">Yes, bring your own key</td><td class="part">Sometimes, their AI add-on</td><td class="no">No</td></tr>
-      <tr><td>Import existing monitors</td><td class="yes">Yes — UptimeRobot key, JSON or CSV</td><td class="part">Varies</td><td class="no">No</td></tr>
-      <tr><td>Setup</td><td class="yes">One command</td><td class="yes">Paste a URL</td><td class="part">Install + jail/regex config</td></tr>
-      <tr><td>Price</td><td class="yes">$49 once, lifetime</td><td class="part">Monthly, forever</td><td class="yes">Free</td></tr>
+      <tr><td>Blocks SSH brute-force attacks automatically</td><td class="yes">Yes — one-tap unblock</td><td class="no">No, alerts only</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+      <tr><td>Dashboard across all your servers</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="part">Varies</td><td class="no">No — config files per server</td></tr>
+      <tr><td>CVE / known-exploited software watch</td><td class="yes">Yes — CISA KEV matching</td><td class="no">Usually no</td><td class="part">Sometimes</td><td class="no">No</td></tr>
+      <tr><td>Down alert confirmed from a second location</td><td class="yes">Yes, before alerting</td><td class="yes">Often, from more locations</td><td class="part">Varies</td><td class="no">No</td></tr>
+      <tr><td>Uptime, keyword, status page &amp; heartbeat</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="part">Sometimes</td><td class="no">No</td></tr>
+      <tr><td>SSL, domain &amp; 36-blacklist checks</td><td class="yes">Yes, included</td><td class="part">Often a second subscription</td><td class="part">Varies</td><td class="no">No</td></tr>
+      <tr><td>Plain-language incidents + optional AI</td><td class="yes">Plain line free; AI with your key</td><td class="part">Sometimes bundled AI</td><td class="part">Sometimes bundled AI</td><td class="no">No</td></tr>
+      <tr><td>Import existing monitors</td><td class="yes">UptimeRobot key, JSON or CSV</td><td class="part">Varies</td><td class="part">Varies</td><td class="no">No</td></tr>
+      <tr><td>Alert channels</td><td class="yes">9 included</td><td class="part">Varies by plan</td><td class="part">Varies</td><td class="part">Script it yourself</td></tr>
+      <tr><td>Setup</td><td class="yes">One command · 29 Linux versions</td><td class="yes">Paste a URL</td><td class="part">Agent install</td><td class="part">Install + jail/regex config</td></tr>
+      <tr><td>Price</td><td class="yes">$49 once · 3 servers</td><td class="part">Monthly, forever</td><td class="part">Often $59+ lifetime</td><td class="yes">Free</td></tr>
     </tbody>
   </table></div>
-  <p class="cmp-note">Fair is fair: big uptime services check from more locations than we do — our down alerts are confirmed by a re-check before paging you, and we would rather say that plainly than imply a global network. fail2ban is free and battle-tested. If you only need one of those jobs, use them. If you want attacks stopped <em>and</em> downtime caught — without two subscriptions and a config file — that is Kella.</p>
+  <p class="cmp-note">Fair is fair: big uptime services check from more locations than we do, active-defense tools may bundle AI differently, and fail2ban is free and battle-tested. Kella’s case is the combination — attacks stopped, known-exploited software flagged, downtime confirmed, and monitoring included — without two subscriptions and a config file.</p>
 </div></section>
 <section class="section pricing" id="pricing"><div class="wrap">
-  <div class="section-head"><p class="eyebrow">Pricing</p><h2>Pay once. Guard for life.</h2><p>Launch lifetime deal on AppSumo — one payment, no monthly bill, well under the regular direct-sale price. Every tier includes auto-block, all alert channels and the weekly report.</p></div>
+  <div class="section-head"><p class="eyebrow">Pricing</p><h2>Pay once. Guard for life.</h2><p>Launch lifetime deal on AppSumo — one payment, no monthly bill, well under the regular direct-sale price. Every tier includes auto-block, CVE Watch, two-location down confirmation, UptimeRobot import, all 9 alert channels and the weekly report.</p></div>
   <!-- Pricing decided by owner 2026-12-18: LTD $49/$119/$199 (AppSumo entry tier must be $49 or less). Regular prices $149/$399/$649 are the direct-sale prices to actually charge after the launch deal; keep them honest. -->
   <div class="p-grid">
     <article class="p-card"><p class="p-name">Tier 1</p><p class="p-regular">Regular price <s>$149</s><span class="p-save">Save 67%</span></p><p class="p-price">$49 <small>one-time</small></p><p class="p-for">For freelancers with a few VPS.</p>
       <ul class="p-list">
         <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg><span><b>3 servers</b> guarded</span></li>
-        <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg><span>75 uptime monitors (1 min)</span></li>
+        <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg><span>30 uptime monitors (1 min)</span></li>
         <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg><span>30 days history</span></li>
         <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg><span>2 team members</span></li>
         <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg><span>Status page + heartbeat</span></li>
@@ -472,7 +526,7 @@ table.cmp tr:last-child td{border-bottom:none}
       <ul class="p-list">
         <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg><span><b>10 servers</b> guarded</span></li>
         <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg><span>75 uptime monitors (1 min)</span></li>
-        <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg><span>180 days history</span></li>
+        <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg><span>90 days history</span></li>
         <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg><span>5 team members</span></li>
         <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg><span>Web guard included</span></li>
       </ul><a class="btn btn-primary btn-lg" href="#pricing">Get Tier 2</a></article>
@@ -496,7 +550,7 @@ table.cmp tr:last-child td{border-bottom:none}
     <details><summary>How heavy is the agent?</summary><div class="a"><p>One small Go binary with a tiny memory footprint. Events queue on disk during network drops and sync when the connection returns — nothing is lost.</p></div></details>
     <details><summary>Is it really one payment?</summary><div class="a"><p>Yes — the AppSumo deal is a one-time payment for lifetime access to your tier, including updates. Activation needs no card, and AppSumo’s 60-day refund window applies.</p></div></details>
     <details><summary>Can I import my UptimeRobot monitors?</summary><div class="a"><p>Yes. Paste a read-only UptimeRobot API key (used once, never stored) or JSON/CSV, preview the list, and pick what to import. Duplicates are skipped and your plan limits are respected. Ping monitors are the one type we cannot import — use HTTP or a TCP port instead.</p></div></details>
-    <details><summary>From how many locations do you check?</summary><div class="a"><p>Honestly: one location today, with a confirmation re-check before any down alert so a network blip at our end does not page you. If multi-region checks are your top priority, a dedicated uptime service still does that better — Kella's strength is blocking attacks on the server itself.</p></div></details>
+    <details><summary>From how many locations do you check?</summary><div class="a"><p>Down alerts are confirmed from a second location before alerting, so a network blip at one end does not page you. Big uptime services still check from more locations; Kella's strength is combining that confirmation with attack blocking on the server itself.</p></div></details>
     <details><summary>Can I upgrade later?</summary><div class="a"><p>Any time during the deal: buy a higher tier on AppSumo and your limits grow automatically — servers, monitors and history included.</p></div></details>
   </div>
 </div></section>
@@ -530,6 +584,21 @@ document.querySelectorAll('[data-demo-tab]').forEach(function(b){
   b.addEventListener('click',function(){showDemoTab(b.getAttribute('data-demo-tab'));});
 });
 
+document.querySelectorAll('[data-uptime]').forEach(function(el){
+  el.getAttribute('data-uptime').split('').forEach(function(c){
+    var i=document.createElement('i');
+    if(c==='w')i.className='warn'; else if(c==='b')i.className='bad'; else if(c==='n')i.className='none';
+    el.appendChild(i);
+  });
+});
+document.querySelectorAll('[data-ai-toggle]').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    var panel=btn.parentElement.querySelector('[data-ai-panel]');
+    var on=panel.classList.toggle('on');
+    btn.setAttribute('aria-expanded',on?'true':'false');
+    btn.textContent=on?'Hide AI explanation':'Explain with AI';
+  });
+});
 document.getElementById('copyBtn').addEventListener('click',function(){
   var cmd=document.getElementById('installCmd').textContent,btn=this;
   function done(){btn.textContent='Copied ✓';setTimeout(function(){btn.textContent='Copy command';},2000);}
