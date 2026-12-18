@@ -194,8 +194,8 @@ public class MonitorTests(WebApplicationFactory<Program> factory)
             });
             var today = DateTimeOffset.UtcNow;
             db.MonitorChecks.AddRange(
-                new MonitorCheck { OrganizationId = orgId, MonitorId = monitorId, Ts = today, Ok = true },
-                new MonitorCheck { OrganizationId = orgId, MonitorId = monitorId, Ts = today.AddMinutes(-5), Ok = false },
+                new MonitorCheck { OrganizationId = orgId, MonitorId = monitorId, Ts = today, Ok = true, LatencyMs = 180 },
+                new MonitorCheck { OrganizationId = orgId, MonitorId = monitorId, Ts = today.AddMinutes(-5), Ok = false, LatencyMs = 2400 },
                 new MonitorCheck { OrganizationId = orgId, MonitorId = monitorId, Ts = today.AddDays(-2), Ok = true });
             await db.SaveChangesAsync();
         }
@@ -212,5 +212,12 @@ public class MonitorTests(WebApplicationFactory<Program> factory)
         // A day with no retained checks reports no data, not fake 100%.
         Assert.Equal(0, days[0].GetProperty("checks").GetInt32());
         Assert.Equal(System.Text.Json.JsonValueKind.Null, days[0].GetProperty("uptimePct").ValueKind);
+        // Sparkline points: last 24h latencies, oldest first; the 2-day-old
+        // check (no latency) is excluded.
+        var recent = mine.GetProperty("recentLatencies");
+        Assert.Equal(2, recent.GetArrayLength());
+        Assert.Equal(2400, recent[0].GetProperty("latencyMs").GetInt32());
+        Assert.False(recent[0].GetProperty("ok").GetBoolean());
+        Assert.Equal(180, recent[1].GetProperty("latencyMs").GetInt32());
     }
 }

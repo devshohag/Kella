@@ -26,6 +26,8 @@ export interface Monitor {
   /** List endpoint only: 30-day uptime and per-day buckets (checks=0 = no data). */
   uptimePct30d: number | null
   days: { date: string; checks: number; failures: number; uptimePct: number | null }[] | null
+  /** List endpoint only: last 48 latencies from the past 24h, oldest first. */
+  recentLatencies: { ts: string; latencyMs: number; ok: boolean }[] | null
 }
 export interface MonitorInput {
   name: string; kind: string; target: string | null; port: number | null

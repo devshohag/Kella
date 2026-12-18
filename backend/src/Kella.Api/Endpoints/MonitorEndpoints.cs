@@ -39,7 +39,8 @@ public static partial class MonitorEndpoints
             var since = new DateTimeOffset(today.AddDays(-29).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
             var checks = await db.MonitorChecks.AsNoTracking()
                 .Where(c => c.Ts >= since)
-                .Select(c => new { c.MonitorId, c.Ts, c.Ok }).ToListAsync(ct);
+                .Select(c => new { c.MonitorId, c.Ts, c.Ok, c.LatencyMs }).ToListAsync(ct);
+            var dayAgo = DateTimeOffset.UtcNow.AddHours(-24);
             return Results.Ok(monitors.Select(m =>
             {
                 var mine = checks.Where(c => c.MonitorId == m.Id).ToList();
@@ -58,7 +59,14 @@ public static partial class MonitorEndpoints
                 }).ToList();
                 double? uptimePct = mine.Count == 0 ? null
                     : Math.Round(100d * mine.Count(c => c.Ok) / mine.Count, 2);
-                return ToDto(m, null, uptimePct, days);
+                // Response-time sparkline: last 48 checks with a latency in
+                // the past 24h, oldest first. Real points only, no filling.
+                var recentLatencies = mine
+                    .Where(c => c.Ts >= dayAgo && c.LatencyMs is not null)
+                    .OrderBy(c => c.Ts).TakeLast(48)
+                    .Select(c => new { ts = c.Ts, latencyMs = c.LatencyMs!.Value, ok = c.Ok })
+                    .ToList();
+                return ToDto(m, null, uptimePct, days, recentLatencies);
             }));
         });
 
@@ -303,7 +311,7 @@ public static partial class MonitorEndpoints
     }
 
     private static object ToDto(UptimeMonitor m, string? pingToken,
-        double? uptimePct30d = null, object? days = null) => new
+        double? uptimePct30d = null, object? days = null, object? recentLatencies = null) => new
     {
         id = m.Id, name = m.Name, kind = m.Kind.ToString().ToLowerInvariant(),
         target = m.Target, port = m.Port, intervalSec = m.IntervalSec, graceSec = m.GraceSec,
@@ -317,7 +325,7 @@ public static partial class MonitorEndpoints
         keyword = m.Keyword, keywordMustContain = m.KeywordMustContain,
         responseTimeThresholdMs = m.ResponseTimeThresholdMs, pausedUntil = m.PausedUntil,
         pingUrl = pingToken is null ? null : $"/api/heartbeat/{pingToken}",
-        uptimePct30d, days,
+        uptimePct30d, days, recentLatencies,
     };
 
     private static void Audit(KellaDbContext db, Guid organizationId, string verb, Guid targetId) =>

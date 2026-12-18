@@ -18,19 +18,90 @@ function History({ id }: { id: string }) {
             style={{ width: 6, height: 18, borderRadius: 2, background: c.ok ? 'var(--ok, #2e9e5b)' : 'var(--crit, #d33)' }} />
         ))}
       </div>
-      <div className="cap" style={{ marginTop: 10 }}>
-        Response time (last {checks.length} checks)
-        {checks.some(c => c.latencyMs !== null) &&
-          ` · avg ${Math.round(checks.reduce((a, c) => a + (c.latencyMs ?? 0), 0) / Math.max(1, checks.filter(c => c.latencyMs !== null).length))} ms`}
-      </div>
-      <div aria-hidden="true" style={{ display: 'flex', gap: 2, marginTop: 6, alignItems: 'flex-end', height: 44 }}>
-        {checks.map((c, i) => {
-          const max = Math.max(100, ...checks.map(x => x.latencyMs ?? 0))
-          const h = c.latencyMs === null ? 3 : Math.max(3, Math.round(42 * c.latencyMs / max))
-          return <span key={i} title={`${new Date(c.ts).toLocaleString()} ${c.latencyMs ?? '—'} ms`}
-            style={{ width: 6, height: h, borderRadius: 2, background: c.ok ? 'var(--accent, #2f5bea)' : 'var(--crit, #d33)' }} />
-        })}
-      </div>
+      <ResponseChart checks={checks} />
+    </div>
+  )
+}
+
+type Check = { ts: string; ok: boolean; latencyMs: number | null }
+
+/** Response-time line chart with labelled axes. Red dots = failed checks. */
+function ResponseChart({ checks }: { checks: Check[] }) {
+  const points = checks.filter((c): c is Check & { latencyMs: number } => c.latencyMs !== null)
+  if (points.length === 0) return <div className="cap" style={{ marginTop: 10 }}>No response times yet.</div>
+  const max = Math.max(100, ...points.map(c => c.latencyMs))
+  const avg = Math.round(points.reduce((a, c) => a + c.latencyMs, 0) / points.length)
+  const W = 480, H = 150, L = 48, R = 8, T = 8, B = 22
+  const x = (i: number) => L + (points.length === 1 ? (W - L - R) / 2 : i * (W - L - R) / (points.length - 1))
+  const y = (v: number) => T + (1 - v / max) * (H - T - B)
+  const fmt = (ts: string) => new Date(ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div className="cap">Response time, last {points.length} checks · avg {avg} ms · peak {max} ms</div>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Response time chart, average ${avg} milliseconds, peak ${max} milliseconds`}
+        style={{ width: '100%', maxWidth: W, height: 'auto', display: 'block', marginTop: 4 }}>
+        {[0, 0.5, 1].map(f => (
+          <g key={f}>
+            <line x1={L} x2={W - R} y1={y(max * f)} y2={y(max * f)} stroke="var(--line, #d6dde5)" strokeWidth="1" />
+            <text x={L - 6} y={y(max * f) + 3} textAnchor="end" fontSize="10" fill="var(--muted, #667)">{Math.round(max * f)} ms</text>
+          </g>
+        ))}
+        <line x1={L} x2={W - R} y1={y(avg)} y2={y(avg)} stroke="var(--warn, #e08a0b)" strokeWidth="1" strokeDasharray="4 3" />
+        <polyline fill="none" stroke="var(--accent, #2f5bea)" strokeWidth="2" strokeLinejoin="round"
+          points={points.map((c, i) => `${x(i)},${y(c.latencyMs)}`).join(' ')} />
+        {points.map((c, i) => !c.ok && (
+          <circle key={i} cx={x(i)} cy={y(c.latencyMs)} r="3.5" fill="var(--crit, #d7263d)">
+            <title>{fmt(c.ts)} · {c.latencyMs} ms · failed</title>
+          </circle>
+        ))}
+        <text x={L} y={H - 6} fontSize="10" fill="var(--muted, #667)">{fmt(points[0].ts)}</text>
+        <text x={W - R} y={H - 6} textAnchor="end" fontSize="10" fill="var(--muted, #667)">{fmt(points[points.length - 1].ts)}</text>
+      </svg>
+      <div className="cap">Dashed line = average · red dot = failed check</div>
+    </div>
+  )
+}
+
+/** Small 24h response-time sparkline for the monitor row. */
+function LatencySparkline({ monitor }: { monitor: Monitor }) {
+  const points = monitor.recentLatencies ?? []
+  if (points.length < 2) return null
+  const max = Math.max(100, ...points.map(p => p.latencyMs))
+  const W = 128, H = 30, P = 2
+  const x = (i: number) => P + i * (W - 2 * P) / (points.length - 1)
+  const y = (v: number) => P + (1 - v / max) * (H - 2 * P)
+  return (
+    <div style={{ marginTop: 4 }}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img"
+        aria-label={`Response time, last 24 hours, peak ${max} milliseconds`}
+        style={{ width: W, height: H, display: 'block' }}>
+        <polyline fill="none" stroke="var(--accent, #2f5bea)" strokeWidth="1.8" strokeLinejoin="round"
+          points={points.map((p, i) => `${x(i)},${y(p.latencyMs)}`).join(' ')} />
+        {points.map((p, i) => (
+          <circle key={i} cx={x(i)} cy={y(p.latencyMs)} r={p.ok ? 1.6 : 2.6}
+            fill={p.ok ? 'var(--accent, #2f5bea)' : 'var(--crit, #d7263d)'}>
+            <title>{new Date(p.ts).toLocaleString()} · {p.latencyMs} ms{p.ok ? '' : ' · failed'}</title>
+          </circle>
+        ))}
+      </svg>
+      <div className="cap">response, last 24h · peak {max} ms</div>
+    </div>
+  )
+}
+
+const legendSwatch = (background: string) => ({
+  display: 'inline-block', width: 10, height: 14, borderRadius: 2, background, verticalAlign: -2, marginRight: 5,
+} as const)
+
+/** Explains the 30-day strip so it never reads as a mystery graph. */
+function StripLegend() {
+  return (
+    <div className="cap" style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px', marginTop: 8, marginBottom: 12 }}>
+      <span>Each block = 1 day, last 30 days. Hover a block for its date and uptime.</span>
+      <span><span style={legendSwatch('var(--ok, #1c9c74)')} />Up all day</span>
+      <span><span style={legendSwatch('var(--warn, #e08a0b)')} />Some failed checks</span>
+      <span><span style={legendSwatch('var(--crit, #d7263d)')} />Down most of the day</span>
+      <span><span style={legendSwatch('var(--line, #d6dde5)')} />No data yet</span>
     </div>
   )
 }
@@ -119,7 +190,8 @@ function MonitorRow({ monitor }: { monitor: Monitor }) {
         {monitor.lastError && <div>{monitor.lastError}</div>}
       </td>
       <td>{monitor.lastLatencyMs === null ? <span className="cap">—</span>
-        : <span>{monitor.lastLatencyMs} ms{monitor.lastStatusCode && <span className="cap"> · HTTP {monitor.lastStatusCode}</span>}</span>}</td>
+        : <span>{monitor.lastLatencyMs} ms{monitor.lastStatusCode && <span className="cap"> · HTTP {monitor.lastStatusCode}</span>}</span>}
+        <LatencySparkline monitor={monitor} /></td>
       <td><div className="actions">
         <button className="btn" onClick={() => setOpen(!open)}>{open ? 'Hide history' : 'History'}</button><button className="btn" disabled={toggle.isPending} onClick={() => toggle.mutate()}>
           {monitor.enabled ? 'Disable' : 'Enable'}</button>
@@ -236,6 +308,7 @@ export function Monitors() {
       </section>
       <section className="panel">
         <div className="panel-head"><h2>Your monitors</h2></div>
+        {!!monitors.data?.length && <StripLegend />}
         {monitors.isPending && <div className="empty">Loading monitors…</div>}
         {monitors.error && <div className="error">{monitors.error.message}</div>}
         {monitors.data?.length === 0 && <div className="empty">No monitors yet. Add your first website above.</div>}
