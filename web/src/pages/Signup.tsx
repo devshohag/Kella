@@ -15,9 +15,18 @@ export function Signup() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
 
+  const [verifyNotice, setVerifyNotice] = useState<string | null>(null)
   const signup = useMutation({
     mutationFn: () => api.signup({ name, email, password, organizationName, licenseKey: license }),
-    onSuccess: () => navigate('/login?appsumo=created', { replace: true }),
+    onSuccess: (result) => {
+      if (result.emailVerificationRequired) {
+        setVerifyNotice(result.emailSent
+          ? `Account created. We sent a verification link to ${email} — open it before enrolling a server, then sign in.`
+          : 'Account created, but the verification email could not be sent yet. Sign in and use the resend option, or contact support.')
+      } else {
+        navigate('/login?appsumo=created', { replace: true })
+      }
+    },
   })
 
   return (
@@ -48,6 +57,7 @@ export function Signup() {
             autoComplete="new-password" minLength={10} required />
         </label>
         {signup.isError && <p className="error">{signup.error.message}</p>}
+        {verifyNotice && <p className="sub" role="status">{verifyNotice}</p>}
         <button className={`btn primary ${styles.submit}`} type="submit" disabled={signup.isPending}>
           {signup.isPending ? 'Creating…' : 'Create account'}
         </button>

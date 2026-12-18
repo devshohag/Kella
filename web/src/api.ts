@@ -28,11 +28,18 @@ export interface Monitor {
   days: { date: string; checks: number; failures: number; uptimePct: number | null }[] | null
   /** List endpoint only: last 48 latencies from the past 24h, oldest first. */
   recentLatencies: { ts: string; latencyMs: number; ok: boolean }[] | null
+  /** 1 = single check location, 2 = second-location confirmation configured. */
+  checkLocations?: number
 }
 export interface MonitorInput {
   name: string; kind: string; target: string | null; port: number | null
   intervalSec: number | null; graceSec: number | null; enabled: boolean; showOnStatusPage: boolean
   keyword?: string | null; keywordMustContain?: boolean; responseTimeThresholdMs?: number | null
+}
+export interface ImportCandidate {
+  name: string; kind: string; target: string | null; port: number | null
+  intervalSec: number; keyword: string | null; keywordMustContain: boolean
+  supported: boolean; reason: string | null; duplicate: boolean
 }
 export interface MonitorHistory {
   uptimePct: number | null
@@ -257,6 +264,7 @@ export interface AuthUser {
   organizationId: string
   organizationName: string
   restricted: boolean
+  emailVerified?: boolean
 }
 
 export function canAdminister(user?: AuthUser) {
@@ -387,9 +395,15 @@ export interface CampaignRow { attackerId: string; ip: string; tenants: number; 
 export interface SignupInput { name: string; email: string; password: string; organizationName: string; licenseKey: string | null }
 
 export const api = {
-  signup: (input: SignupInput) => request<{ organizationId: string; totpSetupRequired: boolean }>(
-    input.licenseKey ? '/api/appsumo/signup' : '/api/auth/signup',
+  signup: (input: SignupInput) => request<{
+    organizationId: string; totpSetupRequired: boolean
+    emailVerificationRequired: boolean; emailSent: boolean
+  }>(input.licenseKey ? '/api/appsumo/signup' : '/api/auth/signup',
     { method: 'POST', body: JSON.stringify(input) }),
+  verifyEmail: (token: string) => request<{ verified: boolean; email: string }>(
+    '/api/auth/verify-email', { method: 'POST', body: JSON.stringify({ token }) }),
+  resendVerification: (email: string) => request<{ message: string }>(
+    '/api/auth/resend-verification', { method: 'POST', body: JSON.stringify({ email }) }),
   mailSecurity: (customer: string, days: number, offset = 0, decision = '', held = false) => request<MailSecurityData>('/api/mail-security?' +
     mailSecurityQuery(customer, days) + '&offset=' + offset + '&decision=' + encodeURIComponent(decision) + '&held=' + held),
   mailSecurityReportUrl: (customer: string, days: number) => '/api/mail-security/report.csv?' + mailSecurityQuery(customer, days),
@@ -477,6 +491,12 @@ export const api = {
   updateMonitor: (id: string, input: MonitorInput) => request<Monitor>(`/api/monitors/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
   deleteMonitor: (id: string) => request<void>(`/api/monitors/${id}`, { method: 'DELETE' }),
   monitorHistory: (id: string) => request<MonitorHistory>(`/api/monitors/${id}/history`),
+  importPreview: (input: { apiKey?: string; payload?: string }) =>
+    request<{ items: ImportCandidate[] }>('/api/monitors/import/preview',
+      { method: 'POST', body: JSON.stringify(input) }),
+  importMonitors: (items: MonitorInput[]) =>
+    request<{ created: Monitor[]; skipped: { name: string; reason: string }[] }>('/api/monitors/import',
+      { method: 'POST', body: JSON.stringify({ items }) }),
   regeneratePingToken: (id: string) => request<Monitor>(`/api/monitors/${id}/ping-token`, { method: 'POST' }),
   pauseMonitor: (id: string, minutes: number) => request<Monitor>(`/api/monitors/${id}/pause`, { method: 'POST', body: JSON.stringify({ minutes }) }),
   pauseServer: (id: string, minutes: number) => request<ServerListItem>(`/api/servers/${id}/pause`, { method: 'POST', body: JSON.stringify({ minutes }) }),

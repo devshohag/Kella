@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kella — Protect every Linux server in one command</title>
-<meta name="description" content="SSH brute-force auto-block, uptime and status pages, SSL/domain and IP blacklist checks, instant alerts. One-command install for Debian, Ubuntu, AlmaLinux, CloudLinux, RHEL, Fedora, Amazon Linux and openSUSE servers.">
+<title>Kella — fail2ban + monitoring: attacks blocked automatically</title>
+<meta name="description" content="Like fail2ban, but with a dashboard: SSH brute-force attacks blocked automatically on every Linux server, plus uptime, status page, SSL/domain and blacklist monitoring. One-command install.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Kella — Protect every Linux server in one command">
+<meta property="og:title" content="Kella — fail2ban + monitoring, attacks blocked automatically">
 <meta property="og:description" content="Attacks blocked automatically, downtime alerts in seconds. Built for freelancers, agencies and small hosting teams.">
 <meta name="twitter:card" content="summary_large_image">
 <style>
@@ -257,9 +257,9 @@ table.cmp tr:last-child td{border-bottom:none}
 <main>
 <section class="hero">
   <div class="wrap hero-in">
-    <p class="eyebrow">Server guard for small teams</p>
-    <h1>Protect every Linux server <span class="accent">in one command</span></h1>
-    <p class="sub">Attacks blocked automatically, downtime alerts in seconds. Built for freelancers, agencies and small hosting teams running 2–25 VPS without a security person.</p>
+    <p class="eyebrow">fail2ban + monitoring, in one dashboard</p>
+    <h1>Attacks blocked automatically. <span class="accent">Downtime caught in seconds.</span></h1>
+    <p class="sub">One command installs an agent that blocks SSH brute-force attacks at the firewall — like fail2ban, but across all your servers with a dashboard, one-tap unblock and instant alerts. Uptime, status page, SSL and blacklist monitoring included. Built for freelancers, agencies and small hosting teams running 2–25 VPS without a security person.</p>
     <div class="hero-ctas"><a class="btn btn-primary btn-lg" href="#pricing">Get Kella on AppSumo</a><a class="btn btn-ghost btn-lg demo-link" href="#">▶ Live demo</a></div>
     <div class="trust">
       <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Debian · Ubuntu · Alma · CloudLinux · RHEL · Fedora · Amazon Linux · openSUSE</span>
@@ -448,11 +448,12 @@ table.cmp tr:last-child td{border-bottom:none}
       <tr><td>SSL, domain &amp; IP blacklist checks</td><td class="yes">Yes, included</td><td class="part">Often a second subscription</td><td class="no">No</td></tr>
       <tr><td>Failed service &amp; Docker container alerts</td><td class="yes">Yes</td><td class="part">Sometimes, via agent</td><td class="no">No</td></tr>
       <tr><td>AI incident explanations (your own key) + MCP</td><td class="yes">Yes, bring your own key</td><td class="part">Sometimes, their AI add-on</td><td class="no">No</td></tr>
+      <tr><td>Import existing monitors</td><td class="yes">Yes — UptimeRobot key, JSON or CSV</td><td class="part">Varies</td><td class="no">No</td></tr>
       <tr><td>Setup</td><td class="yes">One command</td><td class="yes">Paste a URL</td><td class="part">Install + jail/regex config</td></tr>
       <tr><td>Price</td><td class="yes">$49 once, lifetime</td><td class="part">Monthly, forever</td><td class="yes">Free</td></tr>
     </tbody>
   </table></div>
-  <p class="cmp-note">Fair is fair: big uptime services check from more locations than we do today, and fail2ban is free and battle-tested. If you only need one of those jobs, use them. If you want attacks stopped <em>and</em> downtime caught — without two subscriptions and a config file — that is Kella.</p>
+  <p class="cmp-note">Fair is fair: big uptime services check from more locations than we do — our down alerts are confirmed by a re-check before paging you, and we would rather say that plainly than imply a global network. fail2ban is free and battle-tested. If you only need one of those jobs, use them. If you want attacks stopped <em>and</em> downtime caught — without two subscriptions and a config file — that is Kella.</p>
 </div></section>
 <section class="section pricing" id="pricing"><div class="wrap">
   <div class="section-head"><p class="eyebrow">Pricing</p><h2>Pay once. Guard for life.</h2><p>Launch lifetime deal on AppSumo — one payment, no monthly bill, well under the regular direct-sale price. Every tier includes auto-block, all alert channels and the weekly report.</p></div>
@@ -493,6 +494,8 @@ table.cmp tr:last-child td{border-bottom:none}
     <details><summary>What if Kella blocks the wrong person?</summary><div class="a"><p>Unblock in one tap from the alert or dashboard. IPs you allowlist are never blocked, so your own office or home connection stays safe.</p></div></details>
     <details><summary>How heavy is the agent?</summary><div class="a"><p>One small Go binary with a tiny memory footprint. Events queue on disk during network drops and sync when the connection returns — nothing is lost.</p></div></details>
     <details><summary>Is it really one payment?</summary><div class="a"><p>Yes — the AppSumo deal is a one-time payment for lifetime access to your tier, including updates. Activation needs no card, and AppSumo’s 60-day refund window applies.</p></div></details>
+    <details><summary>Can I import my UptimeRobot monitors?</summary><div class="a"><p>Yes. Paste a read-only UptimeRobot API key (used once, never stored) or JSON/CSV, preview the list, and pick what to import. Duplicates are skipped and your plan limits are respected. Ping monitors are the one type we cannot import — use HTTP or a TCP port instead.</p></div></details>
+    <details><summary>From how many locations do you check?</summary><div class="a"><p>Honestly: one location today, with a confirmation re-check before any down alert so a network blip at our end does not page you. If multi-region checks are your top priority, a dedicated uptime service still does that better — Kella's strength is blocking attacks on the server itself.</p></div></details>
     <details><summary>Can I upgrade later?</summary><div class="a"><p>Any time during the deal: buy a higher tier on AppSumo and your limits grow automatically — servers, monitors and history included.</p></div></details>
   </div>
 </div></section>

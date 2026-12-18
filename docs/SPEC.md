@@ -658,11 +658,17 @@ AppSumo Linux server guard specified in `lite/KELLA-LITE-APPSUMO.md`. Pricing, l
 self-signup and plan limits are allowed **only** in the Lite edition; §18 exclusions still apply to
 Full. Lite returns 404 for Mail/Voice/Database/Docker/Kubernetes guard, Risk Map and
 tenant/workspace endpoint groups, and runs as a separate deployment with its own database.
-AI is available in Lite strictly as BYOK (buyer's own Claude/GPT/Gemini/OpenRouter/custom
+Direct Lite self-signup requires email verification (hashed 48h token via
+`Kella:Smtp:*`, resend cooldown 5 min) before agent enrollment; AppSumo buyers are verified by
+AppSumo and skip it, and legacy accounts are grandfathered. AI is available in Lite strictly as BYOK (buyer's own Claude/GPT/Gemini/OpenRouter/custom
 key, encrypted at rest, never returned to the UI): incident explanations, an optional weekly
 report summary, and a read-only MCP endpoint (`POST /mcp`, per-org hashed bearer token,
 list_servers/list_monitors/list_incidents only). AI is never in the ingest/rules/playbook
 hot path, output is labeled AI-generated, and every Lite feature works with AI off. Lite
 monitors are checked from the central worker: HTTP(S)/TCP uptime (private/reserved targets are
-refused), cron heartbeat ping URLs, a public per-organization status page showing only monitor
+refused). A down incident needs 3 consecutive failures plus a confirmation re-check; when the
+operator configures a second-location checker (`Kella:Monitoring:SecondaryChecker:Url/Secret`,
+`deploy/secondary-checker.py`, HMAC-signed, config-only URL), that location must also fail
+before the incident opens, and an unreachable checker falls back to the local re-check. Without
+it, checks are single-location and UI/docs must say so. Monitors also include cron heartbeat ping URLs, a public per-organization status page showing only monitor
 name/status/uptime, and SSL/domain expiry plus IP blacklist checks (steps L4/L5).

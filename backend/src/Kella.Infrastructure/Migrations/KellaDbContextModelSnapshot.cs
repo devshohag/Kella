@@ -1705,6 +1705,18 @@ b.HasKey("Id");
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<DateTimeOffset?>("EmailVerifiedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("EmailVerifyExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("EmailVerifySentAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EmailVerifyTokenHash")
+                        .HasColumnType("text");
+
                     b.Property<int>("FailedLoginCount")
                         .HasColumnType("integer");
 

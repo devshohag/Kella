@@ -3,7 +3,9 @@ using Kella.Api.Auth;
 using Kella.Core.Auth;
 using Kella.Core.Domain;
 using Kella.Infrastructure;
+using Kella.Infrastructure.Alerting;
 using Kella.Infrastructure.Data;
+using Kella.Infrastructure.Security;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,10 +13,12 @@ namespace Kella.Api.Endpoints;
 
 public sealed record LoginRequest(string Email, string Password, string? TotpCode);
 public sealed record LoginResponse(bool TotpSetupRequired, string? SetupToken, AuthUserDto? User);
-public sealed record AuthUserDto(Guid Id, string Email, string Name, string Role, Guid OrganizationId, string OrganizationName, bool Restricted);
+public sealed record AuthUserDto(Guid Id, string Email, string Name, string Role, Guid OrganizationId, string OrganizationName, bool Restricted, bool EmailVerified = true);
 public sealed record TotpSetupRequest(string SetupToken);
 public sealed record TotpSetupResponse(string Secret, string OtpauthUri);
 public sealed record TotpEnableRequest(string SetupToken, string Code);
+public sealed record VerifyEmailRequest(string Token);
+public sealed record ResendVerificationRequest(string Email);
 
 /// <summary>Email + password, optional TOTP, and JWT access/refresh cookies (SPEC §5, §14).</summary>
 public static class AuthEndpoints
@@ -32,6 +36,8 @@ public static class AuthEndpoints
         g.MapGet("/me", MeAsync).AllowAnonymous();
         g.MapPost("/totp/setup", SetupTotpAsync).AllowAnonymous().RequireRateLimiting("auth");
         g.MapPost("/totp/enable", EnableTotpAsync).AllowAnonymous().RequireRateLimiting("auth");
+        g.MapPost("/verify-email", VerifyEmailAsync).AllowAnonymous().RequireRateLimiting("auth");
+        g.MapPost("/resend-verification", ResendVerificationAsync).AllowAnonymous().RequireRateLimiting("auth");
     }
 
     private static async Task<IResult> LoginAsync(
@@ -277,6 +283,51 @@ public static class AuthEndpoints
         return Results.Ok(ToDto(user, await OrganizationNameAsync(db, user.OrganizationId, ct)));
     }
 
+    private static async Task<IResult> VerifyEmailAsync(
+        VerifyEmailRequest req, KellaDbContext db, OrgContext org, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(req.Token))
+            return Results.Problem("Verification link is invalid or expired.", statusCode: 400);
+        var hash = Tokens.Hash(req.Token.Trim());
+        // Token lookup happens before an organization is known (same pattern
+        // as login email lookup); the hash is the credential.
+        var user = await db.Users.IgnoreQueryFilters()
+            .SingleOrDefaultAsync(u => u.EmailVerifyTokenHash == hash, ct);
+        if (user is null || user.EmailVerifyExpiresAt is not { } expires || expires < DateTimeOffset.UtcNow)
+            return Results.Problem("Verification link is invalid or expired. Request a new one.", statusCode: 400);
+        org.Set(user.OrganizationId);
+        user.EmailVerifiedAt = DateTimeOffset.UtcNow;
+        user.EmailVerifyTokenHash = null;
+        user.EmailVerifyExpiresAt = null;
+        user.UpdatedAt = DateTimeOffset.UtcNow;
+        db.AuditLog.Add(Audit(user, "auth.email_verified", $"user:{user.Id}"));
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { verified = true, email = user.Email });
+    }
+
+    private static async Task<IResult> ResendVerificationAsync(
+        ResendVerificationRequest req, HttpContext http, KellaDbContext db, OrgContext org,
+        SmtpNotification smtp, IConfiguration config, CancellationToken ct)
+    {
+        // Always the same answer: never reveal whether an account exists.
+        var email = req.Email.Trim().ToLowerInvariant();
+        var user = await db.Users.IgnoreQueryFilters()
+            .SingleOrDefaultAsync(u => u.Email == email, ct);
+        if (user is { EmailVerificationPending: true } &&
+            (user.EmailVerifySentAt is null ||
+             user.EmailVerifySentAt.Value.Add(EmailVerification.ResendCooldown) < DateTimeOffset.UtcNow))
+        {
+            org.Set(user.OrganizationId);
+            await EmailVerification.IssueAsync(user, smtp, config, http, ct);
+            db.AuditLog.Add(Audit(user, "auth.email_verification_resent", $"user:{user.Id}"));
+            await db.SaveChangesAsync(ct);
+        }
+        return Results.Accepted(value: new
+        {
+            message = "If that account still needs verification, a new link is on its way.",
+        });
+    }
+
     private static async Task RecordFailedLoginAsync(KellaDbContext db, User user, CancellationToken ct)
     {
         user.FailedLoginCount++;
@@ -304,7 +355,8 @@ public static class AuthEndpoints
 
     private static AuthUserDto ToDto(User user, string organizationName) =>
         new(user.Id, user.Email, user.Name, user.Role.ToString(), user.OrganizationId, organizationName,
-            user.WorkspaceAccessId.HasValue || user.TenantAccessId.HasValue);
+            user.WorkspaceAccessId.HasValue || user.TenantAccessId.HasValue,
+            !user.EmailVerificationPending);
 
     private static bool TryUserId(ClaimsPrincipal principal, out Guid id) =>
         Guid.TryParse(principal.FindFirst("sub")?.Value, out id);

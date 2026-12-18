@@ -93,6 +93,18 @@ export function Layout() {
         </div>
       </aside>
       <main className={styles.main}>
+        {session.data?.emailVerified === false && (
+          <div role="alert" style={{
+            marginBottom: 16, padding: '12px 16px', borderRadius: 10,
+            border: '1px solid var(--warn, #e08a0b)', background: 'var(--warn-bg, #fdf3e3)',
+          }}>
+            <strong>Verify your email</strong> — server enrollment is locked until you open
+            the verification link we sent to {session.data.email}.{' '}
+            <button className="btn" onClick={() => api.resendVerification(session.data!.email)}>
+              Resend link
+            </button>
+          </div>
+        )}
         <Outlet />
       </main>
     </div>

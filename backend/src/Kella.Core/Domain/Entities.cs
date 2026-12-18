@@ -39,6 +39,14 @@ public sealed class User : Entity, IOrgScoped
     public DateTimeOffset? LockoutUntil { get; set; }
     public string? Phone { get; set; }
     public string? TelegramChatId { get; set; }
+    /// <summary>Email verification (direct Lite signup). A pending token hash
+    /// with no verified timestamp means unverified: agent enrollment is blocked.
+    /// Legacy and AppSumo accounts have no pending token and are treated verified.</summary>
+    public DateTimeOffset? EmailVerifiedAt { get; set; }
+    public string? EmailVerifyTokenHash { get; set; }
+    public DateTimeOffset? EmailVerifyExpiresAt { get; set; }
+    public DateTimeOffset? EmailVerifySentAt { get; set; }
+    public bool EmailVerificationPending => EmailVerifyTokenHash is not null && EmailVerifiedAt is null;
 }
 
 public enum ServerStatus { Pending, Online, Offline, Disabled, Degraded }

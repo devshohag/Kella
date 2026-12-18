@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api, timeAgo, type Monitor } from '../api'
+import { api, timeAgo, type ImportCandidate, type Monitor } from '../api'
 
 function History({ id }: { id: string }) {
   const history = useQuery({ queryKey: ['monitorHistory', id], queryFn: () => api.monitorHistory(id) })
@@ -239,6 +239,92 @@ function StatusPageSettings() {
   )
 }
 
+
+function ImportPanel() {
+  const queryClient = useQueryClient()
+  const [apiKey, setApiKey] = useState('')
+  const [payload, setPayload] = useState('')
+  const [items, setItems] = useState<ImportCandidate[] | null>(null)
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const preview = useMutation({
+    mutationFn: () => api.importPreview(apiKey.trim() ? { apiKey: apiKey.trim() } : { payload }),
+    onSuccess: (data) => {
+      setItems(data.items)
+      setSelected(new Set(data.items.map((_, i) => i)
+        .filter(i => data.items[i].supported && !data.items[i].duplicate)))
+    },
+  })
+  const doImport = useMutation({
+    mutationFn: () => api.importMonitors((items ?? [])
+      .filter((_, i) => selected.has(i))
+      .map(item => ({
+        name: item.name, kind: item.kind, target: item.target, port: item.port,
+        intervalSec: item.intervalSec, graceSec: 300, enabled: true, showOnStatusPage: true,
+        keyword: item.keyword, keywordMustContain: item.keywordMustContain,
+        responseTimeThresholdMs: null,
+      }))),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['monitors'] })
+      queryClient.invalidateQueries({ queryKey: ['plan'] })
+    },
+  })
+  const toggle = (i: number) => setSelected(prev => {
+    const next = new Set(prev)
+    if (next.has(i)) next.delete(i); else next.add(i)
+    return next
+  })
+  return (
+    <section className="panel">
+      <div className="panel-head"><h2>Import from UptimeRobot</h2>
+        <span className="cap">Your API key is used once to fetch the list and is never stored</span></div>
+      <div className="form-grid">
+        <label className="field wide">UptimeRobot API key (read-only)
+          <input type="password" value={apiKey} onChange={e => setApiKey(e.target.value)}
+            placeholder="u1234567-…" autoComplete="off" /></label>
+        <label className="field wide">Or paste JSON / CSV (name,url,intervalSec)
+          <textarea value={payload} onChange={e => setPayload(e.target.value)} rows={4}
+            placeholder={'Main site,https://example.com,300'} /></label>
+        <button className="btn" disabled={preview.isPending || (!apiKey.trim() && !payload.trim())}
+          onClick={() => preview.mutate()}>{preview.isPending ? 'Fetching…' : 'Preview import'}</button>
+      </div>
+      {preview.error && <p role="alert" style={{ marginTop: 14 }}>{preview.error.message}</p>}
+      {items && items.length === 0 && <p className="cap" style={{ marginTop: 14 }}>No monitors found in that source.</p>}
+      {!!items?.length && (
+        <div style={{ marginTop: 14 }}>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Import</th><th>Name</th><th>Kind</th><th>Target</th><th>Every</th><th>Note</th></tr></thead>
+            <tbody>
+              {items.map((item, i) => (
+                <tr key={i}>
+                  <td><input type="checkbox" aria-label={`Import ${item.name}`}
+                    disabled={!item.supported || item.duplicate}
+                    checked={selected.has(i)} onChange={() => toggle(i)} /></td>
+                  <td><strong>{item.name}</strong></td>
+                  <td className="cap">{item.kind}</td>
+                  <td className="cap">{item.target ?? 'heartbeat'}{item.port ? `:${item.port}` : ''}</td>
+                  <td className="cap">{item.intervalSec}s</td>
+                  <td className="cap">{item.duplicate ? 'Already in Kella' : item.reason ?? ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+          <button className="btn primary" style={{ marginTop: 12 }}
+            disabled={doImport.isPending || selected.size === 0} onClick={() => doImport.mutate()}>
+            {doImport.isPending ? 'Importing…' : `Import ${selected.size} monitor${selected.size === 1 ? '' : 's'}`}</button>
+        </div>
+      )}
+      {doImport.error && <p role="alert" style={{ marginTop: 14 }}>{doImport.error.message}</p>}
+      {doImport.data && (
+        <p role="status" style={{ marginTop: 14 }}>
+          Imported {doImport.data.created.length} monitor{doImport.data.created.length === 1 ? '' : 's'}.
+          {doImport.data.skipped.length > 0 &&
+            ` Skipped: ${doImport.data.skipped.map(s => `${s.name} (${s.reason})`).join('; ')}`}
+        </p>
+      )}
+    </section>
+  )
+}
+
 export function Monitors() {
   const queryClient = useQueryClient()
   const monitors = useQuery({ queryKey: ['monitors'], queryFn: api.monitors, refetchInterval: 30_000 })
@@ -269,7 +355,7 @@ export function Monitors() {
     <div className="page">
       <div>
         <h1>Monitors</h1>
-        <div className="sub">Uptime, TCP ports and cron heartbeats, checked from Kella. Three failed checks in a row open an incident and alert you.</div>
+        <div className="sub">Uptime, TCP ports and cron heartbeats, checked from Kella. Three failed checks in a row, confirmed by a re-check{monitors.data?.[0]?.checkLocations === 2 ? ' from two locations' : ' from a single location'}, open an incident and alert you.</div>
       </div>
       <section className="panel">
         <div className="panel-head"><h2>Add a monitor</h2></div>
@@ -319,6 +405,7 @@ export function Monitors() {
           </table></div>
         )}
       </section>
+      <ImportPanel />
       <BlacklistSection />
       <StatusPageSettings />
     </div>

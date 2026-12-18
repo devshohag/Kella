@@ -18,7 +18,8 @@ public sealed record MonitorCheckResult(bool Ok, int? LatencyMs, int? StatusCode
 /// Central uptime / TCP / heartbeat monitoring (Lite step L4). Checks run from
 /// the worker so a dead server is still reported. Three consecutive failures
 /// open one <c>uptime.down</c> incident; the first success resolves it.
-/// Because checks run from a single location, the third failure is confirmed
+/// Checks run from the central worker (single location unless the operator
+/// configures a second-location checker, see SecondaryChecker); the third failure is confirmed
 /// by one immediate re-check after a short delay before the incident opens
 /// (config <c>Kella:Monitoring:ConfirmDownCheck</c>, default on;
 /// <c>Kella:Monitoring:ConfirmDelaySeconds</c>, default 30), so a transient
@@ -43,6 +44,14 @@ public sealed class MonitorService(
     public TimeSpan ConfirmDelay { get; set; } =
         int.TryParse(configuration?["Kella:Monitoring:ConfirmDelaySeconds"], out var delaySec) && delaySec >= 0
             ? TimeSpan.FromSeconds(delaySec) : TimeSpan.FromSeconds(30);
+
+    /// <summary>Optional second-location checker (operator-configured).</summary>
+    public SecondaryChecker Secondary { get; } = new(configuration);
+
+    /// <summary>Test seam: substitute the second-location verdict.</summary>
+    public Func<UptimeMonitor, CancellationToken, Task<MonitorCheckResult?>>? SecondaryCheckOverride { get; set; }
+
+    public bool SecondaryConfigured => SecondaryCheckOverride is not null || Secondary.Configured;
 
     /// <summary>Delay implementation; tests substitute an instant one.</summary>
     public Func<TimeSpan, CancellationToken, Task> DelayAsync { get; set; } = Task.Delay;
@@ -120,7 +129,7 @@ public sealed class MonitorService(
     /// <summary>Records one result, updates monitor state and opens/resolves the down incident.</summary>
     public async Task ApplyResultAsync(IServiceScope scope, KellaDbContext db, UptimeMonitor monitor,
         MonitorCheckResult result, DateTimeOffset now, CancellationToken ct, bool countFailure = true,
-        Func<Task<MonitorCheckResult>>? confirmCheck = null, bool confirmed = false)
+        Func<Task<MonitorCheckResult>>? confirmCheck = null, bool confirmed = false, string? confirmNote = null)
     {
         monitor.LastCheckedAt = now;
         monitor.LastLatencyMs = result.LatencyMs;
@@ -166,6 +175,28 @@ public sealed class MonitorService(
             await db.SaveChangesAsync(ct);
             await DelayAsync(ConfirmDelay, ct);
             var confirmResult = await confirmCheck();
+            if (!confirmResult.Ok && SecondaryConfigured)
+            {
+                // Second location must also fail before we page anyone. A
+                // success there means the outage is local to our checker;
+                // an inconclusive answer falls back to the local re-check so
+                // a dead checker never suppresses a real outage.
+                var secondary = SecondaryCheckOverride is not null
+                    ? await SecondaryCheckOverride(monitor, ct)
+                    : await Secondary.CheckAsync(monitor, ct);
+                if (secondary is { Ok: true })
+                {
+                    await ApplyResultAsync(scope, db, monitor, secondary, now.Add(ConfirmDelay), ct,
+                        confirmed: true);
+                    return;
+                }
+                await ApplyResultAsync(scope, db, monitor, confirmResult, now.Add(ConfirmDelay), ct,
+                    confirmed: true,
+                    confirmNote: secondary is null
+                        ? "confirmed by an immediate re-check (second location unreachable)"
+                        : $"confirmed by an immediate re-check and {Secondary.Name}");
+                return;
+            }
             await ApplyResultAsync(scope, db, monitor, confirmResult, now.Add(ConfirmDelay), ct,
                 confirmed: true);
             return;
@@ -183,7 +214,7 @@ public sealed class MonitorService(
                     ? $"Heartbeat missed: {monitor.Name}"
                     : $"UptimeMonitor down: {monitor.Name}",
                 Summary = $"{monitor.Name} ({Describe(monitor)}) failed {monitor.ConsecutiveFailures} checks in a row" +
-                          $"{(confirmed ? ", confirmed by an immediate re-check" : "")}. " +
+                          $"{(confirmed ? $", {confirmNote ?? "confirmed by an immediate re-check"}" : "")}. " +
                           $"Last error: {result.Error ?? "unknown"}.",
                 OpenedAt = now,
             };

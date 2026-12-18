@@ -4,6 +4,12 @@ Goal: no launch that earns bad reviews we could have prevented. Every gate
 below must be green — or explicitly waived by the owner in writing — before
 the AppSumo listing goes live. "Works in simulation" is not green.
 
+**Feature freeze (2026-12-18, external review):** no new features after the
+proof/positioning round (second-location confirmation, UptimeRobot import,
+email verification). The remaining work is proof, not features. Positioning
+is "fail2ban + monitoring — attacks blocked automatically"; uptime is
+secondary and we never claim a multi-region check network we do not run.
+
 ## Gate 1 — Real-server proof (the review killer)
 - [ ] One-command install verified on real VPS: Ubuntu 24.04, Debian 12,
       AlmaLinux 9, CloudLinux 8/9 with cPanel (CageFS/LVE on).
@@ -32,6 +38,10 @@ the AppSumo listing goes live. "Works in simulation" is not green.
       reactivate rehearsed with a real test license.
 - [ ] Regular direct prices ($149/$399/$649) actually charged after launch,
       so the lifetime-discount anchor stays honest.
+- [ ] Partner Portal account ready: registered company/entity, payout method
+      and tax forms complete (plan notes Meghly is not registered yet).
+- [ ] Cash-flow plan accepts AppSumo payout ~3 months after sale; the deal
+      is not treated as quick income.
 
 ## Gate 4 — Honest-claims audit (landing, listing, video, emails)
 - [ ] No customer counts, ratings or testimonials we cannot prove.
@@ -44,7 +54,15 @@ the AppSumo listing goes live. "Works in simulation" is not green.
 - [ ] Supported-OS list matches the installer matrix exactly; legacy
       monitor-only and unsupported (Alpine/Arch/FreeBSD/Windows) stated.
 - [ ] Single check location disclosed in comparison/FAQ (false-alert
-      confirm re-check described, multi-location not implied).
+      confirm re-check described, multi-location not implied). Claim
+      two-location confirmation only after the secondary checker is deployed
+      in a second region and a real down incident shows both locations.
+- [ ] "36 DNS blacklists" verified from the production resolver (not a dev
+      sandbox): refused sources counted and shown as refused.
+- [ ] UptimeRobot import tested with a real account key; ping-monitor
+      limitation stated wherever import is claimed.
+- [ ] Direct-signup email verification live end-to-end (real SMTP, link
+      opens, enrollment unlocks); AppSumo signup unaffected.
 
 ## Gate 5 — Kill-switches and rollback
 - [ ] AI can be disabled per-org and globally (edition/config) without
@@ -66,7 +84,19 @@ the AppSumo listing goes live. "Works in simulation" is not green.
       without argument inside the 60-day window.
 - [ ] Status page for Kella itself, so our downtime is visible and owned.
 
+## Reviewer gates (external review, 2026-12-18 — all must pass, in order)
+1. [ ] Feature freeze held; headline everywhere is auto-block, not uptime.
+2. [ ] Gate 1 on 2–3 real VPS: real SSH attack auto-blocked + unblock.
+3. [ ] Beta cohort 20–50 users, 14+ days, zero false blocks (feedback only).
+4. [ ] L11 closed with the real Partner Portal (webhook signature form
+       verified, OAuth rehearsal done).
+5. [ ] Legal review of privacy/terms; company/payment/tax ready.
+6. [ ] Load test re-run on the staging compose stack (not in-memory), so
+       server-cost math is verified before quoting capacity.
+7. [ ] Demo video shows a real attack being blocked (no mock).
+
 ## Explicitly deferred (do not promise at launch)
-Multi-location checks, phone/SMS/WhatsApp alerts, Windows agent, mail/voice
-guards, AI actions of any kind, custom-domain status pages beyond Tier 3
-white-label as listed.
+Global multi-region check network (second-location confirmation exists in
+code but is an operator deployment, not a marketed network), phone/SMS/
+WhatsApp alerts, Windows agent, mail/voice guards, AI actions of any kind,
+custom-domain status pages beyond Tier 3 white-label as listed.

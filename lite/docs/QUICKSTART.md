@@ -1,7 +1,7 @@
 # Kella Lite — Getting started (3 steps)
 
 ## 1. Create your account
-Activate from AppSumo (or sign up directly): name, email, password — no card.
+Activate from AppSumo (or sign up directly): name, email, password — no card. Direct signups verify their email first (link expires in 48 hours; server enrollment stays locked until then). AppSumo buyers are already verified by AppSumo.
 Set up two-factor authentication (TOTP) at first login; it protects the
 controls that can block IPs on your servers.
 

@@ -12,6 +12,8 @@ public sealed record MonitorInput(string Name, string Kind, string? Target, int?
     int? IntervalSec, int? GraceSec, bool? Enabled, bool? ShowOnStatusPage,
     string? Keyword = null, bool? KeywordMustContain = null, int? ResponseTimeThresholdMs = null);
 public sealed record PauseInput(int? Minutes);
+public sealed record ImportPreviewInput(string? ApiKey, string? Payload);
+public sealed record ImportInput(List<MonitorInput> Items);
 public sealed record StatusPageInput(string Slug, string? Title, bool Enabled);
 
 /// <summary>
@@ -30,7 +32,7 @@ public static partial class MonitorEndpoints
         if (requireAuth) g.RequireAuthorization();
         var write = g.MapGroup("").AddEndpointFilter<ResponderFilter>();
 
-        g.MapGet("/", async (KellaDbContext db, CancellationToken ct) =>
+        g.MapGet("/", async (KellaDbContext db, IConfiguration config, CancellationToken ct) =>
         {
             var monitors = await db.Monitors.AsNoTracking().OrderBy(m => m.Name).ToListAsync(ct);
             // 30-day daily buckets for the uptime strip. Days with no retained
@@ -66,7 +68,8 @@ public static partial class MonitorEndpoints
                     .OrderBy(c => c.Ts).TakeLast(48)
                     .Select(c => new { ts = c.Ts, latencyMs = c.LatencyMs!.Value, ok = c.Ok })
                     .ToList();
-                return ToDto(m, null, uptimePct, days, recentLatencies);
+                return ToDto(m, null, uptimePct, days, recentLatencies,
+                    new SecondaryChecker(config).Configured ? 2 : 1);
             }));
         });
 
@@ -90,6 +93,93 @@ public static partial class MonitorEndpoints
             Audit(db, organizationId, "monitor.created", monitor.Id);
             await db.SaveChangesAsync(ct);
             return Results.Created($"/api/monitors/{monitor.Id}", ToDto(monitor, pingToken));
+        });
+
+        // Import from UptimeRobot (API key used once, never stored) or pasted
+        // JSON/CSV. Preview first; nothing is created until the user selects.
+        write.MapPost("/import/preview", async (ImportPreviewInput input, KellaDbContext db, CancellationToken ct) =>
+        {
+            string payload;
+            if (!string.IsNullOrWhiteSpace(input.ApiKey))
+            {
+                try { payload = await FetchUptimeRobotAsync(input.ApiKey.Trim(), ct); }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+                { return Results.Problem("Could not reach UptimeRobot. Check the API key and try again.", statusCode: 502); }
+            }
+            else if (!string.IsNullOrWhiteSpace(input.Payload)) payload = input.Payload;
+            else return Results.Problem("Provide an UptimeRobot API key or paste JSON/CSV.", statusCode: 400);
+            if (payload.Length > 2_000_000) return Results.Problem("Import payload is too large.", statusCode: 413);
+            List<ImportCandidate> candidates;
+            try { candidates = MonitorImport.Parse(payload); }
+            catch (Exception ex) when (ex is FormatException or System.Text.Json.JsonException)
+            { return Results.Problem(ex.Message, statusCode: 400); }
+            var existing = await db.Monitors.AsNoTracking()
+                .Select(m => new { m.Kind, m.Target, m.Port, m.Name }).ToListAsync(ct);
+            bool Duplicate(ImportCandidate c) => existing.Any(m =>
+                c.Kind == "heartbeat"
+                    ? m.Kind == MonitorKind.Heartbeat && m.Name.Equals(c.Name, StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(Normalize(m.Target), Normalize(c.Target), StringComparison.OrdinalIgnoreCase) &&
+                      (c.Kind != "tcp" || m.Port == c.Port));
+            return Results.Ok(new
+            {
+                items = candidates.Select(c => new
+                {
+                    name = c.Name, kind = c.Kind, target = c.Target, port = c.Port,
+                    intervalSec = c.IntervalSec, keyword = c.Keyword,
+                    keywordMustContain = c.KeywordMustContain,
+                    supported = c.Supported, reason = c.Reason, duplicate = Duplicate(c),
+                }),
+            });
+        });
+
+        write.MapPost("/import", async (ImportInput input, KellaDbContext db, OrgContext org,
+            PlanLimitService plans, CancellationToken ct) =>
+        {
+            var organizationId = org.OrganizationId!.Value;
+            var items = input.Items ?? [];
+            if (items.Count is 0 or > MonitorImport.MaxCandidates)
+                return Results.Problem("Select between 1 and 500 monitors to import.", statusCode: 400);
+            var plan = await plans.GetAsync(organizationId, ct);
+            var existing = await db.Monitors.AsNoTracking()
+                .Select(m => new { m.Kind, m.Target, m.Port, m.Name }).ToListAsync(ct);
+            var created = new List<object>();
+            var skipped = new List<object>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in items)
+            {
+                var key = $"{item.Kind}|{Normalize(item.Target)}|{item.Port}|{(item.Kind == "heartbeat" ? item.Name : "")}";
+                var duplicate = !seen.Add(key) || existing.Any(m =>
+                    item.Kind == "heartbeat"
+                        ? m.Kind == MonitorKind.Heartbeat && m.Name.Equals(item.Name, StringComparison.OrdinalIgnoreCase)
+                        : string.Equals(Normalize(m.Target), Normalize(item.Target), StringComparison.OrdinalIgnoreCase) &&
+                          (item.Kind != "tcp" || m.Port == item.Port));
+                if (duplicate) { skipped.Add(new { name = item.Name, reason = "Already exists." }); continue; }
+                var current = await db.Monitors.CountAsync(ct) + created.Count;
+                var check = await plans.CheckMonitorAsync(organizationId, current, ct);
+                if (!check.Allowed) { skipped.Add(new { name = item.Name, reason = "Plan monitor limit reached." }); continue; }
+                // Imported intervals faster than the plan allows are clamped
+                // to the plan minimum instead of failing the whole import.
+                var clamped = item with
+                {
+                    IntervalSec = Math.Max(item.IntervalSec ?? 300, plan?.MonitorIntervalSec ?? 60),
+                };
+                var (monitor, error) = await BuildAsync(clamped, organizationId, plan?.MonitorIntervalSec ?? 60, ct);
+                if (error is not null) { skipped.Add(new { name = item.Name, reason = error }); continue; }
+                string? pingToken = null;
+                if (monitor!.Kind == MonitorKind.Heartbeat)
+                {
+                    pingToken = Tokens.Create("khb_");
+                    monitor.PingTokenHash = Tokens.Hash(pingToken);
+                }
+                db.Monitors.Add(monitor);
+                created.Add(ToDto(monitor, pingToken));
+            }
+            if (created.Count > 0)
+            {
+                Audit(db, organizationId, "monitor.imported", organizationId);
+                await db.SaveChangesAsync(ct);
+            }
+            return Results.Ok(new { created, skipped });
         });
 
         write.MapPut("/{id:guid}", async (Guid id, MonitorInput input, KellaDbContext db, OrgContext org,
@@ -263,6 +353,23 @@ public static partial class MonitorEndpoints
             }).AllowAnonymous().RequireRateLimiting("webhook");
     }
 
+    private static string Normalize(string? target) =>
+        (target ?? "").Trim().TrimEnd('/').ToLowerInvariant();
+
+    private static async Task<string> FetchUptimeRobotAsync(string apiKey, CancellationToken ct)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["api_key"] = apiKey, ["format"] = "json", ["logs"] = "0",
+        });
+        using var response = await http.PostAsync("https://api.uptimerobot.com/v2/getMonitors", content, ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
+        if (!response.IsSuccessStatusCode || body.Contains("\"stat\":\"fail\""))
+            throw new HttpRequestException("UptimeRobot rejected the request.");
+        return body;
+    }
+
     private static async Task<(UptimeMonitor? UptimeMonitor, string? Error)> BuildAsync(
         MonitorInput input, Guid organizationId, int minIntervalSec, CancellationToken ct)
     {
@@ -311,7 +418,8 @@ public static partial class MonitorEndpoints
     }
 
     private static object ToDto(UptimeMonitor m, string? pingToken,
-        double? uptimePct30d = null, object? days = null, object? recentLatencies = null) => new
+        double? uptimePct30d = null, object? days = null, object? recentLatencies = null,
+        int checkLocations = 1) => new
     {
         id = m.Id, name = m.Name, kind = m.Kind.ToString().ToLowerInvariant(),
         target = m.Target, port = m.Port, intervalSec = m.IntervalSec, graceSec = m.GraceSec,
@@ -325,7 +433,7 @@ public static partial class MonitorEndpoints
         keyword = m.Keyword, keywordMustContain = m.KeywordMustContain,
         responseTimeThresholdMs = m.ResponseTimeThresholdMs, pausedUntil = m.PausedUntil,
         pingUrl = pingToken is null ? null : $"/api/heartbeat/{pingToken}",
-        uptimePct30d, days, recentLatencies,
+        uptimePct30d, days, recentLatencies, checkLocations,
     };
 
     private static void Audit(KellaDbContext db, Guid organizationId, string verb, Guid targetId) =>

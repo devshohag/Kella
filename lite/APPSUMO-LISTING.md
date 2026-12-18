@@ -1,17 +1,20 @@
 # AppSumo listing copy — draft (owner finalizes name/domain/price)
 
 **Name:** Kella Lite (pending owner decision)
-**Headline:** Protect every Linux server in one command — attacks blocked
-automatically, downtime alerts in seconds.
+**Headline:** fail2ban + monitoring — SSH attacks blocked automatically on
+every Linux server, downtime alerts in seconds.
 **For:** Freelancers, agencies and small hosting teams running 2–25 VPS
-without a security person. Replaces an uptime tool + fail2ban + a server
-monitor, in one dashboard.
+without a security person. Not another uptime checker: the agent on your
+server blocks attacks like fail2ban, and the same dashboard does the
+monitoring — replacing fail2ban config files + an uptime tool + a server
+monitor.
 
 ## Description
 Paste one command on your Debian, Ubuntu, AlmaLinux, Rocky or RHEL server. Within a minute Kella is
 watching it: SSH brute-force attacks are blocked at the firewall
 automatically, and you get a Telegram/email/Slack/Discord/Teams/Google Chat/PagerDuty/Opsgenie alert with a
-one-tap unblock. The same dashboard watches your websites (uptime + public
+one-tap unblock. Import your existing UptimeRobot monitors with a read-only
+API key (used once, never stored), JSON or CSV. The same dashboard watches your websites (uptime + public
 status page), cron jobs (heartbeat pings), SSL certificates and domains
 (expiry warnings 30/7/1 days ahead) and your server IPs against 36 DNS blacklists (SpamCop, Barracuda, UCEPROTECT, PSBL and more).
 Every Monday a short report tells you how many attacks were stopped and
@@ -40,6 +43,11 @@ only event summaries and IPs.
 ## FAQ answers
 - **OS?** Debian 11/12/13, Ubuntu 20.04/22.04/24.04, AlmaLinux/Rocky/RHEL/Oracle/CloudLinux 8/9/10, CentOS Stream 9/10, Fedora 40/41/42, Amazon Linux 2023, openSUSE Leap 15.6/16 and Raspberry Pi OS (arm64). Windows/mail/voice/Kubernetes are
   in full Kella (monthly).
+- **Check locations?** One location today, with a confirmation re-check
+  before any down alert. We say this plainly instead of implying a global
+  network; Kella's strength is blocking attacks on the server itself.
+- **Import from UptimeRobot?** Yes — API key (never stored), JSON or CSV,
+  with preview and duplicate skipping. Ping monitors cannot be imported.
 - **Card needed to activate?** No.
 - **Wrong block?** One-tap unblock; allowlisted IPs are never blocked.
 - **Data collected?** Event summaries + IPs, never raw logs/file contents.

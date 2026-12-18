@@ -205,8 +205,16 @@ public static class DashboardEndpoints
             var server = await db.Servers.AsNoTracking().FirstOrDefaultAsync(s => s.Id == serverId, ct);
             return server is null ? Results.NoContent() : Results.Ok(new ServerListItem(server.Id, server.Name, server.PublicIp, server.Status.ToString(), server.Detected, server.Guards, server.LastSeenAt, server.Capabilities, server.LastHeartbeatAt));
         });
-        writes.MapPost("/servers/enrollment-keys", async (KellaDbContext db, Infrastructure.OrgContext org, IConfiguration cfg, PlanLimitService plans, CancellationToken ct) =>
+        writes.MapPost("/servers/enrollment-keys", async (HttpContext http, KellaDbContext db, Infrastructure.OrgContext org, IConfiguration cfg, PlanLimitService plans, CancellationToken ct) =>
         {
+            // Direct-signup accounts must verify email before enrolling agents.
+            if (Guid.TryParse(http.User.FindFirst("sub")?.Value, out var userId))
+            {
+                var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
+                if (user is { EmailVerificationPending: true })
+                    return Results.Problem("Verify your email before enrolling a server. " +
+                        "Use the link we sent, or request a new one from the sign-in page.", statusCode: 403);
+            }
             var check = await plans.CheckServerAsync(org.OrganizationId!.Value, ct);
             if (!check.Allowed) return PlanEndpoints.PlanLimitError(check);
             var key = Tokens.Create("kella_");

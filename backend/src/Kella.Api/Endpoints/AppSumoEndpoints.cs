@@ -3,6 +3,7 @@ using System.Text.Json;
 using Kella.Core.Domain;
 using Kella.Infrastructure;
 using Kella.Infrastructure.Data;
+using Kella.Infrastructure.Alerting;
 using Kella.Infrastructure.Licensing;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -74,9 +75,10 @@ public static class AppSumoEndpoints
                 : Results.Redirect("/login?appsumo=existing");
         }).AllowAnonymous().RequireRateLimiting("auth");
 
-        app.MapPost("/api/appsumo/signup", (SignupRequest req, KellaDbContext db, OrgContext org,
-            IPasswordHasher<User> hasher, AppSumoLicenseService licenses, PlanLimitService plans, CancellationToken ct) =>
-            SignupAsync(req, db, org, hasher, licenses, plans, requireLicense: true, ct))
+        app.MapPost("/api/appsumo/signup", (SignupRequest req, HttpContext http, KellaDbContext db, OrgContext org,
+            IPasswordHasher<User> hasher, AppSumoLicenseService licenses, PlanLimitService plans,
+            SmtpNotification smtp, IConfiguration config, CancellationToken ct) =>
+            SignupAsync(req, http, db, org, hasher, licenses, plans, smtp, config, requireLicense: true, ct))
             .AllowAnonymous().RequireRateLimiting("auth");
 
         // Support lookup by license key (L8). Operator-only: the caller's email
@@ -108,17 +110,18 @@ public static class AppSumoEndpoints
         }).RequireAuthorization().AddEndpointFilter<AdminFilter>();
 
         // Direct Lite self-signup (no license): Tier 1 plan, card-free.
-        app.MapPost("/api/auth/signup", (SignupRequest req, EditionState edition, KellaDbContext db, OrgContext org,
-            IPasswordHasher<User> hasher, AppSumoLicenseService licenses, PlanLimitService plans, CancellationToken ct) =>
+        app.MapPost("/api/auth/signup", (SignupRequest req, HttpContext http, EditionState edition, KellaDbContext db, OrgContext org,
+            IPasswordHasher<User> hasher, AppSumoLicenseService licenses, PlanLimitService plans,
+            SmtpNotification smtp, IConfiguration config, CancellationToken ct) =>
             edition.IsLite
-                ? SignupAsync(req, db, org, hasher, licenses, plans, requireLicense: false, ct)
+                ? SignupAsync(req, http, db, org, hasher, licenses, plans, smtp, config, requireLicense: false, ct)
                 : Task.FromResult(Results.NotFound()))
             .AllowAnonymous().RequireRateLimiting("auth");
     }
 
-    private static async Task<IResult> SignupAsync(SignupRequest req, KellaDbContext db, OrgContext org,
+    private static async Task<IResult> SignupAsync(SignupRequest req, HttpContext http, KellaDbContext db, OrgContext org,
         IPasswordHasher<User> hasher, AppSumoLicenseService licenses, PlanLimitService plans,
-        bool requireLicense, CancellationToken ct)
+        SmtpNotification smtp, IConfiguration config, bool requireLicense, CancellationToken ct)
     {
         var email = req.Email.Trim().ToLowerInvariant();
         if (req.Name.Trim().Length is < 1 or > 120 || req.OrganizationName.Trim().Length is < 1 or > 120 ||
@@ -175,11 +178,17 @@ public static class AppSumoEndpoints
         catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
         { return Results.Problem("An account with this email already exists. Sign in instead.", statusCode: 409); }
 
-        // No email-verification infrastructure exists yet; the owner sets up
-        // TOTP at first sign-in (existing login flow forces it for Owner/Admin).
+        // Direct signup must verify email before agent enrollment; AppSumo
+        // buyers are already verified by AppSumo. TOTP setup happens at
+        // first sign-in either way (existing login flow forces it).
+        var emailSent = false;
+        if (license is not null) owner.EmailVerifiedAt = DateTimeOffset.UtcNow;
+        else emailSent = await EmailVerification.IssueAsync(owner, smtp, config, http, ct);
+        await db.SaveChangesAsync(ct);
         return Results.Created("/api/auth/me", new
         {
             organizationId = organization.Id, email, totpSetupRequired = true,
+            emailVerificationRequired = license is null, emailSent,
         });
     }
 }

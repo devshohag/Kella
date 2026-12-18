@@ -75,6 +75,50 @@ public class AppSumoSignupTests(WebApplicationFactory<Program> factory)
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
     }
 
+
+    [Fact]
+    public async Task Direct_signup_requires_email_verification_appsumo_does_not()
+    {
+        using var client = Client();
+        var email = $"verify-{Guid.NewGuid():N}@test.local";
+        var response = await client.PostAsJsonAsync("/api/auth/signup",
+            new SignupRequest("Verify", email, "correct-horse-battery", "Verify Co", null));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.True(body.GetProperty("emailVerificationRequired").GetBoolean());
+        // No SMTP in tests: the response must say the mail was not sent.
+        Assert.False(body.GetProperty("emailSent").GetBoolean());
+
+        Guid orgId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+            var user = await db.Users.IgnoreQueryFilters().SingleAsync(u => u.Email == email);
+            Assert.True(user.EmailVerificationPending);
+            orgId = user.OrganizationId;
+            // Simulate the mailed token: store a known hash, then verify via API.
+            user.EmailVerifyTokenHash = Kella.Infrastructure.Security.Tokens.Hash("kev_test-token");
+            user.EmailVerifyExpiresAt = DateTimeOffset.UtcNow.AddHours(1);
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(
+            "/api/auth/verify-email", new VerifyEmailRequest("kev_wrong"))).StatusCode);
+        var verified = await client.PostAsJsonAsync(
+            "/api/auth/verify-email", new VerifyEmailRequest("kev_test-token"));
+        Assert.Equal(HttpStatusCode.OK, verified.StatusCode);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+            var user = await db.Users.IgnoreQueryFilters().SingleAsync(u => u.Email == email);
+            Assert.False(user.EmailVerificationPending);
+            Assert.NotNull(user.EmailVerifiedAt);
+        }
+        // Resend never reveals whether an account exists.
+        Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsJsonAsync(
+            "/api/auth/resend-verification", new ResendVerificationRequest("nobody@test.local"))).StatusCode);
+        Assert.NotEqual(Guid.Empty, orgId);
+    }
+
     [Fact]
     public async Task Unknown_or_deactivated_license_is_refused()
     {
