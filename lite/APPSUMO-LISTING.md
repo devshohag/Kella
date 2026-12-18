@@ -8,7 +8,7 @@ without a security person. Replaces an uptime tool + fail2ban + a server
 monitor, in one dashboard.
 
 ## Description
-Paste one command on your Ubuntu/Debian server. Within a minute Kella is
+Paste one command on your Debian, Ubuntu, AlmaLinux, Rocky or RHEL server. Within a minute Kella is
 watching it: SSH brute-force attacks are blocked at the firewall
 automatically, and you get a Telegram/email/Slack/Discord alert with a
 one-tap unblock. The same dashboard watches your websites (uptime + public
@@ -33,7 +33,7 @@ only event summaries and IPs.
 | Maintenance windows + alert reminders | ✓ | ✓ | ✓ |
 
 ## FAQ answers
-- **OS?** Ubuntu 22.04/24.04, Debian 12. Windows/mail/voice/Kubernetes are
+- **OS?** Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10. Windows/mail/voice/Kubernetes are
   in full Kella (monthly).
 - **Card needed to activate?** No.
 - **Wrong block?** One-tap unblock; allowlisted IPs are never blocked.

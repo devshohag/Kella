@@ -90,6 +90,12 @@ services:
     environment:
       <<: *app-env
       ASPNETCORE_URLS: http://+:5080
+      # One-command install: signed agent bundle mounted read-only; the API
+      # serves /install.sh and /releases/* from it. Put the build-release.sh
+      # output directory at KELLA_RELEASE_DIR (default ./releases).
+      Kella__Install__ReleaseDirectory: /releases
+    volumes:
+      - ${KELLA_RELEASE_DIR:-./releases}:/releases:ro
     healthcheck:
       test: [CMD, dotnet, Kella.Api.dll, health-probe]
       interval: 10s

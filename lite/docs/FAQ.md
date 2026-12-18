@@ -1,6 +1,6 @@
 # Kella Lite — FAQ
 
-**Which operating systems?** Ubuntu 22.04/24.04 and Debian 12 (Linux agents
+**Which operating systems?** Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10 (Linux agents
 only in Lite). Windows, mail, voice and Kubernetes guarding are part of
 full Kella. Lite does include read-only Docker container-down alerts and
 failed systemd service alerts on your Linux servers.

@@ -203,7 +203,7 @@ export function Servers() {
         {enrollment.error && <div className="error">Could not check enrollment: {enrollment.error.message}</div>}
         {key ? (
           <div className={styles.installBlock}>
-            <p className="cap">Use the verified release bundle and your organization’s trusted release public key.</p>
+            <p className="cap">Run this one command on your server (Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10). It downloads the signed agent, verifies it, enrolls the server and starts the service.</p>
             <div className={styles.installCmd}>
               <code className="mono">{installValue}</code>
               <button className="btn" onClick={() => { if (installValue) void navigator.clipboard.writeText(installValue).then(() => setCopied(true)) }}>

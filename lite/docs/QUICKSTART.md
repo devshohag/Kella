@@ -7,17 +7,21 @@ controls that can block IPs on your servers.
 
 ## 2. Install the agent (one command)
 In the dashboard, **Servers → Create install command**, then run the command
-it shows you on your Ubuntu 22.04/24.04 or Debian 12 server as root:
+it shows you on your server as root (Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10; amd64/arm64):
 
 ```bash
-sudo sh ./install.sh --release-public-key ./trusted-kella-release.pem \
-  --cloud 'https://<lite-domain>' --key <your-enrollment-key>
+curl -fsSL https://<lite-domain>/install.sh | sudo sh -s -- --key <your-enrollment-key>
 ```
 
-The installer verifies the signed release bundle before installing, enrolls
-the server, and starts the `kella-agent` systemd service. Your server appears
-in the dashboard within a minute. Diagnostics: `install.sh --diagnostics`.
-Uninstall: `install.sh --uninstall` (config and queued events are preserved).
+That is the whole install. The installer checks your OS (Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10;
+amd64/arm64), installs any missing prerequisites with apt/dnf, downloads the signed agent release, verifies its
+signature before installing anything, enrolls the server, and starts the
+`kella-agent` systemd service. Your server appears in the dashboard within a
+minute. Running the same command again upgrades or repairs the agent.
+
+Diagnostics: `curl -fsSL https://<lite-domain>/install.sh | sudo sh -s -- --diagnostics`
+Uninstall: `curl -fsSL https://<lite-domain>/install.sh | sudo sh -s -- --uninstall`
+(config, token and queued events are preserved).
 
 ## 3. Turn on alerts and monitors
 - **Alerts:** connect Telegram and/or email; Slack, Discord and signed

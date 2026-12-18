@@ -219,14 +219,9 @@ public static class DashboardEndpoints
             };
             db.EnrollmentKeys.Add(entity);
             await db.SaveChangesAsync(ct);
-            var configured = cfg["Kella:PublicApiUrl"];
-            var cloud = Uri.TryCreate(configured, UriKind.Absolute, out var value) &&
-                value.Scheme == Uri.UriSchemeHttps && value.UserInfo.Length == 0 &&
-                value.Query.Length == 0 && value.Fragment.Length == 0
-                ? value.AbsoluteUri.TrimEnd('/') : "https://your-kella-host";
-            var quotedCloud = "'" + cloud.Replace("'", "'\"'\"'", StringComparison.Ordinal) + "'";
+            var cloud = InstallEndpoints.PublicCloudUrl(cfg) ?? "https://your-kella-host";
             return Results.Ok(new EnrollmentKeyResponse(key, entity.ExpiresAt,
-                $"sudo sh ./install.sh --release-public-key ./trusted-kella-release.pem --cloud {quotedCloud} --key {key}", entity.Id));
+                InstallEndpoints.InstallCommand(cloud, key), entity.Id));
         });
 
         g.MapGet("/incidents", async (KellaDbContext db, HttpContext http, string? status, string? type, Guid? serverId,

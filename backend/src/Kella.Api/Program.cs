@@ -264,6 +264,7 @@ if (devBypass)
 }
 
 app.MapEditionEndpoints(edition);
+app.MapInstallEndpoints();
 app.MapAppSumoEndpoints();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapAuthEndpoints();

@@ -15,6 +15,11 @@
     </PackageReference>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Canonical copy is deploy/install.sh; a test asserts both stay identical. -->
+    <EmbeddedResource Include="Install\install.sh" />
+  </ItemGroup>
+
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>

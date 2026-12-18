@@ -1,13 +1,27 @@
 #!/bin/sh
+# Kella agent one-command installer.
+#
+#   curl -fsSL https://<lite-domain>/install.sh | sudo sh -s -- --key <enrollment-key>
+#
+# The copy served by the central API has the cloud URL, the signed-release URL
+# and the pinned release public key baked in (the __KELLA_*__ placeholders
+# below are replaced server-side; the enrollment key is never baked in, it
+# only ever comes from --key). The same script also works from a downloaded
+# release bundle with explicit --cloud/--release-url/--release-public-key.
+# Re-running it upgrades/repairs an existing install; the signed bundle is
+# verified before anything is installed, and a failed start rolls back.
 set -eu
 umask 077
 
-tools_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-. "$tools_dir/release-verify.sh"
-enrollment=""
-cloud=${KELLA_CLOUD_URL:-}
+baked_cloud='__KELLA_CLOUD_URL__'
+baked_release_url='__KELLA_RELEASE_URL__'
+case "$baked_cloud" in __KELLA_*) baked_cloud='' ;; esac
+case "$baked_release_url" in __KELLA_*) baked_release_url='' ;; esac
+
+enrollment=''
+cloud=${KELLA_CLOUD_URL:-$baked_cloud}
 release_dir=${KELLA_RELEASE_DIR:-}
-release_url=${KELLA_RELEASE_URL:-}
+release_url=${KELLA_RELEASE_URL:-$baked_release_url}
 release_key=${KELLA_RELEASE_PUBLIC_KEY:-}
 operation=install
 
@@ -28,76 +42,322 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-binary=/usr/local/bin/kella-agent
-unit=/etc/systemd/system/kella-agent.service
-config=/etc/kella/agent.yaml
+# KELLA_INSTALL_PREFIX exists for installer tests in a temp root; production
+# installs always use the real paths.
+prefix=${KELLA_INSTALL_PREFIX:-}
+binary=$prefix/usr/local/bin/kella-agent
+unit=$prefix/etc/systemd/system/kella-agent.service
+config=$prefix/etc/kella/agent.yaml
+token=$prefix/etc/kella/token
+state_dir=$prefix/var/lib/kella
+
+step() { printf '==> %s\n' "$1"; }
+fail() { echo "Error: $1" >&2; exit 1; }
+
 if [ "$operation" = diagnostics ]; then
-    [ -x "$binary" ] || { echo "Kella agent executable is missing." >&2; exit 1; }
+    [ -x "$binary" ] || fail "Kella agent executable is missing ($binary)."
     "$binary" --version
     "$binary" --config "$config" --validate-config
     systemctl is-active kella-agent
-    exit
-fi
-if [ "$operation" != verify-only ]; then
-    [ "$(id -u)" -eq 0 ] || { echo "Run this operation as root." >&2; exit 1; }
-fi
-if [ "$operation" = uninstall ]; then
-    if [ -f "$unit" ]; then systemctl disable --now kella-agent; fi
-    rm -f -- "$binary" "$unit"
-    systemctl daemon-reload
-    echo "Kella agent uninstalled. Configuration, token and queued state were preserved."
-    exit
+    exit 0
 fi
 
-if [ -z "$release_dir" ] && [ -z "$release_url" ]; then release_dir=$tools_dir; fi
+# --- Preflight -------------------------------------------------------------
+if [ "$operation" != verify-only ] && [ -z "$prefix" ] && [ "$(id -u)" -ne 0 ]; then
+    fail "Run this as root: curl -fsSL <install-url> | sudo sh -s -- --key <enrollment-key>"
+fi
+
+os_id='' os_version='' os_like=''
+os_release=${KELLA_OS_RELEASE_FILE:-/etc/os-release}
+if [ -r "$os_release" ]; then
+    os_id=$(sed -n 's/^ID=//p' "$os_release" | tr -d '"')
+    os_version=$(sed -n 's/^VERSION_ID=//p' "$os_release" | tr -d '"')
+    os_like=$(sed -n 's/^ID_LIKE=//p' "$os_release" | tr -d '"')
+fi
+os_major=${os_version%%.*}
+family=''
+case "$os_id" in
+    debian) case "$os_major" in 11|12|13) family=debian ;; esac ;;
+    ubuntu) case "$os_version" in 20.04|22.04|24.04) family=debian ;; esac ;;
+    almalinux|rocky|rhel|centos) case "$os_major" in 8|9|10) family=rhel ;; esac ;;
+    *)
+        case " $os_like " in
+            *' debian '*) family=debian ;;
+            *' rhel '*|*' fedora '*) family=rhel ;;
+        esac ;;
+esac
+if [ -z "$family" ]; then
+    fail "Unsupported operating system '${os_id:-unknown} ${os_version}'. Kella supports Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10 (amd64/arm64, systemd required)."
+fi
+step "Detected $os_id $os_version ($family family)"
+
+case "$(uname -m)" in
+    x86_64) artifact=kella-agent-linux-amd64 ;;
+    aarch64|arm64) artifact=kella-agent-linux-arm64 ;;
+    *) fail "Unsupported CPU architecture '$(uname -m)'. Kella supports amd64 and arm64." ;;
+esac
+
+if [ "$operation" != verify-only ] && [ -z "$prefix" ]; then
+    command -v systemctl >/dev/null 2>&1 || fail "systemd is required (systemctl not found)."
+    [ -d /run/systemd/system ] || fail "systemd does not appear to be running on this server."
+fi
+
+if [ "$operation" = uninstall ]; then
+    if [ -f "$unit" ]; then systemctl disable --now kella-agent || true; fi
+    rm -f -- "$binary" "$unit"
+    systemctl daemon-reload || true
+    echo "Kella agent uninstalled. Configuration, token and queued state were preserved."
+    exit 0
+fi
+
+# Tools the installer and agent need. Install them with the family package
+# manager so a minimal image still installs in one command.
+missing=''
+tools='openssl python3'
+[ "$operation" = verify-only ] || tools="$tools nft"
+for tool in $tools; do
+    command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+done
+if [ -n "$release_url" ] && ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+    missing="$missing curl"
+fi
+if [ -n "$missing" ]; then
+    # Map tool names to package names per family.
+    packages='ca-certificates'
+    for tool in $missing; do
+        case "$tool" in
+            nft) packages="$packages nftables" ;;
+            *) packages="$packages $tool" ;;
+        esac
+    done
+    if [ "$(id -u)" -ne 0 ]; then
+        fail "Missing required tools:$missing. Re-run as root so they can be installed."
+    elif [ "$family" = debian ] && command -v apt-get >/dev/null 2>&1; then
+        step "Installing required packages:$packages"
+        DEBIAN_FRONTEND=noninteractive apt-get update -qq &&
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $packages ||
+            fail "Could not install required packages:$packages. Install them manually and re-run."
+    elif [ "$family" = rhel ] && command -v dnf >/dev/null 2>&1; then
+        step "Installing required packages:$packages"
+        dnf install -y -q $packages ||
+            fail "Could not install required packages:$packages. Install them manually and re-run."
+    elif [ "$family" = rhel ] && command -v yum >/dev/null 2>&1; then
+        step "Installing required packages:$packages"
+        yum install -y -q $packages ||
+            fail "Could not install required packages:$packages. Install them manually and re-run."
+    else
+        fail "Missing required tools:$missing and no supported package manager found."
+    fi
+fi
+
+# Test hook: stop after preflight (used by deploy/fixtures/test-installer-os.sh).
+if [ "${KELLA_INSTALLER_PREFLIGHT_ONLY:-}" = 1 ]; then
+    echo "preflight ok: family=$family os=$os_id version=$os_version arch=$artifact"
+    exit 0
+fi
+
+# --- Signed release verification (same checks as release-verify.sh) --------
 release_tmp=$(mktemp -d)
 trap 'rm -rf -- "$release_tmp"' EXIT
-release_open
-artifact=$(release_linux_binary)
+
+if [ -z "$release_key" ]; then
+    # Pinned key baked in by the central API; placeholder when run from repo.
+    cat > "$release_tmp/release-public.pem" <<'KELLA_PINNED_KEY'
+__KELLA_RELEASE_PUBLIC_KEY_PEM__
+KELLA_PINNED_KEY
+    if grep -q '__KELLA_' "$release_tmp/release-public.pem"; then
+        rm -f "$release_tmp/release-public.pem"
+    else
+        release_key=$release_tmp/release-public.pem
+    fi
+fi
+[ -n "$release_key" ] && [ -r "$release_key" ] ||
+    fail "A trusted release public key is required (--release-public-key)."
+case "$release_key" in /*) ;; *) release_key="$(pwd)/$release_key" ;; esac
+
+if [ -z "$release_dir" ] && [ -z "$release_url" ]; then
+    # Bundle copy: release files sit next to this script. When piped from
+    # curl there is no script file, so this only applies to bundle installs.
+    case "$0" in
+        */*) release_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) ;;
+        *) fail "No release source configured. Use the install command from your dashboard." ;;
+    esac
+fi
+[ -z "$release_dir" ] || [ -z "$release_url" ] || fail "Select one release source."
+if [ -n "$release_url" ]; then
+    case "$release_url" in https://*) ;; *) fail "Release URL must use HTTPS." ;; esac
+else
+    [ -d "$release_dir" ] || fail "Release directory not found: $release_dir"
+fi
+
+release_fetch() {
+    if [ -n "$release_url" ]; then
+        if command -v curl >/dev/null 2>&1; then
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+                --connect-timeout 10 --max-time 120 --max-filesize 67108864 \
+                "${release_url%/}/$1" -o "$release_tmp/$1" ||
+                fail "Download failed: ${release_url%/}/$1"
+        else
+            wget --quiet --https-only --timeout=30 --tries=2 \
+                -O "$release_tmp/$1" "${release_url%/}/$1" ||
+                fail "Download failed: ${release_url%/}/$1"
+        fi
+    else
+        cp -- "$release_dir/$1" "$release_tmp/$1" || fail "Release file missing: $release_dir/$1"
+    fi
+}
+
+release_file() {
+    release_fetch "$1"
+    python3 - "$release_tmp/release.json" "$release_tmp/$1" "$1" <<'PY' || fail "Checksum verification failed for $1. Refusing to install."
+import hashlib, json, pathlib, re, sys
+data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="ascii"))
+expected = data["files"].get(sys.argv[3], "")
+with open(sys.argv[2], "rb") as artifact:
+    actual = hashlib.file_digest(artifact, "sha256").hexdigest()
+if not re.fullmatch(r"[0-9a-f]{64}", expected) or actual != expected:
+    raise SystemExit(1)
+PY
+}
+
+step "Downloading signed Kella release"
+release_fetch release.json
+release_fetch release.sig
+openssl pkeyutl -verify -rawin -pubin -inkey "$release_key" \
+    -in "$release_tmp/release.json" -sigfile "$release_tmp/release.sig" >/dev/null 2>&1 ||
+    fail "Release signature verification failed. Refusing to install."
+release_version=$(python3 - "$release_tmp/release.json" <<'PY'
+import json, pathlib, re, sys
+data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="ascii"))
+version = data.get("version", "")
+if (data.get("schema"), data.get("commandProtocol"), data.get("configSchema")) != (1, 2, 1):
+    raise SystemExit("Incompatible release or configuration protocol.")
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?", version):
+    raise SystemExit("Invalid release version.")
+print(version)
+PY
+) || fail "Release manifest is incompatible or invalid."
 release_file "$artifact"
 release_file kella-agent.service
 chmod 0700 "$release_tmp/$artifact"
-if [ "$("$release_tmp/$artifact" --version)" != "$release_version" ]; then
-    echo "The executable reports an unexpected version." >&2
-    exit 1
-fi
+[ "$("$release_tmp/$artifact" --version)" = "$release_version" ] ||
+    fail "The downloaded executable reports an unexpected version."
+step "Verified signed release $release_version for $artifact"
+
 if [ "$operation" = verify-only ]; then
     printf 'Verified signed release %s for %s\n' "$release_version" "$artifact"
-    exit
+    exit 0
 fi
-if [ -e "$binary" ] || [ -e "$unit" ] || [ -L "$binary" ] || [ -L "$unit" ]; then
-    echo "Kella is already present. Use the signed update workflow." >&2
-    exit 1
-fi
-for directory in /etc/kella /var/lib/kella; do
-    [ ! -L "$directory" ] || { echo "Unsafe symlink at $directory." >&2; exit 1; }
-    if [ ! -d "$directory" ]; then mkdir -m 0700 "$directory"; fi
-    [ "$(stat -c %u "$directory")" = 0 ] || { echo "Expected a root-owned directory at $directory." >&2; exit 1; }
+
+# --- Install / upgrade -----------------------------------------------------
+upgrading=0
+[ -e "$binary" ] && upgrading=1
+
+for directory in "$prefix/etc/kella" "$state_dir" "$prefix/usr/local/bin" "$prefix/etc/systemd/system"; do
+    [ ! -L "$directory" ] || fail "Unsafe symlink at $directory."
+    if [ ! -d "$directory" ]; then mkdir -p -m 0700 "$directory"; fi
+    if [ -z "$prefix" ]; then
+        [ "$(stat -c %u "$directory")" = 0 ] || fail "Expected a root-owned directory at $directory."
+    fi
 done
-if [ ! -e "$config" ]; then
-    [ ! -L "$config" ] || { echo "Unsafe configuration symlink." >&2; exit 1; }
-    case "$enrollment" in ''|*[!A-Za-z0-9_-]*) echo "Provide a valid enrollment key from the dashboard." >&2; exit 2 ;; esac
-    case "$cloud" in https://*) ;; *) echo "Provide the HTTPS API base URL with --cloud." >&2; exit 2 ;; esac
-    python3 - "$cloud" "$enrollment" "$release_tmp/agent.yaml" <<'PY'
+
+write_config() {
+    case "$enrollment" in ''|*[!A-Za-z0-9_-]*) fail "Provide a valid enrollment key: --key <key from your dashboard>." ;; esac
+    case "$cloud" in https://*) ;; *) fail "Provide the HTTPS dashboard URL with --cloud." ;; esac
+    python3 - "$cloud" "$enrollment" "$release_tmp/agent.yaml" <<'PY' || fail "Invalid HTTPS dashboard URL."
 import json, pathlib, sys
 from urllib.parse import urlsplit
 url = urlsplit(sys.argv[1])
 if not url.hostname or url.username or url.password or url.query or url.fragment or any(c.isspace() for c in sys.argv[1]):
-    raise SystemExit("Invalid HTTPS API base URL.")
+    raise SystemExit(1)
 pathlib.Path(sys.argv[3]).write_text(json.dumps({
-    "cloudUrl": sys.argv[1], "enrollmentKey": sys.argv[2], "tokenPath": "/etc/kella/token", "statePath": "/var/lib/kella",
-    "logs": {"auth": "auto", "mail": "auto"}, "actions": {"dryRun": True, "requireSigned": True}
+    "cloudUrl": sys.argv[1], "enrollmentKey": sys.argv[2],
+    "tokenPath": "/etc/kella/token", "statePath": "/var/lib/kella",
+    "logs": {"auth": "auto", "mail": "auto"},
+    "actions": {"dryRun": True, "requireSigned": True}
 }, indent=2) + "\n")
 PY
-    "$release_tmp/$artifact" --config "$release_tmp/agent.yaml" --validate-config
+    "$release_tmp/$artifact" --config "$release_tmp/agent.yaml" --validate-config ||
+        fail "Generated agent configuration did not validate."
     install -m 0600 "$release_tmp/agent.yaml" "$config"
+}
+
+if [ ! -e "$config" ]; then
+    [ ! -L "$config" ] || fail "Unsafe configuration symlink."
+    write_config
+elif [ ! -e "$token" ] && [ -n "$enrollment" ]; then
+    # Config exists but the server never enrolled (or was unenrolled):
+    # refresh cloud URL + key so this command can finish the job.
+    write_config
 else
-    [ ! -L "$config" ] && [ -f "$config" ] && [ "$(stat -c %u "$config")" = 0 ] ||
-        { echo "Expected a regular root-owned configuration file." >&2; exit 1; }
-    "$release_tmp/$artifact" --config "$config" --validate-config
+    [ ! -L "$config" ] && [ -f "$config" ] || fail "Expected a regular configuration file at $config."
+    if [ -z "$prefix" ]; then
+        [ "$(stat -c %u "$config")" = 0 ] || fail "Expected a root-owned configuration file at $config."
+    fi
+    "$release_tmp/$artifact" --config "$config" --validate-config ||
+        fail "Existing agent configuration did not validate; fix $config and re-run."
 fi
-install -m 0755 "$release_tmp/$artifact" "$binary"
-install -m 0644 "$release_tmp/kella-agent.service" "$unit"
-systemctl daemon-reload
-systemctl enable --now kella-agent
-echo "Kella agent installed. Check the server's enrollment and capabilities in the dashboard."
+
+# Back up the current install so a failed start rolls back cleanly.
+backup=$release_tmp/backup
+mkdir -p "$backup"
+[ -e "$binary" ] && cp -p -- "$binary" "$backup/kella-agent"
+[ -e "$unit" ] && cp -p -- "$unit" "$backup/kella-agent.service"
+
+install_atomic() { # source dest mode
+    install -m "$3" "$1" "$2.kella-new" && mv -f -- "$2.kella-new" "$2"
+}
+
+rollback() {
+    echo "Install failed; rolling back to the previous agent." >&2
+    if [ -e "$backup/kella-agent" ]; then
+        install_atomic "$backup/kella-agent" "$binary" 0755 || true
+    else
+        rm -f -- "$binary"
+    fi
+    if [ -e "$backup/kella-agent.service" ]; then
+        install_atomic "$backup/kella-agent.service" "$unit" 0644 || true
+    else
+        rm -f -- "$unit"
+    fi
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    if [ "$upgrading" = 1 ]; then systemctl restart kella-agent >/dev/null 2>&1 || true; fi
+}
+
+# SELinux (RHEL family, enforcing): restore default labels for the paths we
+# install into. Never disable or permissive-mode SELinux.
+if command -v restorecon >/dev/null 2>&1; then
+    restorecon -R "$prefix/etc/kella" "$state_dir" >/dev/null 2>&1 || true
+fi
+
+step "Installing kella-agent $release_version"
+install_atomic "$release_tmp/$artifact" "$binary" 0755 || { rollback; fail "Could not install the agent binary."; }
+install_atomic "$release_tmp/kella-agent.service" "$unit" 0644 || { rollback; fail "Could not install the systemd unit."; }
+if command -v restorecon >/dev/null 2>&1; then
+    restorecon "$binary" "$unit" >/dev/null 2>&1 || true
+fi
+systemctl daemon-reload || { rollback; fail "systemctl daemon-reload failed."; }
+if ! systemctl enable --now kella-agent >/dev/null 2>&1 && ! systemctl restart kella-agent >/dev/null 2>&1; then
+    rollback
+    fail "The kella-agent service failed to start. Check: journalctl -u kella-agent -n 50"
+fi
+attempt=0
+while [ $attempt -lt 10 ]; do
+    systemctl is-active --quiet kella-agent && break
+    attempt=$((attempt + 1))
+    sleep 1
+done
+if ! systemctl is-active --quiet kella-agent; then
+    rollback
+    fail "The kella-agent service is not running. Check: journalctl -u kella-agent -n 50"
+fi
+
+if [ "$upgrading" = 1 ]; then
+    echo "Kella agent upgraded to $release_version and running."
+else
+    echo "Kella agent $release_version installed and running."
+fi
+case "$cloud" in
+    https://*) echo "Your server should appear in the dashboard within a minute: $cloud/servers" ;;
+    *) echo "Your server should appear in the dashboard within a minute." ;;
+esac

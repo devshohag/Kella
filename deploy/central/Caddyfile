@@ -9,6 +9,12 @@
 	handle /health {
 		reverse_proxy api:5080
 	}
+	handle /install.sh {
+		reverse_proxy api:5080
+	}
+	handle /releases/* {
+		reverse_proxy api:5080
+	}
 	handle {
 		reverse_proxy web:80
 	}

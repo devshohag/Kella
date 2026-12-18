@@ -204,9 +204,19 @@ ROADMAP 1.4 adds a compatible schema/platform/received-time envelope and persist
 
 ### 8.1 Install
 ```
-curl -sSL https://get.<domain>/install.sh | sudo sh -s -- --key <enrollment-key>
+curl -fsSL https://<lite-domain>/install.sh | sudo sh -s -- --key <enrollment-key>
 ```
-`install.sh` downloads the binary for the arch, writes `/etc/kella/agent.yaml`, creates `kella` system user, installs `kella-agent.service`, starts it.
+Supported: Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10 (amd64/arm64, systemd required).
+The central API serves `/install.sh` with the cloud URL, signed-release URL and
+pinned release public key baked in (the enrollment key is never baked in).
+`install.sh` preflight-checks OS/arch/systemd, installs prerequisites with
+apt/dnf/yum, downloads the signed release bundle for the arch, verifies its
+signature and checksums before installing, writes `/etc/kella/agent.yaml`,
+installs `kella-agent.service` and starts it. Re-running upgrades/repairs with
+rollback on a failed start; `--diagnostics` and `--uninstall` work the same
+way. SELinux stays enforcing (files are relabeled with `restorecon`); the
+agent's own `inet kella` nftables table coexists with firewalld and never
+flushes other rules.
 
 ### 8.2 Enrollment
 1. Agent calls `POST /api/agent/enroll` with enrollment key + host facts.
