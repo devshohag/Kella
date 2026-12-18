@@ -672,3 +672,10 @@ operator configures a second-location checker (`Kella:Monitoring:SecondaryChecke
 before the incident opens, and an unreachable checker falls back to the local re-check. Without
 it, checks are single-location and UI/docs must say so. Monitors also include cron heartbeat ping URLs, a public per-organization status page showing only monitor
 name/status/uptime, and SSL/domain expiry plus IP blacklist checks (steps L4/L5).
+CVE Watch: the agent reports key package versions (`server.software_snapshot`, 6-hourly:
+OpenSSH, nginx, Apache, PHP, MySQL/MariaDB, PostgreSQL, Docker, OpenSSL, kernel) and the
+worker matches them against the CISA KEV catalog (`Kella:CveWatch:*`, file-cached,
+fail-soft). KEV rarely carries affected ranges, so matches are labelled `version`
+(catalog text mentions the installed major.minor) or `product` (product-level warning;
+distro backports may already be patched) — never exact-range claims. New exposure opens
+a `cve.exposed` incident (deduped per server+CVE), resolution on update/removal.

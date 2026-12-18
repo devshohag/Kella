@@ -67,6 +67,7 @@ const (
 	TypeServiceDown         = "server.service_down"
 	TypeServiceUp           = "server.service_up"
 	TypePackageUpdates      = "server.package_updates"
+	TypeSoftwareSnapshot    = "server.software_snapshot"
 	TypeServiceFailed       = "server.service_failed"
 	TypeServiceRecovered    = "server.service_recovered"
 	TypeServicesSnapshot    = "server.services_snapshot"

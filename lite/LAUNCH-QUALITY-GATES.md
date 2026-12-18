@@ -99,6 +99,9 @@ secondary and we never claim a multi-region check network we do not run.
        KELLA-LITE-APPSUMO.md §4 must be verified before listing — if
        per-check rows are too heavy, downsample history first.
 7. [ ] Demo video shows a real attack being blocked (no mock).
+8. [ ] CVE Watch does not waive any gate above: real-VPS proof must include
+       a software snapshot arriving and a CVE match alerting/resolving on
+       update, with product-level matches never marketed as exact.
 
 ## Explicitly deferred (do not promise at launch)
 Global multi-region check network (second-location confirmation exists in

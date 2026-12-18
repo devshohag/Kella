@@ -10,13 +10,15 @@ using Kella.Infrastructure.Security;
 
 namespace Kella.Api.Endpoints;
 
-public sealed record OverviewDto(int ServersOnline, int ServersTotal, int Tenants, int OpenIncidents, int PendingApprovals, IReadOnlyList<IncidentListItem> ActiveIncidents, HourlyActivityDto Attacks);
+public sealed record OverviewDto(int ServersOnline, int ServersTotal, int Tenants, int OpenIncidents, int PendingApprovals, IReadOnlyList<IncidentListItem> ActiveIncidents, HourlyActivityDto Attacks, int CveExposures = 0);
 public sealed record IncidentListItem(Guid Id, string Number, string Title, string Severity, string Status, DateTimeOffset OpenedAt, string Type,
     DateTimeOffset UpdatedAt, Guid? AssignedToId, DateTimeOffset? AcknowledgedAt, string PlainLine = "");
 public sealed record ServerListItem(Guid Id, string Name, string? PublicIp, string Status, IReadOnlyList<string> Detected, IReadOnlyList<string> Guards, DateTimeOffset? LastSeenAt,
     IReadOnlyDictionary<string, string>? Capabilities = null, DateTimeOffset? LastHeartbeatAt = null,
     DateTimeOffset? PausedUntil = null, IReadOnlyList<string>? FailedServices = null,
-    DateTimeOffset? ServicesCheckedAt = null, string? ContainersJson = null, DateTimeOffset? ContainersCheckedAt = null);
+    DateTimeOffset? ServicesCheckedAt = null, string? ContainersJson = null, DateTimeOffset? ContainersCheckedAt = null,
+    string? SoftwareJson = null, DateTimeOffset? SoftwareCheckedAt = null,
+    string? CveExposuresJson = null, DateTimeOffset? CveCheckedAt = null);
 public sealed record EnrollmentKeyResponse(string Key, DateTimeOffset ExpiresAt, string InstallCommand, Guid Id);
 public sealed record PackageUpdateSummary(DateTimeOffset Ts, uint Total, uint Security);
 public sealed record FileChangeItem(Guid Id, DateTimeOffset Ts, string Path, string Change, string? PreviousMode, string? Mode);
@@ -70,7 +72,8 @@ public static class DashboardEndpoints
                 await db.Incidents.CountAsync(i => i.Status != IncidentStatus.Resolved, ct),
                 await db.Actions.CountAsync(a => a.Status == ActionStatus.PendingApproval, ct),
                 open.Select(ToListItem).ToList(),
-                await HourlyActivity.BuildAsync(db.Events.AsNoTracking(), AttackSeries, DateTimeOffset.UtcNow, ct));
+                await HourlyActivity.BuildAsync(db.Events.AsNoTracking(), AttackSeries, DateTimeOffset.UtcNow, ct),
+                servers.Sum(s => Kella.Infrastructure.Monitoring.CveWatchService.ParseStored(s.CveExposuresJson).Count));
         });
 
         g.MapGet("/servers", async (KellaDbContext db, CancellationToken ct) =>
@@ -638,7 +641,8 @@ public static class DashboardEndpoints
 
     private static ServerListItem ToServerItem(Server s) => new(s.Id, s.Name, s.PublicIp,
         s.Status.ToString(), s.Detected, s.Guards, s.LastSeenAt, s.Capabilities, s.LastHeartbeatAt,
-        s.PausedUntil, s.FailedServices, s.ServicesCheckedAt, s.ContainersJson, s.ContainersCheckedAt);
+        s.PausedUntil, s.FailedServices, s.ServicesCheckedAt, s.ContainersJson, s.ContainersCheckedAt,
+        s.SoftwareJson, s.SoftwareCheckedAt, s.CveExposuresJson, s.CveCheckedAt);
 
     private static IncidentListItem ToListItem(Incident i) =>
         new(i.Id, $"INC-{i.Number}", i.Title, i.Severity.ToString(), i.Status.ToString(), i.OpenedAt, i.Type,

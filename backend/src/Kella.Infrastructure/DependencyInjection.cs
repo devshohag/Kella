@@ -26,6 +26,7 @@ public static class DependencyInjection
             new HttpClientHandler { AllowAutoRedirect = false }));
         services.AddSingleton<Monitoring.MonitorService>();
         services.AddSingleton<Monitoring.ExpiryService>();
+        services.AddSingleton<Monitoring.CveWatchService>();
         services.AddSingleton<IpReputationService>();
 
         var cs = config.GetConnectionString("Postgres");
@@ -167,6 +168,7 @@ public static class DependencyInjection
         services.AddHostedService(sp => sp.GetRequiredService<RuleEngineService>());
         services.AddHostedService(sp => sp.GetRequiredService<IpReputationService>());
         services.AddHostedService(sp => sp.GetRequiredService<Monitoring.ExpiryService>());
+        services.AddHostedService(sp => sp.GetRequiredService<Monitoring.CveWatchService>());
         services.AddSingleton<BaselineWriterService>();
         services.AddHostedService(sp => sp.GetRequiredService<BaselineWriterService>());
         services.AddSingleton<ServerHealthMonitor>();

@@ -214,6 +214,13 @@ public static class AgentEndpoints
                     .Where(u => u.Length <= 128).Take(50).ToList();
                 tracked.ServicesCheckedAt = now;
             }
+            else if (e.Type == EventTypes.SoftwareSnapshot && e.Attrs is not null &&
+                     e.Attrs.TryGetValue("packages", out var packages) && packages.Length <= 4000 &&
+                     Kella.Core.CveWatch.ParseSoftwareSnapshot(packages).Count > 0)
+            {
+                tracked.SoftwareJson = packages;
+                tracked.SoftwareCheckedAt = now;
+            }
             else if (e.Type == EventTypes.ContainersSnapshot && e.Attrs is not null &&
                      e.Attrs.TryGetValue("containers", out var containers) && containers.Length <= 4000)
             {

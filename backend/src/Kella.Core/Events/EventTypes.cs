@@ -10,6 +10,7 @@ public static class EventTypes
     public const string ServiceDown = "server.service_down";
     public const string ServiceUp = "server.service_up";
     public const string PackageUpdates = "server.package_updates";
+    public const string SoftwareSnapshot = "server.software_snapshot";
     public const string ServiceFailed = "server.service_failed";
     public const string ServiceRecovered = "server.service_recovered";
     public const string ServicesSnapshot = "server.services_snapshot";

@@ -84,6 +84,7 @@ export interface Overview {
   pendingApprovals: number
   activeIncidents: IncidentListItem[]
   attacks: HourlyActivity
+  cveExposures?: number
 }
 
 /** Event counts per hour for the last 24 hours, oldest first (HourlyActivityDto). */
@@ -107,6 +108,15 @@ export interface ServerListItem {
   servicesCheckedAt?: string | null
   containersJson?: string | null
   containersCheckedAt?: string | null
+  softwareJson?: string | null
+  softwareCheckedAt?: string | null
+  cveExposuresJson?: string | null
+  cveCheckedAt?: string | null
+}
+export interface SoftwarePackage { name: string; version: string }
+export interface CveExposure {
+  cveId: string; package: string; version: string; confidence: 'version' | 'product'
+  title: string; dateAdded: string; ransomware: boolean; incidentId: string | null
 }
 export interface ContainerRow { name: string; image: string; state: string; restarts: number }
 

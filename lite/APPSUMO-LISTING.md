@@ -17,8 +17,7 @@ one-tap unblock. Import your existing UptimeRobot monitors with a read-only
 API key (used once, never stored), JSON or CSV. The same dashboard watches your websites (uptime + public
 status page), cron jobs (heartbeat pings), SSL certificates and domains
 (expiry warnings 30/7/1 days ahead) and your server IPs against 36 DNS blacklists (SpamCop, Barracuda, UCEPROTECT, PSBL and more).
-Every Monday a short report tells you how many attacks were stopped and
-what needs attention. Optional AI, bring your own key (Claude/GPT/Gemini/
+CVE Watch checks your OpenSSH, nginx, Apache, PHP, MySQL/MariaDB, PostgreSQL, Docker, OpenSSL and kernel versions against the CISA known-exploited vulnerabilities catalog and alerts you when a package matches — labelled honestly as a version mention or a product-level match, because distro backports can already be patched. Every Monday a short report tells you how many attacks were stopped and what needs attention. Optional AI, bring your own key (Claude/GPT/Gemini/
 OpenRouter/custom): one-click plain-English incident explanations, an AI
 summary in the weekly report, and a read-only MCP endpoint for your own AI
 assistant. AI runs on your provider account — no markup — and protection
@@ -38,6 +37,7 @@ only event summaries and IPs.
 | Failed systemd service + Docker container alerts | ✓ | ✓ | ✓ |
 | Keyword + response-time checks | ✓ | ✓ | ✓ |
 | Maintenance windows + alert reminders | ✓ | ✓ | ✓ |
+| CVE Watch (CISA known-exploited matching) | ✓ | ✓ | ✓ |
 | AI explanations + weekly AI summary + MCP (your own API key) | ✓ | ✓ | ✓ |
 
 ## FAQ answers

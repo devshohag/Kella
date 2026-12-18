@@ -1481,6 +1481,20 @@ b.HasKey("Id");
                     b.Property<DateTimeOffset?>("ContainersCheckedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("SoftwareJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTimeOffset?>("SoftwareCheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CveExposuresJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTimeOffset?>("CveCheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("PausedUntil")
                         .HasColumnType("timestamp with time zone");
 

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { api, timeAgo, type ContainerRow, type EnrollmentKey, type ServerListItem } from '../api'
+import { api, timeAgo, type ContainerRow, type CveExposure, type EnrollmentKey, type ServerListItem, type SoftwarePackage } from '../api'
 import { ServerMetrics, ServerUsageBars } from './ServerMetrics'
 import { ServerFileChanges } from './ServerFileChanges'
 import styles from './Servers.module.css'
@@ -68,6 +68,7 @@ function ServerHealth({ server }: { server: ServerListItem }) {
             : <span className="pill ok">no failed services</span>}
         </div>
       )}
+      <ServerCveWatch server={server} />
       {server.containersCheckedAt && containers.length > 0 && (
         <div className="cap" style={{ marginTop: 4 }}>
           Containers: {containers.map(c => (
@@ -85,6 +86,44 @@ function ServerHealth({ server }: { server: ServerListItem }) {
           : <button className="btn" disabled={pause.isPending} onClick={() => pause.mutate(60)}>Maintenance 1h</button>}
         {pause.error && <p role="alert">{pause.error.message}</p>}
       </div>
+    </div>
+  )
+}
+
+const softwareLabels: Record<string, string> = {
+  openssh: 'OpenSSH', nginx: 'nginx', apache: 'Apache', php: 'PHP', mysql: 'MySQL/MariaDB',
+  postgresql: 'PostgreSQL', docker: 'Docker', openssl: 'OpenSSL', kernel: 'Linux kernel',
+}
+
+function ServerCveWatch({ server }: { server: ServerListItem }) {
+  let software: SoftwarePackage[] = []
+  let exposures: CveExposure[] = []
+  try { software = JSON.parse(server.softwareJson ?? '[]') as SoftwarePackage[] } catch { software = [] }
+  try { exposures = JSON.parse(server.cveExposuresJson ?? '[]') as CveExposure[] } catch { exposures = [] }
+  if (!server.softwareCheckedAt && exposures.length === 0) return null
+  return (
+    <div className="cap" style={{ marginTop: 4 }}>
+      <div>
+        CVE Watch:{' '}
+        {exposures.length === 0
+          ? <span className="pill ok">no known-exploited matches</span>
+          : <span className="pill crit">{exposures.length} known-exploited match{exposures.length > 1 ? 'es' : ''}</span>}
+        {server.cveCheckedAt && <span> · checked {timeAgo(server.cveCheckedAt)}</span>}
+      </div>
+      {exposures.map(e => (
+        <div key={e.cveId} style={{ marginTop: 4 }}>
+          <span className={`pill ${e.confidence === 'version' || e.ransomware ? 'crit' : 'warn'}`}>{e.cveId}</span>{' '}
+          {softwareLabels[e.package] ?? e.package} {e.version} — {e.title}
+          <span> · {e.confidence === 'version' ? 'version mentioned in catalog' : 'product-level match, check for security updates'}</span>
+          {e.ransomware && <span> · ransomware-linked</span>}
+          {e.incidentId && <> · <Link to={`/incidents/${e.incidentId}`}>incident</Link></>}
+        </div>
+      ))}
+      {software.length > 0 && (
+        <div style={{ marginTop: 4 }}>
+          Software: {software.map(s => `${softwareLabels[s.name] ?? s.name} ${s.version}`).join(' · ')}
+        </div>
+      )}
     </div>
   )
 }

@@ -46,6 +46,9 @@ export function Overview() {
           sub={data.pendingApprovals > 0 ? `${data.pendingApprovals} need${data.pendingApprovals > 1 ? '' : 's'} your approval` : 'Nothing waiting for you'} />
         <Stat tone="info" label="Failed logins · 24 h" value={failedLogins.toLocaleString()}
           sub={failedLogins > 0 ? 'Blocked automatically by Kella' : 'No attack attempts seen'} />
+        <Stat tone={(data.cveExposures ?? 0) > 0 ? 'crit' : 'ok'} label="CVE Watch"
+          value={data.cveExposures ?? 0}
+          sub={(data.cveExposures ?? 0) > 0 ? 'Known-exploited matches — update now' : 'No known-exploited matches'} />
         <Stat tone={monitorsDown > 0 ? 'crit' : 'ok'} label="Monitors up"
           value={monitors.data ? <>{monitorsUp}<small> / {monitorsTotal}</small></> : '—'}
           sub={monitors.data

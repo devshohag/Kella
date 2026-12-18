@@ -53,6 +53,8 @@ public static class IncidentPlainLine
                 return $"{incident.Title} — renew the certificate before browsers start warning visitors.";
             case "domain.expiring":
                 return $"{incident.Title} — renew the domain before it lapses and the site goes offline.";
+            case "cve.exposed":
+                return $"{incident.Title} — this vulnerability is known to be exploited, so update the package now.";
             case "server.ip_blacklisted" or "mail.ip_reputation":
                 return $"{incident.Title} — mail from this server may land in spam until the listing is removed.";
         }

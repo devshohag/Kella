@@ -111,6 +111,7 @@ func (a *Agent) startPlatform(start func(func(context.Context))) {
 		start(a.serviceLoop)
 	}
 	start(a.healthLoop)
+	start(a.softwareLoop)
 	if collect.HasPackageUpdateSource() {
 		start(a.packageUpdatesLoop)
 	}

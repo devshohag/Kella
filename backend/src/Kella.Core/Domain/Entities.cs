@@ -77,6 +77,12 @@ public sealed class Server : Entity, IOrgScoped
     /// <summary>JSON array of {name,image,state,restarts} from the agent Docker snapshot (Phase E).</summary>
     public string ContainersJson { get; set; } = "[]";
     public DateTimeOffset? ContainersCheckedAt { get; set; }
+    /// <summary>JSON array of {name,version} key packages from the agent (CVE Watch).</summary>
+    public string SoftwareJson { get; set; } = "[]";
+    public DateTimeOffset? SoftwareCheckedAt { get; set; }
+    /// <summary>JSON array of current CVE exposures with incident ids (CVE Watch state).</summary>
+    public string CveExposuresJson { get; set; } = "[]";
+    public DateTimeOffset? CveCheckedAt { get; set; }
 }
 
 public sealed class EnrollmentKey : Entity, IOrgScoped
