@@ -14,6 +14,52 @@ const metrics = [
 const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
 const dayMs = 24 * 60 * 60 * 1000
 
+const usageKeys = [
+  { key: 'cpuPct', label: 'CPU' },
+  { key: 'memPct', label: 'RAM' },
+  { key: 'diskPct', label: 'Disk' },
+] as const
+
+/** Compact always-visible usage bars with a 24h sparkline per resource. */
+export function ServerUsageBars({ serverId }: { serverId: string }) {
+  const query = useQuery({
+    queryKey: ['server-metrics', serverId],
+    queryFn: () => api.serverMetrics(serverId),
+    refetchInterval: 60_000,
+  })
+  const points = query.data ?? []
+  if (!points.length) return null
+  return (
+    <div style={{ display: 'grid', gap: 5, margin: '8px 0', maxWidth: 340 }}>
+      {usageKeys.map(({ key, label }) => {
+        const samples = points.flatMap(p => p[key] === null ? [] : [p[key] as number])
+        if (!samples.length) return null
+        const latest = samples[samples.length - 1]
+        const pct = Math.max(0, Math.min(100, latest))
+        const color = pct >= 90 ? 'var(--crit)' : pct >= 75 ? 'var(--warn)' : 'var(--ok)'
+        const spark = samples.slice(-48)
+        const line = spark.map((v, i) =>
+          `${(i / Math.max(1, spark.length - 1)) * 72},${15 - (Math.max(0, Math.min(100, v)) / 100) * 14}`).join(' ')
+        return (
+          <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="cap" style={{ width: 34, flex: 'none' }}>{label}</span>
+            <span role="img" aria-label={`${label} ${format.format(latest)} percent`}
+              style={{ flex: 1, height: 8, borderRadius: 999, background: 'var(--line-soft, #edf0f3)', overflow: 'hidden' }}>
+              <span style={{ display: 'block', height: '100%', width: `${pct}%`, background: color, borderRadius: 999 }} />
+            </span>
+            <strong style={{ width: 52, flex: 'none', fontSize: 13 }}>{format.format(latest)}%</strong>
+            {spark.length > 1 && (
+              <svg viewBox="0 0 72 16" width="72" height="16" aria-hidden="true" style={{ flex: 'none' }}>
+                <polyline points={line} fill="none" stroke="var(--info, #2f5bea)" strokeWidth="1.5" />
+              </svg>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export function ServerMetrics({ serverId }: { serverId: string }) {
   const [open, setOpen] = useState(false)
   const query = useQuery({

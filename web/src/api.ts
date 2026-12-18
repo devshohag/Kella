@@ -23,6 +23,9 @@ export interface Monitor {
   pingUrl: string | null
   keyword: string | null; keywordMustContain: boolean
   responseTimeThresholdMs: number | null; pausedUntil: string | null
+  /** List endpoint only: 30-day uptime and per-day buckets (checks=0 = no data). */
+  uptimePct30d: number | null
+  days: { date: string; checks: number; failures: number; uptimePct: number | null }[] | null
 }
 export interface MonitorInput {
   name: string; kind: string; target: string | null; port: number | null
@@ -40,7 +43,11 @@ export interface PublicStatus {
 }
 export interface BlacklistData {
   servers: { id: string; name: string; ip: string | null }[]
-  reputations: { ip: string; listed: boolean; returnCode: string | null; listedSince: string | null; lastChecked: string }[]
+  reputations: {
+    ip: string; listed: boolean; returnCode: string | null; listedSince: string | null; lastChecked: string
+    listedCount: number; sourceCount: number
+    sources: { source: string; status: string; returnCode: string | null; lastSeenAt: string }[]
+  }[]
   history: { ip: string; source: string; status: string; returnCode: string | null; firstSeenAt: string; lastSeenAt: string }[]
 }
 export type SshRuleParameters = { failureThreshold: number; windowMinutes: number; blockTtlSeconds: number }

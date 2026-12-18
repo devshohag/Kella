@@ -35,6 +35,31 @@ function History({ id }: { id: string }) {
   )
 }
 
+/** 30-day uptime strip: one segment per day, grey = no retained data. */
+function UptimeStrip({ monitor }: { monitor: Monitor }) {
+  if (!monitor.days?.length) return null
+  return (
+    <div style={{ marginTop: 6 }}>
+      <div role="img" aria-label={`Daily uptime, last 30 days${monitor.uptimePct30d === null ? '' : `, ${monitor.uptimePct30d}% overall`}`}
+        style={{ display: 'flex', gap: 2, maxWidth: 320 }}>
+        {monitor.days.map(d => (
+          <span key={d.date} title={d.checks === 0 ? `${d.date} · no data`
+            : `${d.date} · ${d.uptimePct}% uptime · ${d.failures} failed of ${d.checks} checks`}
+            style={{
+              flex: 1, height: 18, borderRadius: 2, minWidth: 3,
+              background: d.checks === 0 ? 'var(--line, #d6dde5)'
+                : d.failures === 0 ? 'var(--ok, #1c9c74)'
+                : (d.uptimePct ?? 0) >= 90 ? 'var(--warn, #e08a0b)' : 'var(--crit, #d7263d)',
+            }} />
+        ))}
+      </div>
+      <div className="cap" style={{ display: 'flex', justifyContent: 'space-between', maxWidth: 320, marginTop: 2 }}>
+        <span>30 days ago</span><span>today</span>
+      </div>
+    </div>
+  )
+}
+
 function MonitorRow({ monitor }: { monitor: Monitor }) {
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
@@ -75,17 +100,26 @@ function MonitorRow({ monitor }: { monitor: Monitor }) {
             <span> · maintenance until {new Date(monitor.pausedUntil).toLocaleString()}</span>}
         </div>
         {pingUrl && <div className="cap">Ping URL: <code>{window.location.origin}{pingUrl}</code></div>}
+        <UptimeStrip monitor={monitor} />
         {open && <History id={monitor.id} />}
       </td>
       <td><span className={`pill ${monitor.status === 'up' ? 'ok' : monitor.status === 'down' ? 'crit' : ''}`}>
         {!monitor.enabled ? 'paused'
           : monitor.pausedUntil && new Date(monitor.pausedUntil).getTime() > now ? 'maintenance'
           : monitor.status}</span></td>
+      <td>
+        {monitor.uptimePct30d === null
+          ? <span className="cap">no data yet</span>
+          : <strong style={{ fontSize: 16, color: monitor.uptimePct30d >= 99 ? 'var(--ok-ink)' : monitor.uptimePct30d >= 95 ? 'var(--warn-ink)' : 'var(--crit-ink)' }}>
+              {monitor.uptimePct30d}%</strong>}
+        <div className="cap">last 30 days</div>
+      </td>
       <td className="cap">
         {monitor.lastCheckedAt ? timeAgo(monitor.lastCheckedAt) : 'never'}
-        {monitor.lastLatencyMs !== null && ` · ${monitor.lastLatencyMs} ms`}
         {monitor.lastError && <div>{monitor.lastError}</div>}
       </td>
+      <td>{monitor.lastLatencyMs === null ? <span className="cap">—</span>
+        : <span>{monitor.lastLatencyMs} ms{monitor.lastStatusCode && <span className="cap"> · HTTP {monitor.lastStatusCode}</span>}</span>}</td>
       <td><div className="actions">
         <button className="btn" onClick={() => setOpen(!open)}>{open ? 'Hide history' : 'History'}</button><button className="btn" disabled={toggle.isPending} onClick={() => toggle.mutate()}>
           {monitor.enabled ? 'Disable' : 'Enable'}</button>
@@ -207,7 +241,7 @@ export function Monitors() {
         {monitors.data?.length === 0 && <div className="empty">No monitors yet. Add your first website above.</div>}
         {!!monitors.data?.length && (
           <div className="table-wrap"><table>
-            <thead><tr><th>Monitor</th><th>Status</th><th>Last check</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Monitor</th><th>Status</th><th>Uptime</th><th>Last check</th><th>Response</th><th>Actions</th></tr></thead>
             <tbody>{monitors.data.map(m => <MonitorRow key={m.id} monitor={m} />)}</tbody>
           </table></div>
         )}
@@ -240,17 +274,43 @@ function BlacklistSection() {
         {data.data && data.data.reputations.length === 0 && data.data.servers.length > 0 &&
           <p className="cap">No checks yet for {data.data.servers.map(s => s.ip ? `${s.name} (${s.ip})` : `${s.name} (no public IP reported yet)`).join(', ')}. Press Check now to run the first check.</p>}
         {!!data.data?.reputations.length && (
-          <table>
-            <thead><tr><th>IP</th><th>Status</th><th>Since</th><th>Last checked</th></tr></thead>
+          <div className="table-wrap"><table>
+            <thead><tr><th>IP</th><th>Blacklists</th><th>Since</th><th>Last checked</th></tr></thead>
             <tbody>
               {data.data.reputations.map(r => (
-                <tr key={r.ip}><td>{r.ip}</td>
-                  <td><span className={`pill ${r.listed ? 'crit' : 'ok'}`}>{r.listed ? `listed ${r.returnCode ?? ''}` : 'not listed'}</span></td>
+                <tr key={r.ip}>
+                  <td><strong>{r.ip}</strong>
+                    {data.data!.servers.filter(s => s.ip === r.ip).map(s =>
+                      <div key={s.id} className="cap">{s.name}</div>)}
+                  </td>
+                  <td>
+                    <span className={`pill ${r.listedCount > 0 ? 'crit' : 'ok'}`}
+                      style={{ fontSize: 13.5, fontWeight: 700 }}>
+                      {r.listedCount}/{r.sourceCount} listed</span>
+                    {r.sources.length > 0 && (
+                      <details style={{ marginTop: 6 }}>
+                        <summary className="cap" style={{ cursor: 'pointer' }}>
+                          {r.listedCount > 0
+                            ? `Listed on ${r.sources.filter(s => s.status === 'listed').map(s => s.source).join(', ')}`
+                            : 'Show lists checked'}
+                        </summary>
+                        <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                          {r.sources.map(s => (
+                            <li key={s.source} className="cap">
+                              {s.source} · <span className={`pill ${s.status === 'listed' ? 'crit' : s.status === 'not-listed' ? 'ok' : 'warn'}`}>
+                                {s.status.replaceAll('-', ' ')}{s.returnCode ? ` (${s.returnCode})` : ''}</span>
+                              {' '}· {timeAgo(s.lastSeenAt)}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </td>
                   <td className="cap">{r.listedSince ? timeAgo(r.listedSince) : '—'}</td>
                   <td className="cap">{timeAgo(r.lastChecked)}</td></tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
         {!!data.data?.history.length && (
           <details>

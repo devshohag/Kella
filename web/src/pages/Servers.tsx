@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, timeAgo, type ContainerRow, type EnrollmentKey, type ServerListItem } from '../api'
-import { ServerMetrics } from './ServerMetrics'
+import { ServerMetrics, ServerUsageBars } from './ServerMetrics'
 import { ServerFileChanges } from './ServerFileChanges'
 import styles from './Servers.module.css'
 import { diagnosticChecksForEdition, type Edition } from '../edition'
@@ -235,7 +235,7 @@ export function Servers() {
               {visibleServers.map((s) => (
                 <tr key={s.id}>
                   <td><b style={{ fontWeight: 500 }}>{s.name}</b><div className="cap mono">{s.publicIp ?? '—'}</div>
-                    <ServerMetrics serverId={s.id} /><ServerFileChanges serverId={s.id} />
+                    <ServerUsageBars serverId={s.id} /><ServerMetrics serverId={s.id} /><ServerFileChanges serverId={s.id} />
                     {!isLite && s.capabilities?.['platform.windows'] === 'available' && <WindowsActivity serverId={s.id} />}
                     <ServerHealth server={s} />
                     {s.capabilities?.['executor.nft'] === 'unavailable-monitor-only' && <div><span className="pill warn">Monitor-only: auto-block unavailable (no nftables)</span></div>}

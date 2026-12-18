@@ -31,8 +31,36 @@ public static partial class MonitorEndpoints
         var write = g.MapGroup("").AddEndpointFilter<ResponderFilter>();
 
         g.MapGet("/", async (KellaDbContext db, CancellationToken ct) =>
-            Results.Ok((await db.Monitors.AsNoTracking().OrderBy(m => m.Name).ToListAsync(ct))
-                .Select(m => ToDto(m, null))));
+        {
+            var monitors = await db.Monitors.AsNoTracking().OrderBy(m => m.Name).ToListAsync(ct);
+            // 30-day daily buckets for the uptime strip. Days with no retained
+            // checks report checks=0 so the UI can show "no data", never fake 100%.
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var since = new DateTimeOffset(today.AddDays(-29).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+            var checks = await db.MonitorChecks.AsNoTracking()
+                .Where(c => c.Ts >= since)
+                .Select(c => new { c.MonitorId, c.Ts, c.Ok }).ToListAsync(ct);
+            return Results.Ok(monitors.Select(m =>
+            {
+                var mine = checks.Where(c => c.MonitorId == m.Id).ToList();
+                var days = Enumerable.Range(0, 30).Select(offset =>
+                {
+                    var day = today.AddDays(offset - 29);
+                    var dayChecks = mine.Where(c => DateOnly.FromDateTime(c.Ts.UtcDateTime) == day).ToList();
+                    return new
+                    {
+                        date = day.ToString("yyyy-MM-dd"),
+                        checks = dayChecks.Count,
+                        failures = dayChecks.Count(c => !c.Ok),
+                        uptimePct = dayChecks.Count == 0 ? (double?)null
+                            : Math.Round(100d * dayChecks.Count(c => c.Ok) / dayChecks.Count, 2),
+                    };
+                }).ToList();
+                double? uptimePct = mine.Count == 0 ? null
+                    : Math.Round(100d * mine.Count(c => c.Ok) / mine.Count, 2);
+                return ToDto(m, null, uptimePct, days);
+            }));
+        });
 
         write.MapPost("/", async (MonitorInput input, KellaDbContext db, OrgContext org,
             PlanLimitService plans, CancellationToken ct) =>
@@ -274,7 +302,8 @@ public static partial class MonitorEndpoints
         }, null);
     }
 
-    private static object ToDto(UptimeMonitor m, string? pingToken) => new
+    private static object ToDto(UptimeMonitor m, string? pingToken,
+        double? uptimePct30d = null, object? days = null) => new
     {
         id = m.Id, name = m.Name, kind = m.Kind.ToString().ToLowerInvariant(),
         target = m.Target, port = m.Port, intervalSec = m.IntervalSec, graceSec = m.GraceSec,
@@ -288,6 +317,7 @@ public static partial class MonitorEndpoints
         keyword = m.Keyword, keywordMustContain = m.KeywordMustContain,
         responseTimeThresholdMs = m.ResponseTimeThresholdMs, pausedUntil = m.PausedUntil,
         pingUrl = pingToken is null ? null : $"/api/heartbeat/{pingToken}",
+        uptimePct30d, days,
     };
 
     private static void Audit(KellaDbContext db, Guid organizationId, string verb, Guid targetId) =>

@@ -23,15 +23,36 @@ public static class BlacklistEndpoints
                 .OrderBy(r => r.Ip).ToListAsync(ct);
             var checks = await db.IpReputationChecks.AsNoTracking()
                 .OrderByDescending(c => c.LastSeenAt).Take(200).ToListAsync(ct);
+            // Latest verdict per (IP, source) for the "x/y listed" score. The
+            // denominator is the sources we actually recorded a verdict from
+            // (currently Spamhaus + SpamCop; Spamhaus needs a DQS key, otherwise
+            // it reports not-configured and is never counted as clean).
+            var latestByIp = checks
+                .GroupBy(c => c.Ip)
+                .ToDictionary(g => g.Key, g => g
+                    .GroupBy(c => c.Source)
+                    .Select(s => s.OrderByDescending(c => c.LastSeenAt).First())
+                    .OrderBy(c => c.Source).ToList());
             var servers = await db.Servers.AsNoTracking()
                 .Select(s => new { s.Id, s.Name, s.PublicIp }).ToListAsync(ct);
             return Results.Ok(new
             {
                 servers = servers.Select(s => new { id = s.Id, name = s.Name, ip = s.PublicIp }),
-                reputations = reputations.Select(r => new
+                reputations = reputations.Select(r =>
                 {
-                    ip = r.Ip, listed = r.Listed, returnCode = r.ReturnCode,
-                    listedSince = r.ListedSince, lastChecked = r.LastChecked,
+                    var sources = latestByIp.GetValueOrDefault(r.Ip) ?? [];
+                    return new
+                    {
+                        ip = r.Ip, listed = r.Listed, returnCode = r.ReturnCode,
+                        listedSince = r.ListedSince, lastChecked = r.LastChecked,
+                        listedCount = sources.Count(s => s.Status == "listed"),
+                        sourceCount = sources.Count,
+                        sources = sources.Select(s => new
+                        {
+                            source = s.Source, status = s.Status,
+                            returnCode = s.ReturnCode, lastSeenAt = s.LastSeenAt,
+                        }),
+                    };
                 }),
                 history = checks.Select(c => new
                 {

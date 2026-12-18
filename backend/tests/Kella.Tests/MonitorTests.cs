@@ -177,4 +177,40 @@ public class MonitorTests(WebApplicationFactory<Program> factory)
             .FirstAsync(k => k.KeyHash == Kella.Infrastructure.Security.Tokens.Hash(key));
         Assert.Equal(1, stored.UsesLeft);
     }
+
+    [Fact]
+    public async Task Monitor_list_includes_30_day_buckets_and_uptime()
+    {
+        var orgId = await OrgIdAsync();
+        var monitorId = Guid.NewGuid();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            scope.ServiceProvider.GetRequiredService<OrgContext>().Set(orgId);
+            var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+            db.Monitors.Add(new UptimeMonitor
+            {
+                Id = monitorId, OrganizationId = orgId, Name = $"bucket-{monitorId:N}",
+                Kind = MonitorKind.Http, Target = "https://example.com", IntervalSec = 300,
+            });
+            var today = DateTimeOffset.UtcNow;
+            db.MonitorChecks.AddRange(
+                new MonitorCheck { OrganizationId = orgId, MonitorId = monitorId, Ts = today, Ok = true },
+                new MonitorCheck { OrganizationId = orgId, MonitorId = monitorId, Ts = today.AddMinutes(-5), Ok = false },
+                new MonitorCheck { OrganizationId = orgId, MonitorId = monitorId, Ts = today.AddDays(-2), Ok = true });
+            await db.SaveChangesAsync();
+        }
+        using var client = Client();
+        var list = await client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/monitors");
+        var mine = list.EnumerateArray().First(m => m.GetProperty("id").GetGuid() == monitorId);
+        Assert.Equal(66.67, mine.GetProperty("uptimePct30d").GetDouble());
+        var days = mine.GetProperty("days");
+        Assert.Equal(30, days.GetArrayLength());
+        var last = days[29];
+        Assert.Equal(2, last.GetProperty("checks").GetInt32());
+        Assert.Equal(1, last.GetProperty("failures").GetInt32());
+        Assert.Equal(50, last.GetProperty("uptimePct").GetDouble());
+        // A day with no retained checks reports no data, not fake 100%.
+        Assert.Equal(0, days[0].GetProperty("checks").GetInt32());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, days[0].GetProperty("uptimePct").ValueKind);
+    }
 }
