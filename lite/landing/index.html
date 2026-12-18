@@ -285,7 +285,7 @@ table.cmp{min-width:780px}
     <div class="trust">
       <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>29 Linux versions · Debian to CloudLinux</span>
       <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>9 alert channels</span>
-      <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>No card to start</span>
+      <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>No card to activate</span>
       <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>60-day refund</span>
     </div>
   </div>
@@ -440,7 +440,7 @@ table.cmp{min-width:780px}
   </div>
   <div class="terminal">
     <div class="term-bar"><span class="dot" style="background:#f26d6d"></span><span class="dot" style="background:#f5c04e"></span><span class="dot" style="background:#43c98a"></span><span style="margin-left:8px">web-01 — ssh</span><button class="copy-btn" id="copyBtn" type="button">Copy command</button></div>
-    <div class="term-body"><span class="prompt">$</span> <span id="installCmd">curl -fsSL https://&lt;lite-domain&gt;/install.sh | sudo sh -s -- --key YOUR_KEY</span><br><span class="dim">Downloading kella-agent… verifying signature… installing service…</span><br><span class="ok-t">✓ Enrolled.</span> <span class="dim">web-01 is now reporting to your dashboard.</span></div>
+    <div class="term-body"><span class="prompt">$</span> <span id="installCmd">curl -fsSL https://app.kella.example/install.sh | sudo sh -s -- --key YOUR_KEY</span><br><span class="dim">Downloading kella-agent… verifying signature… installing service…</span><br><span class="ok-t">✓ Enrolled.</span> <span class="dim">web-01 is now reporting to your dashboard.</span></div>
   </div>
 </div></section>
 <section class="section supported" id="supported"><div class="wrap">
@@ -567,7 +567,7 @@ table.cmp{min-width:780px}
 </div></footer>
 <script>
 // TODO(owner): point DEMO_URL at the real demo once the Lite domain is final.
-var DEMO_URL = 'https://app.<lite-domain>/demo';
+var DEMO_URL = '#demo'; // TODO(owner): real demo URL once domain is final
 document.querySelectorAll('.demo-link').forEach(function(a){a.href=DEMO_URL;});
 function showDemoTab(name){
   document.querySelectorAll('[data-demo-panel]').forEach(function(p){

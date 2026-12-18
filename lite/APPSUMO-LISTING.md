@@ -1,6 +1,6 @@
-# AppSumo listing copy — draft (owner finalizes name/domain/price)
+# AppSumo listing copy — draft (domain/support email to finalize)
 
-**Name:** Kella Lite (pending owner decision)
+**Name:** Kella Lite
 **Headline:** fail2ban + monitoring — SSH attacks blocked automatically on
 every Linux server, downtime alerts in seconds.
 **For:** Freelancers, agencies and small hosting teams running 2–25 VPS
