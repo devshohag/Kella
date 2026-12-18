@@ -25,9 +25,9 @@ public sealed class PlanLimitService(KellaDbContext db, IConfiguration config)
     {
         var (servers, monitors, interval, retention, members, webGuard, whiteLabel) = tier switch
         {
-            3 => (25, 100, 60, 90, 10, true, true),
-            2 => (10, 30, 60, 30, 3, true, false),
-            _ => (3, 10, 300, 14, 1, false, false),
+            3 => (25, 200, 60, 180, 25, true, true),
+            2 => (10, 75, 60, 90, 5, true, false),
+            _ => (3, 30, 60, 30, 2, false, false),
         };
         int Cfg(string name, int fallback) =>
             config.GetValue($"Kella:Lite:Tiers:{tier}:{name}", fallback);

@@ -239,6 +239,7 @@ export function Servers() {
                     {!isLite && s.capabilities?.['platform.windows'] === 'available' && <WindowsActivity serverId={s.id} />}
                     <ServerHealth server={s} />
                     {s.capabilities?.['executor.nft'] === 'unavailable-monitor-only' && <div><span className="pill warn">Monitor-only: auto-block unavailable (no nftables)</span></div>}
+                    {(s.capabilities?.['executor.nft'] === 'needs-configuration' || s.capabilities?.['executor.nft'] === 'permission-denied') && <div><span className="pill crit">Auto-block NOT active ({s.capabilities['executor.nft'].replaceAll('-', ' ')}) — check agent config</span></div>}
                     <Link to={`/incidents?serverId=${encodeURIComponent(s.id)}`}>View incidents</Link></td>
                   <td>{s.detected.map((d) => <span key={d} className="chip">{d}</span>)}
                     {s.capabilities && Object.keys(s.capabilities).length > 0 && <details>

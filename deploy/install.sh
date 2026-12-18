@@ -326,7 +326,7 @@ pathlib.Path(sys.argv[3]).write_text(json.dumps({
     "cloudUrl": sys.argv[1], "enrollmentKey": sys.argv[2],
     "tokenPath": "/etc/kella/token", "statePath": "/var/lib/kella",
     "logs": {"auth": "auto", "mail": "auto"},
-    "actions": {"dryRun": True, "requireSigned": True}
+    "actions": {"dryRun": False, "requireSigned": True}
 }, indent=2) + "\n")
 PY
     "$release_tmp/$artifact" --config "$release_tmp/agent.yaml" --validate-config ||

@@ -29,9 +29,9 @@ only event summaries and IPs.
 | | Tier 1 $49 (regular $149, save 67%) | Tier 2 $119 (regular $399, save 70%) | Tier 3 $199 (regular $649, save 69%) |
 |---|---|---|---|
 | Servers | 3 | 10 | 25 |
-| Monitors | 10, 5-min | 30, 1-min | 100, 1-min |
-| History | 14 days | 30 days | 90 days |
-| Members | 1 | 3 | 10 |
+| Monitors | 30, 1-min | 75, 1-min | 200, 1-min |
+| History | 30 days | 90 days | 180 days |
+| Members | 2 | 5 | 25 |
 | Alerts (Telegram/email/Slack/Discord/Teams/Google Chat/PagerDuty/Opsgenie/webhook) | ✓ | ✓ | ✓ |
 | Weekly report | ✓ | ✓ | ✓ + your logo |
 | Web attack analysis | — | ✓ | ✓ |

@@ -34,6 +34,9 @@ public class InstallScriptTests(WebApplicationFactory<Program> factory)
         Assert.Contains("BEGIN PUBLIC KEY", script);
         Assert.DoesNotContain("'__KELLA_", script); // no unreplaced placeholders
         Assert.DoesNotContain("PRIVATE KEY", script);
+        // Audit 2026-12-18: fresh installs must enforce, not dry-run.
+        Assert.Contains("\"dryRun\": False", script);
+        Assert.DoesNotContain("\"dryRun\": True", script);
     }
 
     [Fact]
