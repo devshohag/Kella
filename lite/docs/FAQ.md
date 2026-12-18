@@ -1,8 +1,14 @@
 # Kella Lite — FAQ
 
-**Which operating systems?** Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10 (Linux agents
-only in Lite). Windows, mail, voice and Kubernetes guarding are part of
-full Kella. Lite does include read-only Docker container-down alerts and
+**Which operating systems?** Debian 11/12/13, Ubuntu 20.04/22.04/24.04, AlmaLinux/Rocky/RHEL/Oracle/CloudLinux 8/9/10, CentOS Stream 9/10, Fedora 40/41/42, Amazon Linux 2023, openSUSE Leap 15.6/16 and Raspberry Pi OS (arm64) (Linux agents
+only in Lite; amd64/arm64, systemd required). End-of-life CentOS 7,
+CloudLinux 7 and Amazon Linux 2 install best-effort: monitoring and alerts
+work, and if nftables is unavailable the server runs monitor-only
+(automatic IP blocking unavailable, shown in the dashboard) instead of
+failing to install — please still plan an OS upgrade, those releases get
+no security updates. Not supported: Alpine (no systemd), Arch (rolling
+release), FreeBSD (not Linux). Windows, mail, voice and Kubernetes
+guarding are part of full Kella. Lite does include read-only Docker container-down alerts and
 failed systemd service alerts on your Linux servers.
 
 **Do Docker container alerts need setup?** No. If Docker is installed, the

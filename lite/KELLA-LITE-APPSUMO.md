@@ -50,7 +50,7 @@
 
 | # | Feature | Kella-র কোথায় আছে |
 |---|---|---|
-| F1 | এক কমান্ডে Linux agent বসানো (Ubuntu/Debian) | `deploy/install.sh`, SPEC §8.1–8.2 |
+| F1 | এক কমান্ডে Linux agent বসানো (Debian/Ubuntu/Alma/Rocky/RHEL/Oracle/CloudLinux/CentOS Stream/Fedora/Amazon Linux/openSUSE/Raspberry Pi OS; EOL CentOS 7/CloudLinux 7/AL2 best-effort monitor-only) | `deploy/install.sh`, SPEC §8.1–8.2 |
 | F2 | SSH brute-force নিজে ব্লক (nftables, ২৪ ঘণ্টা), allowlist | rule `ssh.bruteforce`, actuator `block_ip`, SPEC §8.5, §9 |
 | F3 | সার্ভার বন্ধ / সার্ভিস বন্ধ / CPU-RAM-ডিস্ক বেশি হলে alert | rules `server.down`, `server.service_down`, `server.*_high` |
 | F4 | গুরুত্বপূর্ণ ফাইল বদলালে খবর (file integrity) | `ServerFileChanges` পাতা, Phase 2 |
@@ -230,7 +230,7 @@ plan_limits(organization_id PK, edition text, servers int, monitors int, monitor
 | বিকল্প যার বদলে | uptime tool + fail2ban + server monitor আলাদা আলাদা |
 | স্ক্রিনশট | Overview, Incidents (একটা ব্লক করা আক্রমণ), Servers, Uptime, Telegram alert, সাপ্তাহিক রিপোর্ট ইমেইল |
 | ভিডিও (২ মিনিট) | কমান্ড পেস্ট → ৩০ সেকেন্ডে সার্ভার দেখা যায় → নকল আক্রমণ → ব্লক → ফোনে Telegram → ব্লক তোলা |
-| FAQ | কোন OS? (Ubuntu 22/24, Debian 12) · Windows? (না, মূল Kella-তে) · আমার ডেটা কী নেন? · agent কত RAM নেয়? · ব্লক ভুল হলে? (allowlist, এক ট্যাপে তোলা) · tier বদলানো? (AppSumo-তে upgrade) |
+| FAQ | কোন OS? (উপরের matrix; Alpine/Arch/FreeBSD না) · Windows? (না, মূল Kella-তে) · আমার ডেটা কী নেন? · agent কত RAM নেয়? · ব্লক ভুল হলে? (allowlist, এক ট্যাপে তোলা) · tier বদলানো? (AppSumo-তে upgrade) |
 | সাপোর্ট | ইমেইল (owner ঠিক করবেন) + AppSumo প্রশ্নোত্তর পাতা — launch-এর ৬০ দিন রোজ উত্তর দিতে হবে |
 
 ---

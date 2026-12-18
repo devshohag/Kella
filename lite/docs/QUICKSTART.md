@@ -7,13 +7,19 @@ controls that can block IPs on your servers.
 
 ## 2. Install the agent (one command)
 In the dashboard, **Servers → Create install command**, then run the command
-it shows you on your server as root (Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10; amd64/arm64):
+it shows you on your server as root (Debian 11/12/13, Ubuntu 20.04/22.04/24.04, AlmaLinux/Rocky/RHEL/Oracle/CloudLinux 8/9/10, CentOS Stream 9/10, Fedora 40/41/42, Amazon Linux 2023, openSUSE Leap 15.6/16 and Raspberry Pi OS (arm64); amd64/arm64):
 
 ```bash
 curl -fsSL https://<lite-domain>/install.sh | sudo sh -s -- --key <your-enrollment-key>
 ```
 
-That is the whole install. The installer checks your OS (Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10;
+On CloudLinux (cPanel hosting) the agent runs as root outside
+CageFS/LVE and does not modify customer cages. On end-of-life CentOS 7,
+CloudLinux 7 or Amazon Linux 2 the installer warns loudly and continues
+best-effort; without nftables the server is monitor-only (alerts work,
+auto-block unavailable) rather than failing.
+
+That is the whole install. The installer checks your OS (Debian 11/12/13, Ubuntu 20.04/22.04/24.04, AlmaLinux/Rocky/RHEL/Oracle/CloudLinux 8/9/10, CentOS Stream 9/10, Fedora 40/41/42, Amazon Linux 2023, openSUSE Leap 15.6/16 and Raspberry Pi OS (arm64);
 amd64/arm64), installs any missing prerequisites with apt/dnf, downloads the signed agent release, verifies its
 signature before installing anything, enrolls the server, and starts the
 `kella-agent` systemd service. Your server appears in the dashboard within a

@@ -19,3 +19,17 @@ func TestParseDnfCount(t *testing.T) {
 		t.Errorf("empty count = %d, want 0", got)
 	}
 }
+
+func TestParseZypperCount(t *testing.T) {
+	updates := "Loading repository data...\nReading installed packages...\n\nS | Repository | Name | Current Version | Available Version | Arch\n--+------------+------+-----------------+-------------------+-------\nv | Main Update Repository | openssl | 3.1.4 | 3.1.5 | x86_64\nv | Main Update Repository | curl | 8.6.0 | 8.7.1 | x86_64\n"
+	if got := parseZypperCount(updates); got != 2 {
+		t.Errorf("updates = %d, want 2", got)
+	}
+	patches := "Repository | Name | Category | Severity | Interactive | Status | Summary\n-----------+------+----------+----------+-------------+--------+--------\nMain Update Repository | openSUSE-2026-1 | security | important | --- | needed | Security update for openssl\nMain Update Repository | openSUSE-2026-2 | security | moderate | --- | needed | Security update for curl\nMain Update Repository | openSUSE-2026-3 | security | low | --- | not needed | Already applied\n"
+	if got := parseZypperPatchCount(patches); got != 2 {
+		t.Errorf("patches = %d, want 2", got)
+	}
+	if got := parseZypperCount(""); got != 0 {
+		t.Errorf("empty = %d, want 0", got)
+	}
+}

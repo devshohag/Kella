@@ -75,21 +75,41 @@ if [ -r "$os_release" ]; then
     os_like=$(sed -n 's/^ID_LIKE=//p' "$os_release" | tr -d '"')
 fi
 os_major=${os_version%%.*}
-family=''
+# legacy=1: end-of-life distros still common on hosting servers (CentOS 7,
+# CloudLinux 7, Amazon Linux 2). They install best-effort: if nftables is
+# unavailable the agent runs monitor-only (alerts work, auto-block reports
+# unavailable) instead of failing the install.
+family='' legacy=0
 case "$os_id" in
-    debian) case "$os_major" in 11|12|13) family=debian ;; esac ;;
+    debian|raspbian) case "$os_major" in 11|12|13) family=debian ;; esac ;;
     ubuntu) case "$os_version" in 20.04|22.04|24.04) family=debian ;; esac ;;
-    almalinux|rocky|rhel|centos) case "$os_major" in 8|9|10) family=rhel ;; esac ;;
+    almalinux|rocky|rhel|ol|cloudlinux) case "$os_major" in 8|9|10) family=rhel ;; esac ;;
+    centos) case "$os_major" in 8|9|10) family=rhel ;; esac ;;
+    fedora) case "$os_major" in 40|41|42) family=rhel ;; esac ;;
+    amzn) case "$os_major" in 2023) family=rhel ;; esac ;;
+    opensuse-leap) case "$os_version" in 15.6|16.0|16) family=suse ;; esac ;;
     *)
         case " $os_like " in
             *' debian '*) family=debian ;;
+            *' suse '*) family=suse ;;
             *' rhel '*|*' fedora '*) family=rhel ;;
         esac ;;
 esac
+# Legacy EOL releases: explicit IDs only, never via ID_LIKE guessing.
+case "$os_id $os_major" in
+    'centos 7'|'cloudlinux 7'|'amzn 2') family=rhel legacy=1 ;;
+esac
+supported='Debian 11/12/13, Ubuntu 20.04/22.04/24.04, AlmaLinux/Rocky/RHEL/Oracle/CloudLinux 8/9/10, CentOS Stream 9/10, Fedora 40/41/42, Amazon Linux 2023, openSUSE Leap 15.6/16 and Raspberry Pi OS (Debian-based, arm64); best-effort monitor-only on EOL CentOS 7/CloudLinux 7/Amazon Linux 2 (amd64/arm64, systemd required)'
 if [ -z "$family" ]; then
-    fail "Unsupported operating system '${os_id:-unknown} ${os_version}'. Kella supports Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10 (amd64/arm64, systemd required)."
+    fail "Unsupported operating system '${os_id:-unknown} ${os_version}'. Kella supports $supported. Not supported: Alpine (no systemd), Arch, FreeBSD, Windows (full Kella)."
 fi
 step "Detected $os_id $os_version ($family family)"
+if [ "$legacy" = 1 ]; then
+    echo "Warning: $os_id $os_version is end-of-life and no longer receives security updates. Kella will install best-effort; if nftables is unavailable the agent runs in monitor-only mode (alerts work, automatic IP blocking is unavailable). Please plan an OS upgrade." >&2
+fi
+if [ "$os_id" = cloudlinux ] && [ -d /usr/share/cagefs ]; then
+    step "CloudLinux CageFS detected; the agent runs as root outside CageFS/LVE, customer cages are not modified."
+fi
 
 case "$(uname -m)" in
     x86_64) artifact=kella-agent-linux-amd64 ;;
@@ -97,7 +117,7 @@ case "$(uname -m)" in
     *) fail "Unsupported CPU architecture '$(uname -m)'. Kella supports amd64 and arm64." ;;
 esac
 
-if [ "$operation" != verify-only ] && [ -z "$prefix" ]; then
+if [ "$operation" != verify-only ] && [ -z "$prefix" ] && [ "${KELLA_INSTALLER_PREFLIGHT_ONLY:-}" != 1 ]; then
     command -v systemctl >/dev/null 2>&1 || fail "systemd is required (systemctl not found)."
     [ -d /run/systemd/system ] || fail "systemd does not appear to be running on this server."
 fi
@@ -121,7 +141,7 @@ done
 if [ -n "$release_url" ] && ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
     missing="$missing curl"
 fi
-if [ -n "$missing" ]; then
+if [ -n "$missing" ] && [ "${KELLA_INSTALLER_PREFLIGHT_ONLY:-}" != 1 ]; then
     # Map tool names to package names per family.
     packages='ca-certificates'
     for tool in $missing; do
@@ -130,29 +150,61 @@ if [ -n "$missing" ]; then
             *) packages="$packages $tool" ;;
         esac
     done
-    if [ "$(id -u)" -ne 0 ]; then
+    install_failed=0
+    if [ "$(id -u)" -ne 0 ] && [ -z "$prefix" ]; then
         fail "Missing required tools:$missing. Re-run as root so they can be installed."
     elif [ "$family" = debian ] && command -v apt-get >/dev/null 2>&1; then
         step "Installing required packages:$packages"
         DEBIAN_FRONTEND=noninteractive apt-get update -qq &&
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $packages ||
-            fail "Could not install required packages:$packages. Install them manually and re-run."
+            install_failed=1
+    elif [ "$family" = suse ] && command -v zypper >/dev/null 2>&1; then
+        step "Installing required packages:$packages"
+        zypper --non-interactive --quiet install -y $packages ||
+            install_failed=1
     elif [ "$family" = rhel ] && command -v dnf >/dev/null 2>&1; then
         step "Installing required packages:$packages"
         dnf install -y -q $packages ||
-            fail "Could not install required packages:$packages. Install them manually and re-run."
+            install_failed=1
     elif [ "$family" = rhel ] && command -v yum >/dev/null 2>&1; then
         step "Installing required packages:$packages"
         yum install -y -q $packages ||
-            fail "Could not install required packages:$packages. Install them manually and re-run."
+            install_failed=1
     else
-        fail "Missing required tools:$missing and no supported package manager found."
+        install_failed=1
+    fi
+    if [ "$install_failed" = 1 ]; then
+        # Legacy EOL repos are often gone (CentOS 7 vault etc.). If only
+        # nftables is missing we can still install monitor-only; missing
+        # openssl/python3 means we cannot verify the signed release.
+        still_missing=''
+        for tool in openssl python3; do
+            command -v "$tool" >/dev/null 2>&1 || still_missing="$still_missing $tool"
+        done
+        if [ "$legacy" = 1 ] && [ -z "$still_missing" ]; then
+            echo "Warning: could not install packages:$packages (EOL repositories?). Continuing best-effort." >&2
+        else
+            fail "Could not install required packages:$packages. Install them manually and re-run."
+        fi
+    fi
+fi
+
+# Monitor-only degradation: no nftables -> alerts/monitoring work, automatic
+# IP blocking reports unavailable (agent capability executor.nft). Only
+# acceptable on legacy EOL distros; modern distros must have nftables.
+monitor_only=0
+if [ "$operation" != verify-only ] && ! command -v nft >/dev/null 2>&1; then
+    if [ "$legacy" = 1 ]; then
+        monitor_only=1
+        echo "Warning: nftables (nft) is not available on $os_id $os_version. Installing in monitor-only mode: monitoring and alerts will work, automatic IP blocking will be unavailable until nftables is installed." >&2
+    elif [ "${KELLA_INSTALLER_PREFLIGHT_ONLY:-}" != 1 ]; then
+        fail "nftables (nft) is required for automatic IP blocking and could not be installed."
     fi
 fi
 
 # Test hook: stop after preflight (used by deploy/fixtures/test-installer-os.sh).
 if [ "${KELLA_INSTALLER_PREFLIGHT_ONLY:-}" = 1 ]; then
-    echo "preflight ok: family=$family os=$os_id version=$os_version arch=$artifact"
+    echo "preflight ok: family=$family os=$os_id version=$os_version arch=$artifact legacy=$legacy monitor_only=$monitor_only"
     exit 0
 fi
 
@@ -361,3 +413,6 @@ case "$cloud" in
     https://*) echo "Your server should appear in the dashboard within a minute: $cloud/servers" ;;
     *) echo "Your server should appear in the dashboard within a minute." ;;
 esac
+if [ "$monitor_only" = 1 ]; then
+    echo "Note: this server is in monitor-only mode (no nftables): alerts work, automatic IP blocking is unavailable. The dashboard shows this as the executor.nft capability."
+fi

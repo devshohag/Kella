@@ -33,7 +33,7 @@ only event summaries and IPs.
 | Maintenance windows + alert reminders | ✓ | ✓ | ✓ |
 
 ## FAQ answers
-- **OS?** Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10. Windows/mail/voice/Kubernetes are
+- **OS?** Debian 11/12/13, Ubuntu 20.04/22.04/24.04, AlmaLinux/Rocky/RHEL/Oracle/CloudLinux 8/9/10, CentOS Stream 9/10, Fedora 40/41/42, Amazon Linux 2023, openSUSE Leap 15.6/16 and Raspberry Pi OS (arm64). Windows/mail/voice/Kubernetes are
   in full Kella (monthly).
 - **Card needed to activate?** No.
 - **Wrong block?** One-tap unblock; allowlisted IPs are never blocked.

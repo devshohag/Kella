@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kella — Protect every Linux server in one command</title>
-<meta name="description" content="SSH brute-force auto-block, uptime and status pages, SSL/domain and IP blacklist checks, instant alerts. One-command install for Ubuntu and Debian servers.">
+<meta name="description" content="SSH brute-force auto-block, uptime and status pages, SSL/domain and IP blacklist checks, instant alerts. One-command install for Debian, Ubuntu, AlmaLinux, CloudLinux, RHEL, Fedora, Amazon Linux and openSUSE servers.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Kella — Protect every Linux server in one command">
 <meta property="og:description" content="Attacks blocked automatically, downtime alerts in seconds. Built for freelancers, agencies and small hosting teams.">
@@ -218,7 +218,7 @@ footer{background:var(--rail-2);color:var(--rail-ink);border-top:1px solid rgb(2
     <p class="sub">Attacks blocked automatically, downtime alerts in seconds. Built for freelancers, agencies and small hosting teams running 2–25 VPS without a security person.</p>
     <div class="hero-ctas"><a class="btn btn-primary btn-lg" href="#pricing">Get Kella on AppSumo</a><a class="btn btn-ghost btn-lg demo-link" href="#">▶ Live demo</a></div>
     <div class="trust">
-      <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Ubuntu &amp; Debian</span>
+      <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>Debian · Ubuntu · Alma · CloudLinux · RHEL · Fedora · Amazon Linux · openSUSE</span>
       <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>5-minute install</span>
       <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>No card to start</span>
       <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>60-day refund</span>
@@ -336,7 +336,7 @@ footer{background:var(--rail-2);color:var(--rail-ink);border-top:1px solid rgb(2
 <section class="section" id="how"><div class="wrap">
   <div class="section-head"><p class="eyebrow">How it works</p><h2>Guarded before your coffee cools</h2><p>No config files to babysit. One small agent, signed commands, and events that queue safely if the network drops.</p></div>
   <div class="steps">
-    <div class="step"><div class="step-num">1</div><h3>Run one command</h3><p>Paste the install command on any Ubuntu or Debian server. The agent enrolls itself with your key.</p></div>
+    <div class="step"><div class="step-num">1</div><h3>Run one command</h3><p>Paste the install command on any supported Linux server — Debian, Ubuntu, AlmaLinux, CloudLinux, RHEL, Fedora, Amazon Linux or openSUSE. The agent enrolls itself with your key.</p></div>
     <div class="step"><div class="step-num">2</div><h3>Server appears</h3><p>Within a minute it shows in your dashboard — health, logins, services and monitors ready to configure.</p></div>
     <div class="step"><div class="step-num">3</div><h3>Kella stands guard</h3><p>Attacks are blocked automatically and alerts reach you in seconds, wherever you already work.</p></div>
   </div>
@@ -379,7 +379,7 @@ footer{background:var(--rail-2);color:var(--rail-ink);border-top:1px solid rgb(2
 <section class="section" id="faq"><div class="wrap">
   <div class="section-head"><p class="eyebrow">FAQ</p><h2>Questions, answered straight</h2></div>
   <div class="faq-list">
-    <details><summary>Which systems does Kella support?</summary><div class="a"><p>Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10 (amd64/arm64). Windows, mail, voice and Kubernetes guarding live in full Kella, our monthly product for larger infrastructure.</p></div></details>
+    <details><summary>Which systems does Kella support?</summary><div class="a"><p>Debian 11/12/13, Ubuntu 20.04/22.04/24.04, AlmaLinux/Rocky/RHEL/Oracle/CloudLinux 8/9/10, CentOS Stream 9/10, Fedora 40/41/42, Amazon Linux 2023, openSUSE Leap 15.6/16 and Raspberry Pi OS (amd64/arm64, systemd required). End-of-life CentOS 7/CloudLinux 7/Amazon Linux 2 install best-effort, monitor-only if nftables is unavailable. Not supported: Alpine, Arch, FreeBSD. Windows, mail, voice and Kubernetes guarding live in full Kella, our monthly product for larger infrastructure.</p></div></details>
     <details><summary>What data leaves my server?</summary><div class="a"><p>Event summaries and IPs only — for example “12 failed SSH logins from 203.0.113.9”. Raw logs and file contents never leave your server, and every command Kella sends is signed.</p></div></details>
     <details><summary>What if Kella blocks the wrong person?</summary><div class="a"><p>Unblock in one tap from the alert or dashboard. IPs you allowlist are never blocked, so your own office or home connection stays safe.</p></div></details>
     <details><summary>How heavy is the agent?</summary><div class="a"><p>One small Go binary with a tiny memory footprint. Events queue on disk during network drops and sync when the connection returns — nothing is lost.</p></div></details>

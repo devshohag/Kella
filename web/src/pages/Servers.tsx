@@ -203,7 +203,7 @@ export function Servers() {
         {enrollment.error && <div className="error">Could not check enrollment: {enrollment.error.message}</div>}
         {key ? (
           <div className={styles.installBlock}>
-            <p className="cap">Run this one command on your server (Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10). It downloads the signed agent, verifies it, enrolls the server and starts the service.</p>
+            <p className="cap">Run this one command on your server (Debian 11/12/13, Ubuntu 20.04/22.04/24.04, AlmaLinux/Rocky/RHEL/Oracle/CloudLinux 8/9/10, CentOS Stream 9/10, Fedora 40/41/42, Amazon Linux 2023, openSUSE Leap 15.6/16 and Raspberry Pi OS (arm64)). It downloads the signed agent, verifies it, enrolls the server and starts the service.</p>
             <div className={styles.installCmd}>
               <code className="mono">{installValue}</code>
               <button className="btn" onClick={() => { if (installValue) void navigator.clipboard.writeText(installValue).then(() => setCopied(true)) }}>
@@ -238,6 +238,7 @@ export function Servers() {
                     <ServerMetrics serverId={s.id} /><ServerFileChanges serverId={s.id} />
                     {!isLite && s.capabilities?.['platform.windows'] === 'available' && <WindowsActivity serverId={s.id} />}
                     <ServerHealth server={s} />
+                    {s.capabilities?.['executor.nft'] === 'unavailable-monitor-only' && <div><span className="pill warn">Monitor-only: auto-block unavailable (no nftables)</span></div>}
                     <Link to={`/incidents?serverId=${encodeURIComponent(s.id)}`}>View incidents</Link></td>
                   <td>{s.detected.map((d) => <span key={d} className="chip">{d}</span>)}
                     {s.capabilities && Object.keys(s.capabilities).length > 0 && <details>

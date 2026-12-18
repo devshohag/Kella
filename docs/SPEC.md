@@ -206,17 +206,27 @@ ROADMAP 1.4 adds a compatible schema/platform/received-time envelope and persist
 ```
 curl -fsSL https://<lite-domain>/install.sh | sudo sh -s -- --key <enrollment-key>
 ```
-Supported: Debian 11/12/13, Ubuntu 20.04/22.04/24.04 and AlmaLinux/Rocky/RHEL 8/9/10 (amd64/arm64, systemd required).
+Supported: Debian 11/12/13, Ubuntu 20.04/22.04/24.04, AlmaLinux/Rocky/RHEL/Oracle/CloudLinux 8/9/10, CentOS Stream 9/10, Fedora 40/41/42, Amazon Linux 2023, openSUSE Leap 15.6/16 and Raspberry Pi OS (arm64) (amd64/arm64, systemd required).
 The central API serves `/install.sh` with the cloud URL, signed-release URL and
 pinned release public key baked in (the enrollment key is never baked in).
 `install.sh` preflight-checks OS/arch/systemd, installs prerequisites with
-apt/dnf/yum, downloads the signed release bundle for the arch, verifies its
+apt/dnf/yum/zypper, downloads the signed release bundle for the arch, verifies its
 signature and checksums before installing, writes `/etc/kella/agent.yaml`,
 installs `kella-agent.service` and starts it. Re-running upgrades/repairs with
 rollback on a failed start; `--diagnostics` and `--uninstall` work the same
 way. SELinux stays enforcing (files are relabeled with `restorecon`); the
 agent's own `inet kella` nftables table coexists with firewalld and never
-flushes other rules.
+flushes other rules. Prerequisites install via apt/dnf/yum/zypper by distro
+family; auth log auto-detection covers `/var/log/auth.log`,
+`/var/log/secure` and `/var/log/messages` with journald fallback
+(openSUSE/Amazon Linux 2023 defaults); security-update counts come from
+apt-check, dnf/yum `--cacheonly` or zypper `--no-refresh` local metadata.
+CloudLinux: agent runs as root outside CageFS/LVE. Legacy EOL CentOS 7 /
+CloudLinux 7 / Amazon Linux 2 install best-effort with a loud warning; if
+nftables is unavailable the agent is monitor-only and reports capability
+`executor.nft=unavailable-monitor-only` (dashboard pill) instead of
+failing. Not supported: Alpine (no systemd), Arch, FreeBSD, Windows in
+Lite.
 
 ### 8.2 Enrollment
 1. Agent calls `POST /api/agent/enroll` with enrollment key + host facts.
