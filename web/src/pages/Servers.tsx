@@ -49,44 +49,59 @@ function ServerDiagnostics({ server, edition }: { server: ServerListItem; editio
   </details>
 }
 
-function ServerHealth({ server }: { server: ServerListItem }) {
+function parseJson<T>(raw: string | null | undefined, fallback: T): T {
+  try { return JSON.parse(raw ?? '') as T } catch { return fallback }
+}
+
+function autoBlockPill(server: ServerListItem) {
+  const nft = server.capabilities?.['executor.nft']
+  if (nft === 'unavailable-monitor-only') return <span className="pill warn" title="Monitoring and alerts work, but attacking IPs cannot be blocked automatically (nftables unavailable)">Monitor-only — no auto-block</span>
+  if (nft === 'needs-configuration' || nft === 'permission-denied')
+    return <span className="pill crit" title={`Auto-block is not active (${nft.replaceAll('-', ' ')}). Check the agent config.`}>Auto-block off</span>
+  if (nft === 'available') return <span className="pill ok" title="Attacking IPs are blocked automatically on this server">Auto-block on</span>
+  return null
+}
+
+function HealthPills({ server }: { server: ServerListItem }) {
+  const containers = parseJson<ContainerRow[]>(server.containersJson, [])
+  const exposures = parseJson<CveExposure[]>(server.cveExposuresJson, [])
+  const down = containers.filter(c => c.state !== 'running')
+  const [now] = useState(() => Date.now())
+  const paused = server.pausedUntil && new Date(server.pausedUntil).getTime() > now
+  return (
+    <div className={styles.pillStack}>
+      {server.servicesCheckedAt && (server.failedServices?.length
+        ? <span className="pill crit" title={`These services have crashed or failed to start: ${server.failedServices.join(', ')}`}>{server.failedServices.length} failed service{server.failedServices.length > 1 ? 's' : ''}</span>
+        : <span className="pill ok" title="No crashed or failed services on this server">Services OK</span>)}
+      {(server.softwareCheckedAt || exposures.length > 0) && (exposures.length
+        ? <span className="pill crit" title="Installed software matches vulnerabilities that are known to be exploited — update the listed packages">{exposures.length} known-exploited CVE{exposures.length > 1 ? 's' : ''}</span>
+        : <span className="pill ok" title="Installed software was checked against the CISA known-exploited list — nothing matched">No known-exploited CVEs</span>)}
+      {autoBlockPill(server)}
+      {server.containersCheckedAt && containers.length > 0 && (down.length
+        ? <span className="pill crit" title={`These Docker containers are not running: ${down.map(c => `${c.name} (${c.state})`).join(', ')}`}>{down.length} container{down.length > 1 ? 's' : ''} down</span>
+        : <span className="pill ok" title="All Docker containers on this server are running">{containers.length} containers running</span>)}
+      {paused && <span className="pill warn" title="Alerts for this server are paused during maintenance">Maintenance — alerts paused</span>}
+    </div>
+  )
+}
+
+function MaintenanceButton({ server }: { server: ServerListItem }) {
   const queryClient = useQueryClient()
   const pause = useMutation({
     mutationFn: (minutes: number) => api.pauseServer(server.id, minutes),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['servers'] }),
   })
-  let containers: ContainerRow[] = []
-  try { containers = JSON.parse(server.containersJson ?? '[]') as ContainerRow[] } catch { containers = [] }
   const [now] = useState(() => Date.now())
   const paused = server.pausedUntil && new Date(server.pausedUntil).getTime() > now
   return (
-    <div style={{ marginTop: 8 }}>
-      {server.servicesCheckedAt && (
-        <div className="cap">
-          Services: {server.failedServices?.length
-            ? <span className="pill crit">failed: {server.failedServices.join(', ')}</span>
-            : <span className="pill ok">no failed services</span>}
-        </div>
-      )}
-      <ServerCveWatch server={server} />
-      {server.containersCheckedAt && containers.length > 0 && (
-        <div className="cap" style={{ marginTop: 4 }}>
-          Containers: {containers.map(c => (
-            <span key={c.name} className={`pill ${c.state === 'running' ? 'ok' : 'crit'}`}
-              title={`${c.image} · restarts ${c.restarts}`} style={{ marginRight: 4 }}>
-              {c.name} · {c.state}
-            </span>
-          ))}
-        </div>
-      )}
-      <div style={{ marginTop: 6 }}>
-        {paused
-          ? <><span className="pill warn">maintenance until {new Date(server.pausedUntil!).toLocaleString()}</span>{' '}
-            <button className="btn" disabled={pause.isPending} onClick={() => pause.mutate(0)}>End maintenance</button></>
-          : <button className="btn" disabled={pause.isPending} onClick={() => pause.mutate(60)}>Maintenance 1h</button>}
-        {pause.error && <p role="alert">{pause.error.message}</p>}
-      </div>
-    </div>
+    <>
+      <button className="btn" disabled={pause.isPending}
+        title={paused ? `Alerts are paused until ${new Date(server.pausedUntil!).toLocaleString()}. Click to resume alerts now.` : 'Planned work? Pause alerts for this server for 1 hour so you are not spammed.'}
+        onClick={() => pause.mutate(paused ? 0 : 60)}>
+        {paused ? 'End maintenance' : 'Maintenance 1h'}
+      </button>
+      {pause.error && <span role="alert" className={styles.actionError}>{pause.error.message}</span>}
+    </>
   )
 }
 
@@ -95,35 +110,53 @@ const softwareLabels: Record<string, string> = {
   postgresql: 'PostgreSQL', docker: 'Docker', openssl: 'OpenSSL', kernel: 'Linux kernel',
 }
 
-function ServerCveWatch({ server }: { server: ServerListItem }) {
-  let software: SoftwarePackage[] = []
-  let exposures: CveExposure[] = []
-  try { software = JSON.parse(server.softwareJson ?? '[]') as SoftwarePackage[] } catch { software = [] }
-  try { exposures = JSON.parse(server.cveExposuresJson ?? '[]') as CveExposure[] } catch { exposures = [] }
+function ServerCveDetail({ server }: { server: ServerListItem }) {
+  const software = parseJson<SoftwarePackage[]>(server.softwareJson, [])
+  const exposures = parseJson<CveExposure[]>(server.cveExposuresJson, [])
   if (!server.softwareCheckedAt && exposures.length === 0) return null
   return (
-    <div className="cap" style={{ marginTop: 4 }}>
-      <div>
-        CVE Watch:{' '}
-        {exposures.length === 0
-          ? <span className="pill ok">no known-exploited matches</span>
-          : <span className="pill crit">{exposures.length} known-exploited match{exposures.length > 1 ? 'es' : ''}</span>}
-        {server.cveCheckedAt && <span> · checked {timeAgo(server.cveCheckedAt)}</span>}
+    <div className={styles.detailBlock}>
+      <h3 title="Installed software matched against the CISA list of vulnerabilities known to be exploited">CVE Watch — known-exploited vulnerabilities{server.cveCheckedAt && <span className={styles.detailMeta}>checked {timeAgo(server.cveCheckedAt)}</span>}</h3>
+      {exposures.length === 0
+        ? <p className={styles.detailOk}>No known-exploited matches in the installed software.</p>
+        : <ul className={styles.cveList}>
+            {exposures.map(e => (
+              <li key={e.cveId} className={e.confidence === 'version' || e.ransomware ? styles.cveCrit : styles.cveWarn}>
+                <span className={`pill ${e.confidence === 'version' || e.ransomware ? 'crit' : 'warn'}`}>{e.cveId}</span>
+                <span className={styles.cveText}>
+                  <b>{softwareLabels[e.package] ?? e.package} {e.version}</b> — {e.title}
+                  <span className={styles.detailMeta}>
+                    {e.confidence === 'version' ? 'Version mentioned in catalog' : 'Product-level match — check for security updates'}
+                    {e.ransomware && ' · ransomware-linked'}
+                  </span>
+                </span>
+                {e.incidentId && <Link className="btn" to={`/incidents/${e.incidentId}`}>Incident</Link>}
+              </li>
+            ))}
+          </ul>}
+      {software.length > 0 && <>
+        <h3 className={styles.subHead} title="Key software versions the agent reported from this server">Installed software</h3>
+        <div className={styles.chipRow}>
+          {software.map(s => <span key={s.name} className="chip">{softwareLabels[s.name] ?? s.name} {s.version}</span>)}
+        </div>
+      </>}
+    </div>
+  )
+}
+
+function ServerContainersDetail({ server }: { server: ServerListItem }) {
+  const containers = parseJson<ContainerRow[]>(server.containersJson, [])
+  if (!server.containersCheckedAt || containers.length === 0) return null
+  return (
+    <div className={styles.detailBlock}>
+      <h3 title="Docker containers found on this server">Docker containers</h3>
+      <div className={styles.chipRow}>
+        {containers.map(c => (
+          <span key={c.name} className={`pill ${c.state === 'running' ? 'ok' : 'crit'}`} title={`${c.image} · restarts ${c.restarts}`}>
+            {c.name} · {c.state}
+          </span>
+        ))}
       </div>
-      {exposures.map(e => (
-        <div key={e.cveId} style={{ marginTop: 4 }}>
-          <span className={`pill ${e.confidence === 'version' || e.ransomware ? 'crit' : 'warn'}`}>{e.cveId}</span>{' '}
-          {softwareLabels[e.package] ?? e.package} {e.version} — {e.title}
-          <span> · {e.confidence === 'version' ? 'version mentioned in catalog' : 'product-level match, check for security updates'}</span>
-          {e.ransomware && <span> · ransomware-linked</span>}
-          {e.incidentId && <> · <Link to={`/incidents/${e.incidentId}`}>incident</Link></>}
-        </div>
-      ))}
-      {software.length > 0 && (
-        <div style={{ marginTop: 4 }}>
-          Software: {software.map(s => `${softwareLabels[s.name] ?? s.name} ${s.version}`).join(' · ')}
-        </div>
-      )}
     </div>
   )
 }
@@ -200,6 +233,76 @@ function LiveDetection({ serverId }: { serverId: string }) {
   )
 }
 
+function ServerCard({ server: s, isLite, canAdmin, edition }: {
+  server: ServerListItem; isLite: boolean; canAdmin: boolean; edition: Edition | undefined
+}) {
+  const [open, setOpen] = useState(false)
+  const statusClass = s.status === 'Online' ? 'ok' : s.status === 'Offline' ? 'crit' : s.status === 'Degraded' ? 'warn' : ''
+  return (
+    <article className={styles.serverCard}>
+      <div className={styles.cardMain}>
+        <div className={styles.identity}>
+          <div className={styles.nameRow}>
+            <span className={`${styles.statusDot} ${styles[statusClass || 'idle']}`} aria-hidden="true" />
+            <b className={styles.serverName}>{s.name}</b>
+            <span className={`pill ${statusClass}`} title={s.status === 'Online' ? 'Agent is connected and reporting' : s.status === 'Offline' ? 'Agent has stopped reporting — check the server' : `Server status: ${s.status}`}>{s.status}</span>
+          </div>
+          <div className={styles.identityMeta}>
+            <span className="mono">{s.publicIp ?? 'No public IP'}</span>
+            {s.guards.length > 0 && <span title="Protections active for this server">Protections: {s.guards.join(', ')}</span>}
+          </div>
+        </div>
+        <div className={styles.resources}><ServerUsageBars serverId={s.id} /></div>
+        <HealthPills server={s} />
+        <div className={styles.lastSeen}>
+          <span className={styles.colLabel} title="When the agent last reported to Kella">Last seen</span>
+          <span>{timeAgo(s.lastSeenAt)}</span>
+          <span className={styles.detailMeta} title="Heartbeat = the agent's regular 'I am alive' signal">Heartbeat {s.lastHeartbeatAt ? timeAgo(s.lastHeartbeatAt) : 'pending'}</span>
+        </div>
+        <div className={styles.cardActions}>
+          <MaintenanceButton server={s} />
+          <Link className="btn" title="Attacks, downtime and other incidents recorded for this server" to={`/incidents?serverId=${encodeURIComponent(s.id)}`}>Incidents</Link>
+          <button className="btn" aria-expanded={open} title="Services, CVE matches, containers, capabilities and diagnostics for this server" onClick={() => setOpen(!open)}>{open ? 'Hide details' : 'Details'}</button>
+        </div>
+      </div>
+      {open && (
+        <div className={styles.cardDetails}>
+          <div className={styles.detailGrid}>
+            <div className={styles.detailBlock}>
+              <h3 title="Services the agent found running on this server">Detected services</h3>
+              {s.detected.length
+                ? <div className={styles.chipRow}>{s.detected.map(d => <span key={d} className="chip">{d}</span>)}</div>
+                : <p className={styles.detailMeta}>No services detected yet.</p>}
+              {s.guards.length > 0 && <>
+                <h3 className={styles.subHead} title="Protections Kella can switch on for this server based on what it detected">Protections available</h3>
+                <div className={styles.chipRow}>{s.guards.map(g => <span key={g} className="chip guard">{g}</span>)}</div>
+              </>}
+            </div>
+            <ServerCveDetail server={s} />
+            <ServerContainersDetail server={s} />
+            {s.capabilities && Object.keys(s.capabilities).length > 0 && (
+              <div className={styles.detailBlock}>
+                <h3 title="What the agent verified it can actually do on this server">Verified capabilities</h3>
+                <ul className={styles.capList}>
+                  {Object.entries(s.capabilities).sort(([a], [b]) => a.localeCompare(b)).map(([name, status]) => (
+                    <li key={name}><span className="mono">{name}</span><span>{name.startsWith('version.') ? status : status.replaceAll('-', ' ')}</span></li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+          <div className={styles.detailTools}>
+            <ServerMetrics serverId={s.id} />
+            <ServerFileChanges serverId={s.id} />
+            {!isLite && s.capabilities?.['platform.windows'] === 'available' && <WindowsActivity serverId={s.id} />}
+            {canAdmin && <ServerDiagnostics server={s} edition={edition} />}
+          </div>
+        </div>
+      )}
+    </article>
+  )
+}
+
 export function Servers() {
   const [params] = useSearchParams()
   const selected = params.get('serverId')
@@ -268,33 +371,28 @@ export function Servers() {
         {servers.error && <div className="error">Could not load servers: {servers.error.message}</div>}
         {visibleServers?.length === 0 && <div className="empty">{selected ? 'This server is unavailable.' : 'No servers yet.'}</div>}
         {!!visibleServers?.length && (
-          <div className="table-wrap"><table>
-            <thead><tr><th>Server</th><th>Detected</th><th>Guard candidates</th><th>Status</th><th>Last seen</th></tr></thead>
-            <tbody>
-              {visibleServers.map((s) => (
-                <tr key={s.id}>
-                  <td><b style={{ fontWeight: 500 }}>{s.name}</b><div className="cap mono">{s.publicIp ?? '—'}</div>
-                    <ServerUsageBars serverId={s.id} /><ServerMetrics serverId={s.id} /><ServerFileChanges serverId={s.id} />
-                    {!isLite && s.capabilities?.['platform.windows'] === 'available' && <WindowsActivity serverId={s.id} />}
-                    <ServerHealth server={s} />
-                    {s.capabilities?.['executor.nft'] === 'unavailable-monitor-only' && <div><span className="pill warn">Monitor-only: auto-block unavailable (no nftables)</span></div>}
-                    {(s.capabilities?.['executor.nft'] === 'needs-configuration' || s.capabilities?.['executor.nft'] === 'permission-denied') && <div><span className="pill crit">Auto-block NOT active ({s.capabilities['executor.nft'].replaceAll('-', ' ')}) — check agent config</span></div>}
-                    <Link to={`/incidents?serverId=${encodeURIComponent(s.id)}`}>View incidents</Link></td>
-                  <td>{s.detected.map((d) => <span key={d} className="chip">{d}</span>)}
-                    {s.capabilities && Object.keys(s.capabilities).length > 0 && <details>
-                      <summary>Verified capabilities</summary>
-                      <ul>{Object.entries(s.capabilities).sort(([a], [b]) => a.localeCompare(b)).map(([name, status]) =>
-                        <li key={name}>{name} · {name.startsWith('version.') ? status : status.replaceAll('-', ' ')}</li>)}</ul>
-                    </details>}
-                    {(session.data?.role === 'Owner' || session.data?.role === 'Admin') && <ServerDiagnostics server={s} edition={edition.data?.edition} />}
-                  </td>
-                  <td>{s.guards.map((g) => <span key={g} className="chip guard">{g}</span>)}</td>
-                  <td><span className={`pill ${s.status === 'Online' ? 'ok' : s.status === 'Offline' ? 'crit' : s.status === 'Degraded' ? 'warn' : ''}`}>{s.status}</span></td>
-                  <td className="cap">{timeAgo(s.lastSeenAt)}<br />Heartbeat {s.lastHeartbeatAt ? timeAgo(s.lastHeartbeatAt) : 'pending'}</td>
-                </tr>
+          <>
+            <div className={styles.legend} aria-label="Status colour legend">
+              <span><i className={`${styles.legendDot} ${styles.ok}`} /> Healthy</span>
+              <span><i className={`${styles.legendDot} ${styles.warn}`} /> Needs attention</span>
+              <span><i className={`${styles.legendDot} ${styles.crit}`} /> Action required</span>
+              <span className={styles.legendHint}>Hover any label to see what it means</span>
+              <span className={styles.legendCount}>
+                {visibleServers.filter(s => s.status === 'Online').length}/{visibleServers.length} online
+              </span>
+            </div>
+            <div className={styles.columnHead} aria-hidden="true">
+              <span>Server</span><span title="CPU, RAM and disk usage with 24-hour trend">Resources</span>
+              <span>Health</span><span>Last seen</span><span className={styles.columnHeadActions}>Actions</span>
+            </div>
+            <div className={styles.serverList}>
+              {visibleServers.map(s => (
+                <ServerCard key={s.id} server={s} isLite={isLite}
+                  canAdmin={session.data?.role === 'Owner' || session.data?.role === 'Admin'}
+                  edition={edition.data?.edition} />
               ))}
-            </tbody>
-          </table></div>
+            </div>
+          </>
         )}
       </section>
     </div>

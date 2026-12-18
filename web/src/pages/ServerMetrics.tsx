@@ -15,9 +15,9 @@ const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
 const dayMs = 24 * 60 * 60 * 1000
 
 const usageKeys = [
-  { key: 'cpuPct', label: 'CPU' },
-  { key: 'memPct', label: 'RAM' },
-  { key: 'diskPct', label: 'Disk' },
+  { key: 'cpuPct', label: 'CPU', meaning: 'Processor usage right now — sustained 90%+ means the server is overloaded' },
+  { key: 'memPct', label: 'RAM', meaning: 'Memory usage right now — near 100% risks crashes and slowdowns' },
+  { key: 'diskPct', label: 'Disk', meaning: 'Disk space used — near 100% stops logs, uploads and databases' },
 ] as const
 
 /** Compact always-visible usage bars with a 24h sparkline per resource. */
@@ -28,29 +28,28 @@ export function ServerUsageBars({ serverId }: { serverId: string }) {
     refetchInterval: 60_000,
   })
   const points = query.data ?? []
-  if (!points.length) return null
+  if (!points.length) return <div className={styles.usageEmpty} title="CPU, RAM and disk usage will appear here once the agent reports metrics">No CPU/RAM/disk data yet</div>
   return (
-    <div style={{ display: 'grid', gap: 5, margin: '8px 0', maxWidth: 340 }}>
-      {usageKeys.map(({ key, label }) => {
+    <div className={styles.usageBars}>
+      {usageKeys.map(({ key, label, meaning }) => {
         const samples = points.flatMap(p => p[key] === null ? [] : [p[key] as number])
         if (!samples.length) return null
         const latest = samples[samples.length - 1]
         const pct = Math.max(0, Math.min(100, latest))
-        const color = pct >= 90 ? 'var(--crit)' : pct >= 75 ? 'var(--warn)' : 'var(--ok)'
+        const level = pct >= 90 ? 'crit' : pct >= 75 ? 'warn' : 'ok'
         const spark = samples.slice(-48)
         const line = spark.map((v, i) =>
           `${(i / Math.max(1, spark.length - 1)) * 72},${15 - (Math.max(0, Math.min(100, v)) / 100) * 14}`).join(' ')
         return (
-          <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className="cap" style={{ width: 34, flex: 'none' }}>{label}</span>
-            <span role="img" aria-label={`${label} ${format.format(latest)} percent`}
-              style={{ flex: 1, height: 8, borderRadius: 999, background: 'var(--line-soft, #edf0f3)', overflow: 'hidden' }}>
-              <span style={{ display: 'block', height: '100%', width: `${pct}%`, background: color, borderRadius: 999 }} />
+          <div key={key} className={styles.usageRow} title={`${label}: ${meaning}. Line = last 24 hours.`}>
+            <span className={styles.usageLabel}>{label}</span>
+            <span role="img" aria-label={`${label} usage ${format.format(latest)} percent`} className={styles.usageTrack}>
+              <span className={`${styles.usageFill} ${styles[level]}`} style={{ width: `${pct}%` }} />
             </span>
-            <strong style={{ width: 52, flex: 'none', fontSize: 13 }}>{format.format(latest)}%</strong>
+            <strong className={styles.usageValue}>{format.format(latest)}%</strong>
             {spark.length > 1 && (
-              <svg viewBox="0 0 72 16" width="72" height="16" aria-hidden="true" style={{ flex: 'none' }}>
-                <polyline points={line} fill="none" stroke="var(--info, #2f5bea)" strokeWidth="1.5" />
+              <svg viewBox="0 0 72 16" width="72" height="16" aria-hidden="true" className={styles.usageSpark}>
+                <polyline points={line} fill="none" stroke="var(--info)" strokeWidth="1.5" />
               </svg>
             )}
           </div>

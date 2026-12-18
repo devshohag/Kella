@@ -131,3 +131,117 @@
   margin-bottom: 8px;
   overflow-wrap: anywhere;
 }
+
+/* Server cards — compact fleet view */
+.legend {
+  display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: center;
+  color: var(--muted); font-size: 12.5px; margin-bottom: var(--space-3);
+}
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legendDot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.legendDot.ok { background: var(--ok); }
+.legendDot.warn { background: var(--warn); }
+.legendDot.crit { background: var(--crit); }
+.legendCount { margin-left: auto; font-weight: 600; color: var(--ink); }
+
+.serverList { display: flex; flex-direction: column; gap: var(--space-3); }
+.serverCard {
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+  box-shadow: var(--shadow-card); overflow: hidden;
+}
+.cardMain {
+  display: grid; align-items: center; gap: var(--space-5);
+  grid-template-columns: minmax(190px, 1.25fr) minmax(210px, 1.1fr) minmax(170px, 1fr) 110px auto;
+  padding: 16px 18px;
+}
+.identity { min-width: 0; }
+.nameRow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.statusDot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--faint); }
+.statusDot.ok { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-bg); }
+.statusDot.warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-bg); }
+.statusDot.crit { background: var(--crit); box-shadow: 0 0 0 3px var(--crit-bg); }
+.serverName { font-size: 15.5px; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.identityMeta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 5px; color: var(--muted); font-size: 12.5px; }
+.resources { min-width: 0; }
+.pillStack { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
+.lastSeen { display: flex; flex-direction: column; gap: 1px; font-size: 13px; white-space: nowrap; }
+.colLabel { font-size: 10.5px; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--faint); }
+.cardActions { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+.cardActions .btn { min-height: 34px; padding: 0 13px; font-size: 13px; }
+.actionError { color: var(--crit-ink); font-size: 12.5px; flex-basis: 100%; text-align: right; }
+
+/* Usage bars */
+.usageBars { display: grid; gap: 6px; }
+.usageRow { display: flex; align-items: center; gap: 8px; }
+.usageLabel { width: 34px; flex: none; color: var(--muted); font-size: 12px; font-weight: 600; }
+.usageTrack { flex: 1; height: 7px; border-radius: 999px; background: var(--line-soft); overflow: hidden; min-width: 60px; }
+.usageFill { display: block; height: 100%; border-radius: 999px; }
+.usageFill.ok { background: var(--ok); }
+.usageFill.warn { background: var(--warn); }
+.usageFill.crit { background: var(--crit); }
+.usageValue { width: 52px; flex: none; font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.usageSpark { flex: none; }
+.usageEmpty { color: var(--faint); font-size: 12.5px; }
+
+/* Expanded details */
+.cardDetails { border-top: 1px solid var(--line-soft); background: var(--surface-soft); padding: 16px 18px; }
+.detailGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-4); }
+.detailBlock { min-width: 0; }
+.detailBlock h3 { font-size: 11.5px; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.detailBlock h3 .detailMeta { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.subHead { margin-top: 14px; }
+.detailMeta { color: var(--muted); font-size: 12.5px; }
+.detailOk { color: var(--ok-ink); font-size: 13px; }
+.chipRow { display: flex; flex-wrap: wrap; gap: 2px 0; }
+.cveList { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.cveList li {
+  display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px;
+  border-radius: 9px; background: var(--surface); border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--warn);
+}
+.cveList li.cveCrit { border-left-color: var(--crit); }
+.cveText { flex: 1; min-width: 0; font-size: 13px; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.capList { list-style: none; display: flex; flex-direction: column; }
+.capList li {
+  display: flex; justify-content: space-between; gap: 12px; padding: 5px 0;
+  border-bottom: 1px solid var(--line-soft); font-size: 12.5px;
+}
+.capList li:last-child { border-bottom: 0; }
+.capList li span:last-child { color: var(--muted); text-align: right; }
+.detailTools { display: flex; flex-direction: column; gap: 4px; margin-top: var(--space-4); border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.detailTools details summary { font-size: 13.5px; }
+
+@media (max-width: 1180px) {
+  .cardMain { grid-template-columns: minmax(180px, 1.2fr) minmax(200px, 1fr) minmax(160px, 1fr); }
+  .lastSeen { display: none; }
+  .cardActions { grid-column: 1 / -1; justify-content: flex-start; }
+}
+@media (max-width: 760px) {
+  .cardMain { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: 14px 16px; }
+  .cardActions { justify-content: stretch; }
+  .cardActions .btn { flex: 1 1 auto; }
+  .legendCount { margin-left: 0; }
+  .usageSpark { display: none; }
+}
+.legendHint { color: var(--faint); font-style: italic; }
+
+/* Density fixes from screenshot review */
+.cardMain { grid-template-columns: minmax(175px, 1fr) minmax(225px, 1.05fr) minmax(215px, 1.15fr) 96px auto; gap: var(--space-4); }
+.serverCard .pill { text-transform: none; font-size: 11.5px; }
+.pillStack { min-width: 0; }
+.usageSpark { width: 56px; }
+.detailGrid { grid-template-columns: minmax(220px, 0.8fr) minmax(340px, 1.6fr); }
+.cveList li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; }
+@media (max-width: 1180px) {
+  .cardMain { grid-template-columns: minmax(170px, 1fr) minmax(215px, 1fr) minmax(200px, 1fr); }
+  .detailGrid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) { .cardMain { grid-template-columns: minmax(0, 1fr); } }
+.serverList .serverCard .pill, .cardDetails .pill { text-transform: none; }
+.columnHead {
+  display: grid; gap: var(--space-4); padding: 0 18px 8px;
+  grid-template-columns: minmax(175px, 1fr) minmax(225px, 1.05fr) minmax(215px, 1.15fr) 96px auto;
+  font-size: 10.5px; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--faint);
+}
+.columnHeadActions { text-align: right; min-width: 240px; }
+@media (max-width: 1180px) { .columnHead { display: none; } }
