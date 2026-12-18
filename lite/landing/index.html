@@ -435,10 +435,10 @@ table.cmp{min-width:780px}
   <div class="video-wrap">
     <div class="video-frame">
       <!-- DEMO_VIDEO_URL / DEMO_VIDEO_POSTER are set in the script below once the video is hosted on the Lite domain. -->
-      <video id="demoVideo" controls preload="none" playsinline aria-label="Kella product demo video"></video>
-      <div class="video-fallback" id="videoFallback"><div><b>▶ Watch the 71-second demo</b><span>Install, auto-block, monitors, CVE Watch and AI — with labeled demo data.</span></div></div>
+      <video id="demoVideo" controls preload="metadata" playsinline aria-label="Kella product demo video" src="assets/kella-demo-1080p.mp4" poster="assets/kella-demo-poster.png"><track kind="captions" src="assets/kella-demo-captions.srt" srclang="en" label="English" default></video>
+      <div class="video-fallback" id="videoFallback"><div><b>▶ Watch the 79-second demo</b><span>Install, auto-block, monitors, CVE Watch and AI — with labeled demo data.</span></div></div>
     </div>
-    <p class="video-note">71 seconds · captions burned in · demo data, real layout</p>
+    <p class="video-note">79 seconds · English voiceover + captions · demo data, real layout</p>
   </div>
   <div class="demo-points">
     <div class="demo-point"><b>See an attack contained</b><span>Plain-language incident first, optional “Explain with AI” second.</span></div>
@@ -587,8 +587,8 @@ var DEMO_URL = '#demo'; // TODO(owner): real demo URL once domain is final
 document.querySelectorAll('.demo-link').forEach(function(a){a.href=DEMO_URL;});
 // TODO(owner): host kella-demo-video.mp4 + kella-demo-poster.png on the Lite domain and set both URLs.
 // Until then the video frame shows its fallback card and the page works without the video.
-var DEMO_VIDEO_URL = '';
-var DEMO_VIDEO_POSTER = '';
+var DEMO_VIDEO_URL = 'assets/kella-demo-1080p.mp4';
+var DEMO_VIDEO_POSTER = 'assets/kella-demo-poster.png';
 (function(){
   var v=document.getElementById('demoVideo'), fb=document.getElementById('videoFallback');
   if(!v) return;

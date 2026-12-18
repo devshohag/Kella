@@ -1,0 +1,87 @@
+1
+00:00:00,650 --> 00:00:03,355
+Right now, someone is trying
+to break into your server.
+
+2
+00:00:03,355 --> 00:00:05,673
+Most owners never even see it happen.
+
+3
+00:00:07,230 --> 00:00:10,551
+Kella installs with one command,
+on twenty-nine Linux versions —
+
+4
+00:00:10,551 --> 00:00:14,905
+Ubuntu, Debian, Alma,
+CloudLinux, and more.
+
+5
+00:00:16,060 --> 00:00:20,058
+Every server in one dashboard —
+CPU, memory, disk, failed services,
+
+6
+00:00:20,058 --> 00:00:23,634
+and whether auto-block is actually on.
+
+7
+00:00:23,634 --> 00:00:27,001
+Everything labeled, nothing hidden.
+
+8
+00:00:27,980 --> 00:00:31,724
+When an SSH brute-force attack hits,
+Kella blocks the attacker automatically —
+
+9
+00:00:31,724 --> 00:00:35,468
+and tells you in plain language
+what happened, and what it did.
+
+10
+00:00:37,680 --> 00:00:41,913
+Uptime, keyword and heartbeat checks,
+SSL and domain expiry,
+
+11
+00:00:41,913 --> 00:00:45,897
+IP blacklists, and a public status page —
+
+12
+00:00:45,897 --> 00:00:50,628
+with alerts to Telegram, Slack,
+Discord, Teams, or email.
+
+13
+00:00:51,530 --> 00:00:55,269
+Kella also watches your software
+against the CISA known-exploited list,
+
+14
+00:00:55,269 --> 00:00:59,008
+so a dangerous flaw is flagged
+before it is used against you.
+
+15
+00:01:00,220 --> 00:01:02,440
+Want a deeper explanation?
+
+16
+00:01:02,440 --> 00:01:04,956
+Connect your own AI key —
+Claude, GPT, or Gemini.
+
+17
+00:01:04,956 --> 00:01:07,916
+Core protection works without it.
+
+18
+00:01:09,170 --> 00:01:13,036
+Kella. fail2ban plus monitoring,
+in one dashboard.
+
+19
+00:01:13,036 --> 00:01:16,616
+Forty-nine dollars, once — yours for life.
