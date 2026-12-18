@@ -182,9 +182,9 @@ public static class GuardEndpoints
         g.MapGet("/settings/alerts", async (KellaDbContext db, CancellationToken ct) =>
         {
             var saved = await db.AlertRoutes.AsNoTracking().ToListAsync(ct);
-            string[] Defaults(Severity severity) => severity switch { Severity.Info => ["dashboard"], Severity.Warning => ["dashboard", "telegram", "slack", "discord", "webhook"], Severity.Critical => ["dashboard", "telegram", "email", "whatsapp", "slack", "discord", "webhook"], _ => ["dashboard", "telegram", "email", "whatsapp", "voice", "slack", "discord", "webhook"] };
+            string[] Defaults(Severity severity) => severity switch { Severity.Info => ["dashboard"], Severity.Warning => ["dashboard", "telegram", "slack", "discord", "teams", "googlechat", "webhook"], Severity.Critical => ["dashboard", "telegram", "email", "whatsapp", "slack", "discord", "teams", "googlechat", "pagerduty", "opsgenie", "webhook"], _ => ["dashboard", "telegram", "email", "whatsapp", "voice", "slack", "discord", "teams", "googlechat", "pagerduty", "opsgenie", "webhook"] };
             var routes = Enum.GetValues<Severity>().Select(s => new AlertRouteInput(s.ToString(), saved.FirstOrDefault(r => r.Severity == s)?.Channels ?? Defaults(s).ToList()));
-            return Results.Ok(new { routes, supportedChannels = new[] { "dashboard", "telegram", "email", "whatsapp", "voice", "slack", "discord", "webhook" } });
+            return Results.Ok(new { routes, supportedChannels = new[] { "dashboard", "telegram", "email", "whatsapp", "voice", "slack", "discord", "teams", "googlechat", "pagerduty", "opsgenie", "webhook" } });
         });
         var admin = g.MapGroup("").AddEndpointFilter<AdminFilter>();
         admin.MapGroup("").RequireAuthorization().MapNotificationSettings();
@@ -273,7 +273,7 @@ public static class GuardEndpoints
         }).RequireAuthorization();
         admin.MapPut("/settings/alerts", async (AlertSettingsInput input, KellaDbContext db, OrgContext org, HttpContext http, CancellationToken ct) =>
         {
-            var allowed = new[] { "dashboard", "telegram", "email", "whatsapp", "voice" };
+            var allowed = new[] { "dashboard", "telegram", "email", "whatsapp", "voice", "slack", "discord", "teams", "googlechat", "pagerduty", "opsgenie", "webhook" };
             if (input.Routes.Count != 4 || input.Routes.Select(r => r.Severity).Distinct(StringComparer.OrdinalIgnoreCase).Count() != 4 ||
                 input.Routes.Any(r => !Enum.TryParse<Severity>(r.Severity, true, out var s) || !Enum.IsDefined(s) || r.Channels.Any(c => !allowed.Contains(c))))
                 return Results.Problem("Provide each severity once and valid channels.", statusCode: 400);

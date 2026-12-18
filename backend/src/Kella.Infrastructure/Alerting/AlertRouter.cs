@@ -14,9 +14,9 @@ public sealed class AlertRouter(KellaDbContext db, OrgContext org, IEnumerable<I
     public static string[] Defaults(Severity severity) => severity switch
     {
         Severity.Info => ["dashboard"],
-        Severity.Warning => ["dashboard", "telegram", "slack", "discord", "webhook"],
-        Severity.Critical => ["dashboard", "email", "telegram", "whatsapp", "slack", "discord", "webhook"],
-        _ => ["dashboard", "email", "telegram", "whatsapp", "voice", "slack", "discord", "webhook"],
+        Severity.Warning => ["dashboard", "telegram", "slack", "discord", "teams", "googlechat", "webhook"],
+        Severity.Critical => ["dashboard", "email", "telegram", "whatsapp", "slack", "discord", "teams", "googlechat", "pagerduty", "opsgenie", "webhook"],
+        _ => ["dashboard", "email", "telegram", "whatsapp", "voice", "slack", "discord", "teams", "googlechat", "pagerduty", "opsgenie", "webhook"],
     };
 
     public Task RouteAsync(Incident incident, CancellationToken ct) => RouteAsync(incident, false, ct);
@@ -104,7 +104,8 @@ public sealed class AlertRouter(KellaDbContext db, OrgContext org, IEnumerable<I
                 Add(channelName, "Unavailable", "skipped", null, null);
                 continue;
             }
-            // Organization webhook destinations (Slack/Discord/generic, L8): one
+            // Organization webhook destinations (Slack/Discord/Teams/Google Chat/
+            // PagerDuty/Opsgenie/generic, L8): one
             // delivery per configured channel, no user recipient.
             if (WebhookAlertChannel.IsOrgWebhookKind(kind))
             {

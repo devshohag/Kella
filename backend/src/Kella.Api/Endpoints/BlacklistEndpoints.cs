@@ -22,11 +22,11 @@ public static class BlacklistEndpoints
             var reputations = await db.IpReputations.AsNoTracking()
                 .OrderBy(r => r.Ip).ToListAsync(ct);
             var checks = await db.IpReputationChecks.AsNoTracking()
-                .OrderByDescending(c => c.LastSeenAt).Take(200).ToListAsync(ct);
+                .OrderByDescending(c => c.LastSeenAt).Take(2000).ToListAsync(ct);
             // Latest verdict per (IP, source) for the "x/y listed" score. The
             // denominator is the sources we actually recorded a verdict from
-            // (currently Spamhaus + SpamCop; Spamhaus needs a DQS key, otherwise
-            // it reports not-configured and is never counted as clean).
+            // (36 public DNSBL zones + Spamhaus; Spamhaus needs a DQS key,
+            // otherwise it reports not-configured and is never counted clean).
             var latestByIp = checks
                 .GroupBy(c => c.Ip)
                 .ToDictionary(g => g.Key, g => g

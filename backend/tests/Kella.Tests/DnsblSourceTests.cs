@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using Kella.Api;
 using Kella.Core.Domain;
@@ -23,10 +24,15 @@ public class DnsblSourceTests
     [Fact]
     public async Task Spamhaus_is_never_queried_through_the_public_mirror()
     {
-        var queries = new List<string>();
+        var queries = new ConcurrentBag<string>();
         var dns = new MockDnsResolver { ResolveHandler = q => { queries.Add(q); return []; } };
         var sources = await Service(dns, null).QuerySourcesAsync(IPAddress.Parse("198.51.100.25"), CancellationToken.None);
-        Assert.Equal(["25.100.51.198.bl.spamcop.net"], queries);
+        Assert.Contains("25.100.51.198.bl.spamcop.net", queries);
+        Assert.DoesNotContain(queries, q => q.Contains("spamhaus"));
+        Assert.True(IpReputationService.PublicZones.Length >= 30,
+            $"expected 30+ public DNSBL zones, got {IpReputationService.PublicZones.Length}");
+        Assert.Equal(IpReputationService.PublicZones.Length, queries.Count);
+        Assert.Equal(IpReputationService.PublicZones.Length + 1, sources.Count);
         Assert.Equal(DnsblSourceResult.NotConfigured, sources.Single(s => s.Source == IpReputationService.SpamhausSource).Status);
         Assert.Equal(DnsblStatus.NotListed, IpReputationService.Verdict(sources).Status);
     }
@@ -35,7 +41,7 @@ public class DnsblSourceTests
     public async Task Spamhaus_uses_the_dqs_key_and_reports_refusals_per_source()
     {
         const string key = "abcdefghijklmnopqrstuvwxyz0123";
-        var queries = new List<string>();
+        var queries = new ConcurrentBag<string>();
         var dns = new MockDnsResolver
         {
             ResolveHandler = q =>
@@ -49,7 +55,8 @@ public class DnsblSourceTests
         var spamhaus = sources.Single(s => s.Source == IpReputationService.SpamhausSource);
         Assert.Equal(DnsblSourceResult.Refused, spamhaus.Status);
         Assert.Equal("127.255.255.250", spamhaus.ReturnCode);
-        Assert.Equal(DnsblStatus.Unknown, IpReputationService.Verdict(sources).Status);
+        // One refused source out of 37 does not mask 36 clean answers.
+        Assert.Equal(DnsblStatus.NotListed, IpReputationService.Verdict(sources).Status);
 
         dns.ResolveHandler = q => q.EndsWith(".zen.dq.spamhaus.net") ? [IPAddress.Parse("127.0.0.4")] : [];
         var listed = IpReputationService.Verdict(await Service(dns, key).QuerySourcesAsync(IPAddress.Parse("198.51.100.25"), CancellationToken.None));
@@ -61,10 +68,34 @@ public class DnsblSourceTests
     [InlineData("has.dots.in-the-key-value")]
     public async Task Invalid_dqs_keys_are_treated_as_not_configured(string key)
     {
-        var queries = new List<string>();
+        var queries = new ConcurrentBag<string>();
         var dns = new MockDnsResolver { ResolveHandler = q => { queries.Add(q); return []; } };
         await Service(dns, key).QuerySourcesAsync(IPAddress.Parse("198.51.100.25"), CancellationToken.None);
         Assert.DoesNotContain(queries, q => q.Contains("spamhaus"));
+    }
+
+    [Fact]
+    public async Task Listing_on_any_zone_wins_including_return_codes_past_11()
+    {
+        // DroneBL-style category codes go past 127.0.0.11.
+        var dns = new MockDnsResolver
+        {
+            ResolveHandler = q => q.EndsWith(".dnsbl.dronebl.org") ? [IPAddress.Parse("127.0.0.15")] : []
+        };
+        var sources = await Service(dns, null).QuerySourcesAsync(IPAddress.Parse("198.51.100.25"), CancellationToken.None);
+        var verdict = IpReputationService.Verdict(sources);
+        Assert.Equal((DnsblStatus.Listed, "127.0.0.15", "dnsbl.dronebl.org"), verdict);
+        Assert.Equal(1, sources.Count(s => s.Status == DnsblSourceResult.Listed));
+    }
+
+    [Fact]
+    public async Task Mostly_failed_sweep_is_unknown_never_clean()
+    {
+        var dns = new MockDnsResolver { ResolveHandler = _ => null };
+        var sources = await Service(dns, null).QuerySourcesAsync(IPAddress.Parse("198.51.100.25"), CancellationToken.None);
+        Assert.All(sources.Where(s => s.Source != IpReputationService.SpamhausSource),
+            s => Assert.Equal(DnsblSourceResult.Error, s.Status));
+        Assert.Equal(DnsblStatus.Unknown, IpReputationService.Verdict(sources).Status);
     }
 
     [Fact]

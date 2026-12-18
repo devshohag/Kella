@@ -316,7 +316,7 @@ export interface GuardData {
   since: string
 }
 export interface AlertRoute { severity: Severity; channels: string[] }
-export interface OrgAlertChannel { id: string; kind: 'slack' | 'discord' | 'webhook'; name: string; url: string; enabled: boolean; hasSecret: boolean }
+export interface OrgAlertChannel { id: string; kind: 'slack' | 'discord' | 'teams' | 'googlechat' | 'pagerduty' | 'opsgenie' | 'webhook'; name: string; url: string; enabled: boolean; hasSecret: boolean }
 export interface SupportLicense {
   licenseKey: string; tier: number; status: string; organizationId: string | null
   activatedAt: string | null; deactivatedAt: string | null; lastEvent: string | null

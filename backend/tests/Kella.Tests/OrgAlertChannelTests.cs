@@ -29,6 +29,16 @@ public sealed class OrgAlertChannelTests
     [InlineData("webhook", "https://192.168.1.1/hook", false)]
     [InlineData("webhook", "https://localhost/hook", false)]
     [InlineData("webhook", "https://user:pass@example.com/hook", false)]
+    [InlineData("teams", "https://acme.webhook.office.com/webhookb2/x", true)]
+    [InlineData("teams", "https://prod-1.logic.azure.com/workflows/x", true)]
+    [InlineData("teams", "https://evil.example.com/hook", false)]
+    [InlineData("googlechat", "https://chat.googleapis.com/v1/spaces/AAA/messages?key=k&token=t", true)]
+    [InlineData("googlechat", "https://chat.googleapis.com/other", false)]
+    [InlineData("pagerduty", "https://events.pagerduty.com/v2/enqueue", true)]
+    [InlineData("pagerduty", "https://events.pagerduty.com/other", false)]
+    [InlineData("opsgenie", "https://api.opsgenie.com/v2/alerts", true)]
+    [InlineData("opsgenie", "https://api.eu.opsgenie.com/v2/alerts", true)]
+    [InlineData("opsgenie", "https://api.opsgenie.com/other", false)]
     public void WebhookUrlsAreSsrfGuarded(string kind, string url, bool valid)
         => Assert.Equal(valid, WebhookAlertChannel.ValidateUrl(kind, url) is null);
 
@@ -62,6 +72,47 @@ public sealed class OrgAlertChannelTests
         var expected = Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes("s3cret"),
             Encoding.UTF8.GetBytes(timestamp + "." + capture.Body))).ToLowerInvariant();
         Assert.Equal(expected, capture.Request.Headers.GetValues("X-Kella-Signature").Single());
+    }
+
+
+    [Fact]
+    public void PresetPayloadsMatchVendorShapes()
+    {
+        var incidentId = Guid.NewGuid();
+        var message = new AlertMessage(incidentId, 7, Severity.Down, "Site down", "example.com is down.", []);
+
+        using var teams = JsonDocument.Parse(WebhookAlertChannel.BuildPayload(
+            new OrgAlertChannel { Kind = "teams", Url = "https://acme.webhook.office.com/x" }, message));
+        var attachment = teams.RootElement.GetProperty("attachments")[0];
+        Assert.Equal("application/vnd.microsoft.card.adaptive", attachment.GetProperty("contentType").GetString());
+        Assert.Equal("AdaptiveCard", attachment.GetProperty("content").GetProperty("type").GetString());
+
+        using var chat = JsonDocument.Parse(WebhookAlertChannel.BuildPayload(
+            new OrgAlertChannel { Kind = "googlechat", Url = "https://chat.googleapis.com/v1/spaces/A/messages" }, message));
+        Assert.Contains("Site down", chat.RootElement.GetProperty("text").GetString());
+
+        using var pd = JsonDocument.Parse(WebhookAlertChannel.BuildPayload(
+            new OrgAlertChannel { Kind = "pagerduty", Url = "https://events.pagerduty.com/v2/enqueue", Secret = "rk" }, message));
+        Assert.Equal("rk", pd.RootElement.GetProperty("routing_key").GetString());
+        Assert.Equal("trigger", pd.RootElement.GetProperty("event_action").GetString());
+        Assert.Equal($"kella-{incidentId:N}", pd.RootElement.GetProperty("dedup_key").GetString());
+        Assert.Equal("critical", pd.RootElement.GetProperty("payload").GetProperty("severity").GetString());
+
+        using var og = JsonDocument.Parse(WebhookAlertChannel.BuildPayload(
+            new OrgAlertChannel { Kind = "opsgenie", Url = "https://api.opsgenie.com/v2/alerts", Secret = "key" }, message));
+        Assert.Equal("Site down", og.RootElement.GetProperty("message").GetString());
+        Assert.Equal("P1", og.RootElement.GetProperty("priority").GetString());
+        Assert.Equal($"kella-{incidentId:N}", og.RootElement.GetProperty("alias").GetString());
+    }
+
+    [Fact]
+    public void PagerDutyAndOpsgenieRequireTheirKey()
+    {
+        var message = new AlertMessage(Guid.NewGuid(), 1, Severity.Warning, "T", "B", []);
+        Assert.Throws<InvalidOperationException>(() => WebhookAlertChannel.BuildPayload(
+            new OrgAlertChannel { Kind = "pagerduty", Url = "https://events.pagerduty.com/v2/enqueue" }, message));
+        Assert.Throws<InvalidOperationException>(() => WebhookAlertChannel.BuildPayload(
+            new OrgAlertChannel { Kind = "opsgenie", Url = "https://api.opsgenie.com/v2/alerts" }, message));
     }
 
     [Fact]

@@ -61,7 +61,8 @@ public static class NotificationSettingsEndpoints
             { return Results.Conflict(); }
             return Results.NoContent();
         });
-        // Organization webhook destinations: Slack / Discord / generic (Lite step L8).
+        // Organization webhook destinations: Slack / Discord / Teams / Google
+        // Chat / PagerDuty / Opsgenie / generic (Lite step L8).
         admin.MapGet("/settings/alerts/channels", async (KellaDbContext db, CancellationToken ct) =>
             Results.Ok(await db.OrgAlertChannels.AsNoTracking().OrderBy(c => c.CreatedAt)
                 .Select(c => new { c.Id, c.Kind, c.Name, c.Url, c.Enabled, hasSecret = c.Secret != null })
@@ -70,7 +71,12 @@ public static class NotificationSettingsEndpoints
             HttpContext http, CancellationToken ct) =>
         {
             var kind = input.Kind.Trim().ToLowerInvariant();
-            if (kind is not ("slack" or "discord" or "webhook")) return Results.BadRequest();
+            if (kind is not ("slack" or "discord" or "teams" or "googlechat" or "pagerduty" or "opsgenie" or "webhook"))
+                return Results.BadRequest();
+            // PagerDuty routing key / Opsgenie API key ride in the secret field.
+            if (kind is "pagerduty" or "opsgenie" && string.IsNullOrWhiteSpace(input.Secret))
+                return Results.Problem(kind == "pagerduty"
+                    ? "PagerDuty needs its Events API routing key." : "Opsgenie needs its API key.", statusCode: 400);
             if (WebhookAlertChannel.ValidateUrl(kind, input.Url.Trim()) is { } error)
                 return Results.Problem(error, statusCode: 400);
             if (await db.OrgAlertChannels.CountAsync(c => c.Enabled, ct) >= 20)

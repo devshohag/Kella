@@ -5,6 +5,22 @@ import { alertChannelsForEdition, playbookActionsForEdition, ruleVisibleInEditio
 
 const deliveryChannels = ['telegram', 'email', 'whatsapp', 'voice'] as const
 
+const channelLabels: Record<string, string> = {
+  whatsapp: 'WhatsApp', googlechat: 'Google Chat', pagerduty: 'PagerDuty', opsgenie: 'Opsgenie',
+}
+const channelLabel = (channel: string) =>
+  channelLabels[channel] ?? channel[0].toUpperCase() + channel.slice(1)
+
+const orgChannelKinds = [
+  { value: 'slack', label: 'Slack', placeholder: 'https://hooks.slack.com/services/…' },
+  { value: 'discord', label: 'Discord', placeholder: 'https://discord.com/api/webhooks/…' },
+  { value: 'teams', label: 'Microsoft Teams', placeholder: 'https://…webhook.office.com/…' },
+  { value: 'googlechat', label: 'Google Chat', placeholder: 'https://chat.googleapis.com/v1/spaces/…' },
+  { value: 'pagerduty', label: 'PagerDuty', placeholder: 'https://events.pagerduty.com/v2/enqueue' },
+  { value: 'opsgenie', label: 'Opsgenie', placeholder: 'https://api.opsgenie.com/v2/alerts' },
+  { value: 'webhook', label: 'Webhook', placeholder: 'https://example.com/hook' },
+] as const
+
 function ContactEditor({ contact, onSaved, isLite }: { contact: AlertContact; onSaved: () => Promise<void>; isLite: boolean }) {
   const [draft, setDraft] = useState<AlertContact | null>(null)
   const values = draft ?? contact
@@ -232,13 +248,13 @@ function OrgChannels() {
   const remove = useMutation({ mutationFn: api.deleteAlertChannel, onSuccess: refresh })
   const test = useMutation({ mutationFn: api.testAlertChannel })
   return <section className="panel">
-    <h2>Slack, Discord and webhook alerts</h2>
-    <p className="sub">Send incident alerts to a Slack or Discord channel, or to your own signed webhook. Enable the channel in the routing table above.</p>
+    <h2>Chat and incident-tool alerts</h2>
+    <p className="sub">Send incident alerts to Slack, Discord, Microsoft Teams, Google Chat, PagerDuty, Opsgenie, or your own signed webhook. Enable the channel in the routing table above.</p>
     {query.error && <p role="alert">{query.error.message}</p>}
     {query.data && query.data.length > 0 && <table>
       <thead><tr><th>Kind</th><th>Name</th><th>URL</th><th>Action</th></tr></thead>
       <tbody>{query.data.map(channel => <tr key={channel.id}>
-        <td>{channel.kind}</td><td>{channel.name || '—'}</td><td className="mono">{channel.url}</td>
+        <td>{channelLabel(channel.kind)}</td><td>{channel.name || '—'}</td><td className="mono">{channel.url}</td>
         <td>
           <button className="btn" disabled={test.isPending} onClick={() => test.mutate(channel.id)}>Send test</button>
           <button className="btn" disabled={remove.isPending} onClick={() => remove.mutate(channel.id)}>Remove</button>
@@ -250,15 +266,17 @@ function OrgChannels() {
     <form onSubmit={event => { event.preventDefault(); add.mutate() }}>
       <div className="row">
         <label>Kind <select value={kind} onChange={e => setKind(e.target.value)}>
-          <option value="slack">Slack</option>
-          <option value="discord">Discord</option>
-          <option value="webhook">Webhook</option>
+          {orgChannelKinds.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
         </select></label>
         <label>Name <input value={name} onChange={e => setName(e.target.value)} placeholder="Ops channel" /></label>
         <label>Webhook URL <input value={url} onChange={e => setUrl(e.target.value)} required
-          placeholder="https://hooks.slack.com/services/…" /></label>
+          placeholder={orgChannelKinds.find(item => item.value === kind)?.placeholder} /></label>
         {kind === 'webhook' && <label>Signing secret <input value={secret} onChange={e => setSecret(e.target.value)}
           placeholder="Optional HMAC secret" /></label>}
+        {kind === 'pagerduty' && <label>Routing key <input value={secret} onChange={e => setSecret(e.target.value)} required
+          placeholder="Events API integration key" /></label>}
+        {kind === 'opsgenie' && <label>API key <input value={secret} onChange={e => setSecret(e.target.value)} required
+          placeholder="Opsgenie API key" /></label>}
       </div>
       <button className="btn primary" disabled={add.isPending || !url}>Add channel</button>
     </form>
@@ -283,7 +301,7 @@ export function Alerts() {
   const routes = draft ?? query.data?.routes ?? []
   return <div className="page"><div><h1>Alert settings</h1><p className="sub">Choose which channels receive each severity. Dashboard alerts are always enabled.</p></div>
     {query.error && <p className="error">{query.error.message}</p>}
-    <section className="panel"><div className="panel-head"><h2>Severity and channels</h2></div><div className="table-wrap"><table><thead><tr><th>Severity</th>{channels.map(c => <th key={c}>{c === 'whatsapp' ? 'WhatsApp' : c[0].toUpperCase() + c.slice(1)}</th>)}</tr></thead><tbody>{routes.map(route => <tr key={route.severity}><td>{route.severity}</td>{channels.map(channel => <td key={channel}><input type="checkbox" aria-label={`${route.severity} ${channel}`} checked={route.channels.includes(channel)} disabled={!canEdit || channel === 'dashboard' || save.isPending || !query.data?.supportedChannels.includes(channel)} onChange={e => { setDraft(routes.map(r => r.severity === route.severity ? { ...r, channels: e.target.checked ? [...r.channels, channel] : r.channels.filter(c => c !== channel) } : r)); save.reset() }} /></td>)}</tr>)}</tbody></table></div>
+    <section className="panel"><div className="panel-head"><h2>Severity and channels</h2></div><div className="table-wrap"><table><thead><tr><th>Severity</th>{channels.map(c => <th key={c}>{channelLabel(c)}</th>)}</tr></thead><tbody>{routes.map(route => <tr key={route.severity}><td>{route.severity}</td>{channels.map(channel => <td key={channel}><input type="checkbox" aria-label={`${route.severity} ${channel}`} checked={route.channels.includes(channel)} disabled={!canEdit || channel === 'dashboard' || save.isPending || !query.data?.supportedChannels.includes(channel)} onChange={e => { setDraft(routes.map(r => r.severity === route.severity ? { ...r, channels: e.target.checked ? [...r.channels, channel] : r.channels.filter(c => c !== channel) } : r)); save.reset() }} /></td>)}</tr>)}</tbody></table></div>
       {canEdit && <button className="btn primary" disabled={!draft || save.isPending} onClick={() => save.mutate(routes)}>Save alert routing</button>}
       {save.error && <p className="error">{save.error.message}</p>}{save.isSuccess && <p role="status">Alert routing saved.</p>}
     </section>

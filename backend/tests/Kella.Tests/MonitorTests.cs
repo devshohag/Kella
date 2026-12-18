@@ -117,6 +117,67 @@ public class MonitorTests(WebApplicationFactory<Program> factory)
         Assert.Equal(4, await verifyDb.MonitorChecks.CountAsync(c => c.MonitorId == monitorId));
     }
 
+    [Theory]
+    [InlineData(true)]   // confirmation re-check succeeds: no incident, streak reset
+    [InlineData(false)]  // confirmation re-check fails: incident opens, confirmed
+    public async Task Third_failure_is_confirmed_by_immediate_recheck(bool confirmSucceeds)
+    {
+        var orgId = await OrgIdAsync();
+        Guid monitorId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            scope.ServiceProvider.GetRequiredService<OrgContext>().Set(orgId);
+            var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+            var monitor = new UptimeMonitor
+            {
+                OrganizationId = orgId, Name = $"confirm-{Guid.NewGuid():N}",
+                Kind = MonitorKind.Http, Target = "https://example.com", IntervalSec = 300,
+                ConsecutiveFailures = MonitorService.FailuresBeforeIncident - 1,
+            };
+            db.Monitors.Add(monitor);
+            await db.SaveChangesAsync();
+            monitorId = monitor.Id;
+        }
+        var service = _factory.Services.GetRequiredService<MonitorService>();
+        service.DelayAsync = (_, _) => Task.CompletedTask;
+        var confirmCalls = 0;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            scope.ServiceProvider.GetRequiredService<OrgContext>().Set(orgId);
+            var db = scope.ServiceProvider.GetRequiredService<KellaDbContext>();
+            var monitor = await db.Monitors.FirstAsync(m => m.Id == monitorId);
+            await service.ApplyResultAsync(scope, db, monitor,
+                new MonitorCheckResult(false, 10, 500, "HTTP 500"), DateTimeOffset.UtcNow, default,
+                confirmCheck: () =>
+                {
+                    confirmCalls++;
+                    return Task.FromResult(confirmSucceeds
+                        ? new MonitorCheckResult(true, 10, 200, null)
+                        : new MonitorCheckResult(false, 10, 500, "HTTP 500"));
+                });
+        }
+        Assert.Equal(1, confirmCalls);
+        using var verify = _factory.Services.CreateScope();
+        verify.ServiceProvider.GetRequiredService<OrgContext>().Set(orgId);
+        var verifyDb = verify.ServiceProvider.GetRequiredService<KellaDbContext>();
+        var after = await verifyDb.Monitors.FirstAsync(m => m.Id == monitorId);
+        // Both the third failure and the confirmation check are recorded.
+        Assert.Equal(2, await verifyDb.MonitorChecks.CountAsync(c => c.MonitorId == monitorId));
+        if (confirmSucceeds)
+        {
+            Assert.Equal(MonitorStatus.Up, after.Status);
+            Assert.Equal(0, after.ConsecutiveFailures);
+            Assert.Null(after.IncidentId);
+        }
+        else
+        {
+            Assert.Equal(MonitorStatus.Down, after.Status);
+            Assert.NotNull(after.IncidentId);
+            var incident = await verifyDb.Incidents.FirstAsync(i => i.Id == after.IncidentId);
+            Assert.Contains("confirmed by an immediate re-check", incident.Summary);
+        }
+    }
+
     [Fact]
     public async Task Heartbeat_ping_and_public_status_page_hide_private_data()
     {

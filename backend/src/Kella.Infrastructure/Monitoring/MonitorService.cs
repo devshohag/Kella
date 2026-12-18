@@ -18,15 +18,34 @@ public sealed record MonitorCheckResult(bool Ok, int? LatencyMs, int? StatusCode
 /// Central uptime / TCP / heartbeat monitoring (Lite step L4). Checks run from
 /// the worker so a dead server is still reported. Three consecutive failures
 /// open one <c>uptime.down</c> incident; the first success resolves it.
+/// Because checks run from a single location, the third failure is confirmed
+/// by one immediate re-check after a short delay before the incident opens
+/// (config <c>Kella:Monitoring:ConfirmDownCheck</c>, default on;
+/// <c>Kella:Monitoring:ConfirmDelaySeconds</c>, default 30), so a transient
+/// network blip at the checker does not page anyone. Heartbeat monitors skip
+/// confirmation: their grace period already absorbed the delay.
 /// Targets are validated against private/reserved addresses before every
 /// check so a monitor cannot be used to probe the central host's network.
 /// </summary>
 public sealed class MonitorService(
     IServiceScopeFactory scopes,
     ILogger<MonitorService> log,
-    HttpClient? http = null) : BackgroundService
+    HttpClient? http = null,
+    Microsoft.Extensions.Configuration.IConfiguration? configuration = null) : BackgroundService
 {
     public const int FailuresBeforeIncident = 3;
+
+    /// <summary>Confirm a would-be down incident with one immediate re-check.</summary>
+    public bool ConfirmDownCheck { get; set; } =
+        !bool.TryParse(configuration?["Kella:Monitoring:ConfirmDownCheck"], out var confirm) || confirm;
+
+    /// <summary>Wait before the confirmation re-check.</summary>
+    public TimeSpan ConfirmDelay { get; set; } =
+        int.TryParse(configuration?["Kella:Monitoring:ConfirmDelaySeconds"], out var delaySec) && delaySec >= 0
+            ? TimeSpan.FromSeconds(delaySec) : TimeSpan.FromSeconds(30);
+
+    /// <summary>Delay implementation; tests substitute an instant one.</summary>
+    public Func<TimeSpan, CancellationToken, Task> DelayAsync { get; set; } = Task.Delay;
     private readonly HttpClient _http = http ?? new HttpClient(
         new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
         { Timeout = TimeSpan.FromSeconds(10) };
@@ -71,10 +90,11 @@ public sealed class MonitorService(
                 continue;
             }
             if (monitor.LastCheckedAt is { } last && last.AddSeconds(monitor.IntervalSec) > now) continue;
-            var result = monitor.Kind == MonitorKind.Tcp
-                ? await CheckTcpAsync(monitor.Target, monitor.Port ?? 443, ct)
-                : await CheckHttpAsync(monitor.Target, ct, monitor.Keyword, monitor.KeywordMustContain, monitor.ResponseTimeThresholdMs);
-            await ApplyResultAsync(scope, db, monitor, result, now, ct);
+            Task<MonitorCheckResult> CheckAsync() => monitor.Kind == MonitorKind.Tcp
+                ? CheckTcpAsync(monitor.Target, monitor.Port ?? 443, ct)
+                : CheckHttpAsync(monitor.Target, ct, monitor.Keyword, monitor.KeywordMustContain, monitor.ResponseTimeThresholdMs);
+            var result = await CheckAsync();
+            await ApplyResultAsync(scope, db, monitor, result, now, ct, confirmCheck: CheckAsync);
         }
         // History is bounded: keep 90 days of check rows.
         var cutoff = now.AddDays(-90);
@@ -99,7 +119,8 @@ public sealed class MonitorService(
 
     /// <summary>Records one result, updates monitor state and opens/resolves the down incident.</summary>
     public async Task ApplyResultAsync(IServiceScope scope, KellaDbContext db, UptimeMonitor monitor,
-        MonitorCheckResult result, DateTimeOffset now, CancellationToken ct, bool countFailure = true)
+        MonitorCheckResult result, DateTimeOffset now, CancellationToken ct, bool countFailure = true,
+        Func<Task<MonitorCheckResult>>? confirmCheck = null, bool confirmed = false)
     {
         monitor.LastCheckedAt = now;
         monitor.LastLatencyMs = result.LatencyMs;
@@ -136,6 +157,19 @@ public sealed class MonitorService(
 
         if (countFailure) monitor.ConsecutiveFailures++;
         monitor.LastFailureAt = now;
+        // False-alert guard: before opening the incident, wait briefly and
+        // re-check once. A success there resets the failure streak with no
+        // incident and no alert; another failure opens it as confirmed.
+        if (ConfirmDownCheck && confirmCheck is not null &&
+            monitor.ConsecutiveFailures >= FailuresBeforeIncident && monitor.Status != MonitorStatus.Down)
+        {
+            await db.SaveChangesAsync(ct);
+            await DelayAsync(ConfirmDelay, ct);
+            var confirmResult = await confirmCheck();
+            await ApplyResultAsync(scope, db, monitor, confirmResult, now.Add(ConfirmDelay), ct,
+                confirmed: true);
+            return;
+        }
         if (monitor.ConsecutiveFailures >= FailuresBeforeIncident && monitor.Status != MonitorStatus.Down)
         {
             monitor.Status = MonitorStatus.Down;
@@ -148,7 +182,8 @@ public sealed class MonitorService(
                 Title = monitor.Kind == MonitorKind.Heartbeat
                     ? $"Heartbeat missed: {monitor.Name}"
                     : $"UptimeMonitor down: {monitor.Name}",
-                Summary = $"{monitor.Name} ({Describe(monitor)}) failed {monitor.ConsecutiveFailures} checks in a row. " +
+                Summary = $"{monitor.Name} ({Describe(monitor)}) failed {monitor.ConsecutiveFailures} checks in a row" +
+                          $"{(confirmed ? ", confirmed by an immediate re-check" : "")}. " +
                           $"Last error: {result.Error ?? "unknown"}.",
                 OpenedAt = now,
             };

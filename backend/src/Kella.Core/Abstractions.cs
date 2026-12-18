@@ -40,7 +40,7 @@ public interface IRule
     RuleMatch? Evaluate(KellaEvent evt);
 }
 
-public enum AlertChannelKind { Email, Telegram, WhatsApp, Voice, Slack, Discord, Webhook }
+public enum AlertChannelKind { Email, Telegram, WhatsApp, Voice, Slack, Discord, Webhook, Teams, GoogleChat, PagerDuty, Opsgenie }
 
 public sealed record AlertMessage(
     Guid IncidentId,

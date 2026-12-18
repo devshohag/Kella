@@ -26,7 +26,7 @@ test('plan usage label reads plainly', () => {
 
 test('Lite alert channels exclude WhatsApp and voice', () => {
   assert.deepEqual(alertChannelsForEdition('lite'),
-    ['dashboard', 'telegram', 'email', 'slack', 'discord', 'webhook'])
+    ['dashboard', 'telegram', 'email', 'slack', 'discord', 'teams', 'googlechat', 'pagerduty', 'opsgenie', 'webhook'])
   assert.ok(alertChannelsForEdition('full').includes('whatsapp'))
   assert.ok(alertChannelsForEdition(undefined).includes('voice'))
 })

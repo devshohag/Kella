@@ -22,7 +22,7 @@ export function visibleInEdition(path: string, edition: Edition | undefined): bo
 
 // Alert channels that exist in Lite; WhatsApp and voice-call alerts are Full only.
 export function alertChannelsForEdition(edition: Edition | undefined): string[] {
-  const all = ['dashboard', 'telegram', 'email', 'whatsapp', 'voice', 'slack', 'discord', 'webhook']
+  const all = ['dashboard', 'telegram', 'email', 'whatsapp', 'voice', 'slack', 'discord', 'teams', 'googlechat', 'pagerduty', 'opsgenie', 'webhook']
   return edition === 'lite' ? all.filter(c => c !== 'whatsapp' && c !== 'voice') : all
 }
 
