@@ -39,5 +39,5 @@ browser, Postgres migrations/grants.
 5. Two test VPS: install agent, simulate SSH attack, confirm block +
    Telegram alert + one-tap unblock.
 6. Load test re-run on staging stack (see LOAD-TEST.md).
-7. Name/domain/pricing final ($59 vs $49 entry), legal review of
+7. Name/domain final (pricing decided $49/$119/$199), legal review of
    docs/PRIVACY.md + docs/TERMS.md, screenshots + 2-minute video.

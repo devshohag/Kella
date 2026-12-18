@@ -19,7 +19,7 @@ what needs attention. No raw logs or file contents ever leave your server —
 only event summaries and IPs.
 
 ## Tiers (plan file values; $49 entry tier proposed, owner undecided)
-| | Tier 1 $59 | Tier 2 $119 | Tier 3 $199 |
+| | Tier 1 $49 | Tier 2 $119 | Tier 3 $199 |
 |---|---|---|---|
 | Servers | 3 | 10 | 25 |
 | Monitors | 10, 5-min | 30, 1-min | 100, 1-min |

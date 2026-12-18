@@ -26,7 +26,7 @@
 | কোথায় বিক্রি | AppSumo Marketplace (lifetime deal), পরে নিজের সাইটে মাসিক প্ল্যান |
 | কোড | Kella repo-ই; `Kella:Edition = Lite` হলে শুধু Lite-এর feature চালু |
 | চালানো | আলাদা deploy (আলাদা ডাটাবেস, আলাদা ডোমেইন) — মূল Kella-র কাস্টমারের সাথে মেশে না |
-| দাম (প্রস্তাব) | $59 / $119 / $199 — ৩ / ১০ / ২৫ সার্ভার (§৩) |
+| দাম (প্রস্তাব) | $49 / $119 / $199 — ৩ / ১০ / ২৫ সার্ভার (§৩) |
 | আনুমানিক কাজ | ~৩–৪ সপ্তাহ কোড + ১ সপ্তাহ listing আর পরীক্ষা |
 
 ---
@@ -83,7 +83,7 @@ AppSumo-তে সাধারণত ৩টা tier, একবার টাক�
 
 | | Tier 1 | Tier 2 | Tier 3 |
 |---|---|---|---|
-| দাম (AppSumo) | **$59** | **$119** | **$199** |
+| দাম (AppSumo) | **$49** | **$119** | **$199** |
 | "আসল" মাসিক দাম যার বদলে | $9/মাস | $19/মাস | $39/মাস |
 | সার্ভার (agent) | ৩ | ১০ | ২৫ |
 | uptime monitor | ১০টা, ৫ মিনিট পরপর | ৩০টা, ১ মিনিট | ১০০টা, ১ মিনিট |
@@ -106,7 +106,7 @@ AppSumo-তে সাধারণত ৩টা tier, একবার টাক�
 - Agent প্রতি মিনিটে একটা heartbeat আর অল্প ইভেন্ট পাঠায় (gzip)। SPEC §8.6 অনুযায়ী agent হালকা।
 - আন্দাজ: একটা ৪ vCPU / ৮ GB VPS (মাসে ~€১৫–২০) ১,০০০–২,০০০ সার্ভার সামলাতে পারার কথা, ইতিহাস ১৪–৩০ দিন ধরে।
   **এটা যাচাই না করা আন্দাজ।**
-- উদাহরণ: ৫০০টা ডিল × গড়ে ৫ সার্ভার = ২,৫০০ সার্ভার → ২টা এমন VPS → মাসে ~€৪০। ৫০০ × $59-এর ভাগ থেকে বছরের
+- উদাহরণ: ৫০০টা ডিল × গড়ে ৫ সার্ভার = ২,৫০০ সার্ভার → ২টা এমন VPS → মাসে ~€৪০। ৫০০ × $49-এর ভাগ থেকে বছরের
   পর বছর সহজেই চলে।
 - ইমেইল alert যাবে আমাদের YoMail দিয়ে (খরচ নেই বললেই চলে); Telegram বিনামূল্যে।
 - **বাঁধা নিয়ম:** Lite-এ এমন কিছু যোগ করা যাবে না যার প্রতি ব্যবহারে বাইরের খরচ (AI, WhatsApp, SMS, ফোন) — যোগ করলে
@@ -212,7 +212,7 @@ plan_limits(organization_id PK, edition text, servers int, monitors int, monitor
   Evidence (2026-12-17): `lite/loadtest.py` (stdlib, k6 ছিল না) দিয়ে sandbox-এ ১,০০০ agent enroll (1000/1000) + ৩ round event batch (2999/3000 accepted) + dashboard read (200/200); সংখ্যা আর সীমাবদ্ধতা `lite/LOAD-TEST.md`-এ। In-memory store + pipeline API-র ভেতরে + ~1.5 CPU sandbox — production Postgres/Worker সংখ্যা নয়, §৪-এর খরচের আন্দাজ এখনো **অযাচাই**; staging VPS-এ আবার চালাতে হবে।
 - [x] **L10 — Landing পাতা আর docs:** `<lite-domain>`-এ ইংরেজি landing (feature, tier, FAQ, install কমান্ড),
   "Getting started" ৩ ধাপে, privacy/terms (কী ডেটা নিই: log-এর সারাংশ, IP; কাঁচা log বা ফাইলের ভেতরটা না — SPEC §18)।
-  Evidence (2026-12-17): `lite/landing/index.html` (static, deploy-ready; domain/pricing placeholder চিহ্নিত), `lite/docs/` QUICKSTART/FAQ/SUPPORT/PRIVACY/TERMS (privacy/terms draft — legal review বাকি), `lite/APPSUMO-LISTING.md` listing copy draft। দাম plan file-এর $59/$119/$199; $49 entry প্রস্তাব owner-এর সিদ্ধান্ত বাকি বলে নোট করা।
+  Evidence (2026-12-17): `lite/landing/index.html` (static, deploy-ready; domain/pricing placeholder চিহ্নিত), `lite/docs/` QUICKSTART/FAQ/SUPPORT/PRIVACY/TERMS (privacy/terms draft — legal review বাকি), `lite/APPSUMO-LISTING.md` listing copy draft। দাম $49/$119/$199 (owner সিদ্ধান্ত 2026-12-18; AppSumo entry tier $49 বা তার নিচে বাধ্যতামূলক)।
 - [ ] **L11 — End-to-end মহড়া:** Partner Portal-এর sandbox/test দিয়ে কেনা → activate → সাইন আপ → agent বসানো →
   SSH আক্রমণ নকল করা → ব্লক আর Telegram → upgrade → refund (deactivate) → reactivate। প্রমাণ `docs/evidence/`-এ।
   Simulated evidence (2026-12-17): `lite/rehearsal.py` mock AppSumo দিয়ে আসল API-তে 21/22 check pass (webhook/signature/idempotency, signup, TOTP, enroll, SSH incident, alert channel, upgrade, refund grace, reactivate) — বিস্তারিত `lite/REHEARSAL.md`। OAuth callback sandbox network policy-তে mock পর্যন্ত পৌঁছায়নি (সেই পথে পাওয়া 500 bug fix হয়েছে)। **আসল Partner Portal দিয়ে যাচাই owner-এর কাজ বাকি** — তাই checkbox খোলা।
