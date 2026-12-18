@@ -92,7 +92,7 @@ public static class NotificationSettingsEndpoints
             await db.SaveChangesAsync(ct);
             return Results.Created($"/api/settings/alerts/channels/{channel.Id}",
                 new { channel.Id, channel.Kind, channel.Name, channel.Url, channel.Enabled, hasSecret = channel.Secret != null });
-        });
+        }).AddEndpointFilter<VerifiedEmailFilter>();
         admin.MapDelete("/settings/alerts/channels/{id:guid}", async (Guid id, KellaDbContext db,
             HttpContext http, CancellationToken ct) =>
         {

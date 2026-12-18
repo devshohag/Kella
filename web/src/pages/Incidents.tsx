@@ -137,7 +137,9 @@ export function IncidentDetail() {
           <span className="pill info">{data.incident.status}</span>
         </div>
         <h1>{data.incident.title}</h1>
-        <div className="sub">{data.incident.number}. Opened {timeAgo(data.incident.openedAt)}. {data.summary}</div>
+        <div className="sub">{data.incident.number}. Opened {timeAgo(data.incident.openedAt)}.</div>
+        {data.incident.plainLine && <p style={{ fontSize: 16, margin: '8px 0' }}>{data.incident.plainLine}</p>}
+        {data.summary && data.summary !== data.incident.plainLine && <div className="sub">{data.summary}</div>}
         {data.incident.acknowledgedAt && <p className="cap">Acknowledged {timeAgo(data.incident.acknowledgedAt)}</p>}
         {data.graph && (data.graph.impact || data.graph.focus) && <p className="cap">
           {data.graph.impact}{data.graph.focus && <> · <Link to={`/risk-map?node=${data.graph.focus}${data.graph.highlight.length

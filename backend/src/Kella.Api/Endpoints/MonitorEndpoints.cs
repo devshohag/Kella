@@ -93,7 +93,7 @@ public static partial class MonitorEndpoints
             Audit(db, organizationId, "monitor.created", monitor.Id);
             await db.SaveChangesAsync(ct);
             return Results.Created($"/api/monitors/{monitor.Id}", ToDto(monitor, pingToken));
-        });
+        }).AddEndpointFilter<VerifiedEmailFilter>();
 
         // Import from UptimeRobot (API key used once, never stored) or pasted
         // JSON/CSV. Preview first; nothing is created until the user selects.
@@ -130,7 +130,7 @@ public static partial class MonitorEndpoints
                     supported = c.Supported, reason = c.Reason, duplicate = Duplicate(c),
                 }),
             });
-        });
+        }).AddEndpointFilter<VerifiedEmailFilter>();
 
         write.MapPost("/import", async (ImportInput input, KellaDbContext db, OrgContext org,
             PlanLimitService plans, CancellationToken ct) =>
@@ -180,7 +180,7 @@ public static partial class MonitorEndpoints
                 await db.SaveChangesAsync(ct);
             }
             return Results.Ok(new { created, skipped });
-        });
+        }).AddEndpointFilter<VerifiedEmailFilter>();
 
         write.MapPut("/{id:guid}", async (Guid id, MonitorInput input, KellaDbContext db, OrgContext org,
             PlanLimitService plans, CancellationToken ct) =>
@@ -272,7 +272,7 @@ public static partial class MonitorEndpoints
                 ? new { slug = (string?)null, title = "Status", enabled = false }
                 : new { slug = (string?)page.Slug, title = page.Title, enabled = page.Enabled });
         });
-        settings.MapGroup("").AddEndpointFilter<AdminFilter>().MapPut("/",
+        settings.MapGroup("").AddEndpointFilter<AdminFilter>().AddEndpointFilter<VerifiedEmailFilter>().MapPut("/",
             async (StatusPageInput input, KellaDbContext db, OrgContext org, CancellationToken ct) =>
             {
                 var slug = input.Slug?.Trim().ToLowerInvariant() ?? "";
@@ -358,16 +358,8 @@ public static partial class MonitorEndpoints
 
     private static async Task<string> FetchUptimeRobotAsync(string apiKey, CancellationToken ct)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["api_key"] = apiKey, ["format"] = "json", ["logs"] = "0",
-        });
-        using var response = await http.PostAsync("https://api.uptimerobot.com/v2/getMonitors", content, ct);
-        var body = await response.Content.ReadAsStringAsync(ct);
-        if (!response.IsSuccessStatusCode || body.Contains("\"stat\":\"fail\""))
-            throw new HttpRequestException("UptimeRobot rejected the request.");
-        return body;
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        return await MonitorImport.FetchUptimeRobotAsync(apiKey, http, ct);
     }
 
     private static async Task<(UptimeMonitor? UptimeMonitor, string? Error)> BuildAsync(

@@ -91,8 +91,13 @@ secondary and we never claim a multi-region check network we do not run.
 4. [ ] L11 closed with the real Partner Portal (webhook signature form
        verified, OAuth rehearsal done).
 5. [ ] Legal review of privacy/terms; company/payment/tax ready.
-6. [ ] Load test re-run on the staging compose stack (not in-memory), so
-       server-cost math is verified before quoting capacity.
+6. [ ] Monitor-worker load test on the staging compose stack (not
+       in-memory, not agent events only): new tier limits mean up to
+       43,200 checks/day per Tier-1 org (30 monitors x 1 min). Run at
+       least 500 orgs x 30 monitors x 1 min sustained; measure CPU, DB
+       row growth and retention cleanup. Lifetime cost math in
+       KELLA-LITE-APPSUMO.md §4 must be verified before listing — if
+       per-check rows are too heavy, downsample history first.
 7. [ ] Demo video shows a real attack being blocked (no mock).
 
 ## Explicitly deferred (do not promise at launch)

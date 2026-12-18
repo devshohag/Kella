@@ -274,6 +274,45 @@ public class MonitorTests(WebApplicationFactory<Program> factory)
     }
 
     [Fact]
+    public async Task UptimeRobot_fetch_pages_until_exhausted_and_csv_handles_quotes()
+    {
+        // 120 monitors across 3 pages of 50/50/20 must all arrive.
+        var handler = new PagingHandler(total: 120);
+        using var http = new HttpClient(handler);
+        var payload = await MonitorImport.FetchUptimeRobotAsync("key", http, default);
+        Assert.Equal(3, handler.Calls);
+        Assert.Equal(120, MonitorImport.Parse(payload).Count);
+
+        var csv = MonitorImport.Parse(
+            "name,url,intervalSec\n\"Shop, main\",\"https://shop.example.com/a,b\",120\n" +
+            "\"Say \"\"hi\"\"\",https://example.com,300\n");
+        Assert.Equal(2, csv.Count);
+        Assert.Equal("Shop, main", csv[0].Name);
+        Assert.Equal("https://shop.example.com/a,b", csv[0].Target);
+        Assert.Equal(120, csv[0].IntervalSec);
+        Assert.Equal("Say \"hi\"", csv[1].Name);
+    }
+
+    private sealed class PagingHandler(int total) : HttpMessageHandler
+    {
+        public int Calls;
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken ct)
+        {
+            Calls++;
+            var form = System.Web.HttpUtility.ParseQueryString(
+                await request.Content!.ReadAsStringAsync(ct));
+            var offset = int.Parse(form["offset"]!);
+            var limit = int.Parse(form["limit"]!);
+            var items = Enumerable.Range(offset, Math.Max(0, Math.Min(limit, total - offset)))
+                .Select(i => $$"""{"friendly_name":"m{{i}}","url":"https://example.com/{{i}}","type":1,"interval":300}""");
+            var json = $$"""{"stat":"ok","pagination":{"offset":{{offset}},"limit":{{limit}},"total":{{total}}},"monitors":[{{string.Join(",", items)}}]}""";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+        }
+    }
+
+    [Fact]
     public async Task Import_preview_marks_duplicates_and_import_creates_selected()
     {
         using var client = Client();

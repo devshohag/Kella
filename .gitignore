@@ -15,3 +15,4 @@ web/dist/
 /out/
 # Optional offline module copy for the mail fixture image build
 agent/vendor/
+__pycache__/

@@ -82,7 +82,12 @@ public sealed class AlertRouter(KellaDbContext db, OrgContext org, IEnumerable<I
             users = users.Where(u => roster.Contains(u.Id)).ToList();
 
         var server = await db.Servers.AsNoTracking().FirstOrDefaultAsync(s => s.Id == incident.ServerId, ct);
-        var body = incident.Summary + (server is null ? "" : $"\nServer: {server.Name} ({server.PublicIp ?? server.Hostname})");
+        var evidence = await db.Findings.AsNoTracking().Where(f => f.IncidentId == id)
+            .OrderBy(f => f.FirstSeen).Select(f => f.Evidence).FirstOrDefaultAsync(ct);
+        var plain = IncidentPlainLine.Describe(incident, evidence,
+            actions.FirstOrDefault()?.Label);
+        var body = (plain == incident.Summary.Trim() ? incident.Summary : plain + "\n" + incident.Summary)
+            + (server is null ? "" : $"\nServer: {server.Name} ({server.PublicIp ?? server.Hostname})");
         var title = recovery ? $"Server {server?.Name ?? "reporting agent"} resumed reporting" : incident.Title;
         if (escalation) title = "Escalation: " + title;
         if (reminder) title = "Reminder: " + title;

@@ -66,6 +66,7 @@ export interface IncidentListItem {
   id: string
   number: string
   title: string
+  plainLine?: string
   severity: Severity
   status: IncidentStatus
   openedAt: string

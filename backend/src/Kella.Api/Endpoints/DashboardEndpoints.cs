@@ -12,7 +12,7 @@ namespace Kella.Api.Endpoints;
 
 public sealed record OverviewDto(int ServersOnline, int ServersTotal, int Tenants, int OpenIncidents, int PendingApprovals, IReadOnlyList<IncidentListItem> ActiveIncidents, HourlyActivityDto Attacks);
 public sealed record IncidentListItem(Guid Id, string Number, string Title, string Severity, string Status, DateTimeOffset OpenedAt, string Type,
-    DateTimeOffset UpdatedAt, Guid? AssignedToId, DateTimeOffset? AcknowledgedAt);
+    DateTimeOffset UpdatedAt, Guid? AssignedToId, DateTimeOffset? AcknowledgedAt, string PlainLine = "");
 public sealed record ServerListItem(Guid Id, string Name, string? PublicIp, string Status, IReadOnlyList<string> Detected, IReadOnlyList<string> Guards, DateTimeOffset? LastSeenAt,
     IReadOnlyDictionary<string, string>? Capabilities = null, DateTimeOffset? LastHeartbeatAt = null,
     DateTimeOffset? PausedUntil = null, IReadOnlyList<string>? FailedServices = null,
@@ -642,7 +642,7 @@ public static class DashboardEndpoints
 
     private static IncidentListItem ToListItem(Incident i) =>
         new(i.Id, $"INC-{i.Number}", i.Title, i.Severity.ToString(), i.Status.ToString(), i.OpenedAt, i.Type,
-            i.UpdatedAt, i.AssignedToId, i.AcknowledgedAt);
+            i.UpdatedAt, i.AssignedToId, i.AcknowledgedAt, Kella.Core.IncidentPlainLine.Describe(i));
 }
 
 public sealed class RequireOrgFilter(Infrastructure.OrgContext org) : IEndpointFilter
