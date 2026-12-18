@@ -60,9 +60,17 @@ only event summaries and IPs.
 - **Upgrade later?** Yes, in your AppSumo account; limits rise instantly.
 - **Support?** Email + deal-page Q&A, 24h response target at launch.
 
-## Assets still to produce (owner)
+## Assets
 Landing page has an interactive demo (labeled demo data) plus a full-demo
-link to set once the domain is final. Screenshots (Overview, blocked-attack incident with plain-language line, Servers with resource/CVE pills, Monitors/status
-page, Telegram alert, weekly report email) and a 2-minute video: paste
-command → server appears → simulated attack → blocked → phone alert →
-unblock. Support email and legal entity for privacy/terms.
+link to set once the domain is final. A 71-second captioned demo video
+(`kella-demo-video.mp4`, poster `kella-demo-poster.png`, labeled demo data)
+is produced: problem → one-command install → servers → auto-block incident →
+monitors → CVE Watch → BYOK AI → pricing. Host both files on the Lite domain,
+set `DEMO_VIDEO_URL` / `DEMO_VIDEO_POSTER` in `lite/landing/index.html`, and
+upload the same video to the AppSumo listing media. A real-attack proof video
+(paste command → server appears → real attack → blocked → phone alert →
+unblock) is still required before claiming proof — see
+`lite/LAUNCH-QUALITY-GATES.md`. Screenshots (Overview, blocked-attack
+incident with plain-language line, Servers with resource/CVE pills,
+Monitors/status page, Telegram alert, weekly report email), support email
+and legal entity for privacy/terms still to finalize.

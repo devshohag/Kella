@@ -267,6 +267,14 @@ table.cmp tr:last-child td{border-bottom:none}
 .demo-ctas{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}.live-demo .btn-primary{background:#fff;color:var(--rail-2);box-shadow:none}.live-demo .btn-ghost{color:#fff;border-color:rgb(255 255 255/.35)}
 table.cmp{min-width:780px}
 @media(max-width:760px){.resource-grid{grid-template-columns:1fr}.demo-points{grid-template-columns:1fr}table.cmp{min-width:720px;table-layout:auto}table.cmp th,table.cmp td{font-size:13px;padding:12px}}
+
+/* Demo video */
+.video-wrap{max-width:980px;margin:0 auto 36px}
+.video-frame{position:relative;border-radius:18px;overflow:hidden;border:1px solid rgb(255 255 255/.18);box-shadow:0 32px 64px -24px rgb(0 0 0/.55);background:#081226;aspect-ratio:16/9}
+.video-frame video{width:100%;height:100%;display:block;object-fit:cover}
+.video-fallback{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:32px;color:var(--rail-ink)}
+.video-fallback b{display:block;color:#fff;font-size:22px;margin-bottom:8px}
+.video-note{text-align:center;color:var(--rail-ink);font-size:14px;margin:16px 0 0}
 </style>
 </head>
 <body>
@@ -424,6 +432,14 @@ table.cmp{min-width:780px}
 </div></section>
 <section class="section live-demo" id="live-demo"><div class="wrap">
   <div class="section-head"><p class="eyebrow">Live demo</p><h2>Look around before you buy</h2><p>The interactive dashboard at the top of this page uses clearly labeled demo data and needs no account. Click Overview, Incidents, Servers, Monitors and Alerts to see the real layout and labels.</p></div>
+  <div class="video-wrap">
+    <div class="video-frame">
+      <!-- DEMO_VIDEO_URL / DEMO_VIDEO_POSTER are set in the script below once the video is hosted on the Lite domain. -->
+      <video id="demoVideo" controls preload="none" playsinline aria-label="Kella product demo video"></video>
+      <div class="video-fallback" id="videoFallback"><div><b>▶ Watch the 71-second demo</b><span>Install, auto-block, monitors, CVE Watch and AI — with labeled demo data.</span></div></div>
+    </div>
+    <p class="video-note">71 seconds · captions burned in · demo data, real layout</p>
+  </div>
   <div class="demo-points">
     <div class="demo-point"><b>See an attack contained</b><span>Plain-language incident first, optional “Explain with AI” second.</span></div>
     <div class="demo-point"><b>Check server health</b><span>CPU, RAM and disk bars with failed-service, CVE and blacklist pills.</span></div>
@@ -569,6 +585,21 @@ table.cmp{min-width:780px}
 // TODO(owner): point DEMO_URL at the real demo once the Lite domain is final.
 var DEMO_URL = '#demo'; // TODO(owner): real demo URL once domain is final
 document.querySelectorAll('.demo-link').forEach(function(a){a.href=DEMO_URL;});
+// TODO(owner): host kella-demo-video.mp4 + kella-demo-poster.png on the Lite domain and set both URLs.
+// Until then the video frame shows its fallback card and the page works without the video.
+var DEMO_VIDEO_URL = '';
+var DEMO_VIDEO_POSTER = '';
+(function(){
+  var v=document.getElementById('demoVideo'), fb=document.getElementById('videoFallback');
+  if(!v) return;
+  if(DEMO_VIDEO_URL){
+    v.src=DEMO_VIDEO_URL;
+    if(DEMO_VIDEO_POSTER) v.poster=DEMO_VIDEO_POSTER;
+    if(fb) fb.style.display='none';
+  } else if(fb){
+    v.style.display='none';
+  }
+})();
 function showDemoTab(name){
   document.querySelectorAll('[data-demo-panel]').forEach(function(p){
     p.classList.toggle('on', p.getAttribute('data-demo-panel')===name);
